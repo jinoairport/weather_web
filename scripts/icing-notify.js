@@ -750,6 +750,100 @@ async function sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUui
   return result;
 }
 
+/* ===================== 9-0-1. 시험발송(sample) — 실제 판정 대신 고정 예시를 그대로 발송 =====================
+   data/icing-log·알림 상태(이미 알린 최고 단계 등)에는 절대 반영하지 않는다(그래서 main()에서
+   이 분기는 appendIcingLog를 거치지 않고 바로 return한다). 수동 실행에서만 쓴다. */
+const SAMPLE_FIXTURE_PATH = path.join(ROOT, 'tests', 'icing_fixtures.json');
+const SAMPLE_BASE_DISPLAY = '11/26 17:00 발표'; // 예시 전용 표시 — 실제 조회 아님
+
+function loadFixtureRes(icing, dateIso) {
+  const fixtures = JSON.parse(fs.readFileSync(SAMPLE_FIXTURE_PATH, 'utf8'));
+  const fx = fixtures[dateIso];
+  if (!fx) throw new Error(`fixture 없음: ${dateIso}`);
+  const [ty, tm, td] = fx.target.split('-').map(Number);
+  const target = { y: ty, mo: tm - 1, d: td };
+  const hours = fx.hours.map(h => {
+    const m = h.dt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+    return Object.assign({}, h, { dt: icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) });
+  });
+  const res = icing.icingJudge(hours, target);
+  res.base = SAMPLE_BASE_DISPLAY;
+  res.is_real = true;
+  return res;
+}
+
+/* "재판정_상향" 샘플 — 실제 fixture 두 개의 판정 결과를 그대로 재사용하되(숫자를 지어내지 않음),
+   같은 대상일처럼 보이도록 escalate 쪽의 target만 prior에 맞춘다(예시 목적) */
+function buildSampleReassessUp(icing) {
+  const prior = loadFixtureRes(icing, '2026-02-11'); // 주의·증발냉각
+  const res = loadFixtureRes(icing, '2025-01-06'); // 위험·결빙형
+  res.target = prior.target;
+  return { prior, res };
+}
+
+const SAMPLE_SPECS = {
+  위험_비그친뒤: { kind: 'alert', dateIso: '2025-01-06' },
+  위험_비눈: { kind: 'alert', dateIso: '2022-12-21' },
+  주의_증발냉각: { kind: 'alert', dateIso: '2026-02-11' },
+  주의_재결빙: { kind: 'alert', dateIso: '2025-02-13' },
+  재판정_상향: { kind: 'reassess' },
+};
+
+/* 생성된 메시지 첫 줄 맨 앞에 시험 표시를 붙인다 — 제목도 줄여서 길어진 만큼 자리를 만든다
+   ("[김해공항 노면결빙 예보]" -> "[노면결빙 예보]"). ■조치 줄은 건드리지 않는다. */
+function prefixSampleTag(text) {
+  const lines = text.split('\n');
+  lines[0] = lines[0].replace('[김해공항 노면결빙 예보]', '[노면결빙 예보]');
+  lines[0] = `[시험발송·실제 상황 아님]${lines[0]}`;
+  return lines.join('\n');
+}
+
+async function runSampleSend(icing, sample, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour, nowHHMM) {
+  const spec = SAMPLE_SPECS[sample];
+  if (!spec) {
+    console.log(`알 수 없는 sample 값(${sample}) — 건너뜁니다.`);
+    return;
+  }
+
+  let messages;
+  if (spec.kind === 'alert') {
+    const res = loadFixtureRes(icing, spec.dateIso);
+    messages = res.level >= 2
+      ? [[build1Message(res), '결빙예측 페이지'], [build2Message(res), '시간별 그래프 보기']]
+      : [[buildCalmMessage(res), '결빙예측 페이지']];
+  } else {
+    const { prior, res } = buildSampleReassessUp(icing);
+    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지']];
+  }
+  messages = messages.map(([text, buttonTitle]) => [prefixSampleTag(text), buttonTitle]);
+
+  console.log(`시험발송: sample=${sample}`);
+  messages.forEach(([text]) => console.log(`  메시지 1건 (${text.length}자)`));
+
+  const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+  for (const [text, buttonTitle] of messages) {
+    // eslint-disable-next-line no-await-in-loop
+    await sendKakaoMemo(accessToken, text, buttonTitle);
+  }
+
+  if (process.env.ICING_SEND_FRIENDS === 'true') {
+    const excludeUuids = new Set(
+      String(process.env.KAKAO_EXCLUDE_UUIDS || '').split(',').map(s => s.trim()).filter(Boolean),
+    );
+    for (const [text, buttonTitle] of messages) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids);
+        console.log(`친구 발송(시험): 대상 ${r.total}명, 성공 ${r.successCount}, 실패 ${r.failCount}`);
+      } catch (e) {
+        console.log('친구 발송(시험) 실패:', e.message);
+      }
+    }
+  } else {
+    console.log('친구 발송(시험): 건너뜀(send_friends=true가 아님)');
+  }
+}
+
 /* ===================== 9-1. 이상 감지(지연·오류) 알림 — 과장님에게만, 하루 1회 =====================
    대상일이 아니라 "오늘(실행일) KST 날짜" 기준으로 하루 1회만 보낸다. 판정 흐름이 실패해도
    이 알림 자체의 실패가 전체 실행을 추가로 막지는 않는다(최선 노력). */
@@ -855,6 +949,14 @@ async function main() {
   const nowDisplay = icing.icingFmtDateTime(nowMs);
   const kstHour = icing.icingKstDateParts(nowMs).h;
   const nowHHMM = nowDisplay.slice(11, 16);
+
+  // 시험발송(sample) — 수동 실행 전용. 실제 판정 대신 고정 예시를 그대로 보내고, 그 자리에서 끝낸다
+  // (data/icing-log·알림 상태에는 전혀 손대지 않음 — 아래 흐름으로 절대 안 들어간다).
+  const sample = process.env.ICING_SAMPLE;
+  if (isManual && sample && sample !== 'none') {
+    await runSampleSend(icing, sample, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour, nowHHMM);
+    return;
+  }
 
   // 0) 감시 시간대(KST 16:00~05:00) 밖의 자동 실행(schedule·cron-job.org)은 판정·발송·기록 없이 바로 종료.
   //    수동 실행(Run workflow)만 시간과 관계없이 동작한다.
@@ -1020,4 +1122,5 @@ module.exports = {
   computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog,
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
+  loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
 };
