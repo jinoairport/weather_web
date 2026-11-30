@@ -248,6 +248,14 @@ function icingJudge(hours, target) {
           ? `기온-이슬점 차 ${icingPyFixed(depMin, 1)}℃ (기준 ${c.A_max_dep}℃ 이하) (기온-이슬점 차가 작을수록 공기가 습해 노면이 잘 마르지 않음)`
           : '해당 시간 없음'],
     ],
+    // 표시 전용 구조화 수치 — 위 items 문자열과 같은 값을 그대로 담아둔 것일 뿐, 판정(met/level)에는
+    // 쓰이지 않는다. 이름이 items의 1열과 같은 항목만 담고(그래서 화면은 문자열 대신 이 숫자를
+    // 쓸 수 있음), 시각(時刻) 비교처럼 단순 크기 비교가 아닌 항목은 넣지 않는다.
+    metrics: {
+      '전날 오후·저녁 비': { cur: eveRain.length, thr: c.A_min_rain_hours, unit: '시간', dir: 'gte' },
+      '새벽 영하': { cur: morning.length ? Math.min(...morning.map(h => h.T)) : null, thr: c.A_freeze_temp, unit: '℃', dir: 'lte' },
+      '결빙 시점 습함': { cur: depMin, thr: c.A_max_dep, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 강수형
@@ -269,6 +277,11 @@ function icingJudge(hours, target) {
       ['강수 중 습함', prDep !== null && prDep <= c.DS_max_dep,
         prDep !== null ? `기온-이슬점 차 ${icingPyFixed(prDep, 1)}℃ (기준 ${c.DS_max_dep}℃ 이하)` : '해당 강수 없음'],
     ],
+    metrics: {
+      '밤사이 노면 냉각': { cur: tminNight, thr: c.DS_night_min_temp, unit: '℃', dir: 'lte' },
+      '영하 근처 강수 지속': { cur: coldPr.length, thr: c.DS_min_precip_hours, unit: '시간', dir: 'gte' },
+      '강수 중 습함': { cur: prDep, thr: c.DS_max_dep, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 증발냉각(주의) — 기온은 영상이지만 젖은 노면이 마르며 노면 온도를 떨어뜨리는 경우
@@ -290,6 +303,10 @@ function icingJudge(hours, target) {
       ['습구온도 영하', wbMin !== null && wbMin <= c.C3_wetbulb_freeze,
         wbMin !== null ? `00~08시 최저 습구온도 ${icingPyFixed(wbMin, 1)}℃ (기준 ${icingPyFixed(c.C3_wetbulb_freeze, 0)}℃ 이하)` : '해당 시간 없음'],
     ],
+    metrics: {
+      '전날 오후·저녁 비': { cur: eveRain.length, thr: c.A_min_rain_hours, unit: '시간', dir: 'gte' },
+      '습구온도 영하': { cur: wbMin, thr: c.C3_wetbulb_freeze, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 서리(주의) — 맑고 바람 약한 새벽, 기온이 이슬점 가까이 떨어져 생기는 서리
@@ -303,6 +320,9 @@ function icingJudge(hours, target) {
       ['맑고 바람 약한 새벽', frostHours.length >= c.FROST_min_hours,
         `조건 충족 ${frostHours.length}시간 (기준 ${c.FROST_min_hours}시간 이상)`],
     ],
+    metrics: {
+      '맑고 바람 약한 새벽': { cur: frostHours.length, thr: c.FROST_min_hours, unit: '시간', dir: 'gte' },
+    },
   });
 
   // ---- 재결빙(주의) — 최근 내린 눈·진눈깨비가 녹지 않고 남았다가 다시 어는 경우
@@ -323,6 +343,11 @@ function icingJudge(hours, target) {
       ['새벽 영하', rfMorningMin !== null && rfMorningMin <= c.RF_freeze_temp,
         rfMorningMin !== null ? `00~08시 최저 ${icingPyFixed(rfMorningMin, 0)}℃ (기준 ${icingPyFixed(c.RF_freeze_temp, 0)}℃ 이하)` : '자료 없음'],
     ],
+    metrics: {
+      '최근 눈·진눈깨비': { cur: snowHours.length, thr: c.RF_min_snow_hours, unit: '시간', dir: 'gte' },
+      '녹을 만큼 습함': { cur: snowDepMin, thr: c.RF_max_dep, unit: '℃', dir: 'lte' },
+      '새벽 영하': { cur: rfMorningMin, thr: c.RF_freeze_temp, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 물고임 잔류(주의) — 최근 많은 비가 배수 안 되는 구간에 남아 있다가 어는 경우
@@ -338,6 +363,10 @@ function icingJudge(hours, target) {
       ['새벽 영하', pdMorningMin !== null && pdMorningMin <= c.PD_freeze_temp,
         pdMorningMin !== null ? `00~08시 최저 ${icingPyFixed(pdMorningMin, 0)}℃ (기준 ${icingPyFixed(c.PD_freeze_temp, 0)}℃ 이하)` : '자료 없음'],
     ],
+    metrics: {
+      '최근 많은 비': { cur: totalPcp, thr: c.PD_min_mm, unit: 'mm', dir: 'gte' },
+      '새벽 영하': { cur: pdMorningMin, thr: c.PD_freeze_temp, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 기온 영상·노면 영하(주의) — 결빙형(A) 기온 기준만 완화했을 때 충족하는 경우(A 미충족 시만)
@@ -352,6 +381,9 @@ function icingJudge(hours, target) {
       ['기온 1℃ 이하(완화 기준)', wsFreeze.length > 0,
         morning.length ? `00~08시 최저 ${icingPyFixed(Math.min(...morning.map(h => h.T)), 0)}℃ (완화 기준 ${icingPyFixed(c.WS_freeze_temp, 0)}℃ 이하)` : '자료 없음'],
     ],
+    metrics: {
+      '기온 1℃ 이하(완화 기준)': { cur: morning.length ? Math.min(...morning.map(h => h.T)) : null, thr: c.WS_freeze_temp, unit: '℃', dir: 'lte' },
+    },
   });
 
   // ---- 저녁 결빙(주의) — 00~08시 판정보다 이른, 당일 20~24시 결빙
@@ -367,6 +399,9 @@ function icingJudge(hours, target) {
       ['저녁 영하', eveFreezeHours.length > 0,
         eve.length ? `20~24시 결빙 조건 충족 ${eveFreezeHours.length}시간` : '자료 없음'],
     ],
+    metrics: {
+      '저녁 전 비': { cur: eveRain1220.length, thr: c.EVE_min_rain_hours, unit: '시간', dir: 'gte' },
+    },
   });
 
   // ---- 단계 결정
@@ -592,6 +627,26 @@ async function icingCollectHours(target, forecastHourlyRows, onProgress) {
 }
 
 /* ===================== 메인 진입점 ===================== */
+/* "■조치" 문구 — scripts/icing-notify.js의 build1Message()와 같은 결정 트리를 여기 한 곳에만
+   둔다(알림 문구와 사이트 화면이 서로 다른 말을 하지 않게). 알림 스크립트는 이 함수를 그대로
+   불러써 메시지 전문을 만들고, 사이트는 "■조치" 상자에 같은 문자열을 그대로 보여준다.
+   judge()의 level/checks에는 전혀 영향 없는, 결과를 그대로 참조만 하는 순수 함수. */
+function icingActionText(res) {
+  if (res.level === 3) {
+    return '제설제 살포인원 05시 조기출근 → 결빙 취약구간(그늘·물고임·보도) 제설제 사전 살포, 06시 승객 보행 전 완료 후 결과 단톡방 공유';
+  }
+  if (res.level === 2) {
+    if (res.types.includes('저녁결빙')) {
+      return '추가 인원 조기출근 없음. 야간 점검자가 취약구간(그늘·물고임·보도) 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출';
+    }
+    if (res.types.includes('재결빙') || res.types.includes('물고임')) {
+      return '추가 조기출근 없음. 야간 점검자가 05시경 물고임 구간 제수 및 취약구간 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출';
+    }
+    return '추가 조기출근 없음. 야간 점검자가 05시경 취약구간(그늘·물고임·보도) 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출';
+  }
+  return null;
+}
+
 /* target이 없으면 기본 대상일(정오 이후 내일, 그 전 오늘) 사용.
    반환값은 icing_rules.py judge() 결과에 base/grid/now/default_target/criteria를 더한 것
    (app.py api_judge()와 동일한 형태) */
@@ -627,6 +682,6 @@ if (typeof module !== 'undefined' && module.exports) {
     icingTargetToMs, icingTargetIso, icingFmtMdH, icingFmtHm, icingFmtDateTime,
     icingDewpoint, icingWetbulb, icingSunrise, icingJudge,
     icingCollectHours, icingFetchObsHour,
-    icingRunJudge,
+    icingRunJudge, icingActionText,
   };
 }

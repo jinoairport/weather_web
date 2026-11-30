@@ -44,6 +44,15 @@ const LINK = 'https://jinoairport.github.io/weather_web/icing.html';
 // 2통("시간별 그래프 보기") 버튼만 이 링크로 — icing.html이 view=graph를 보면 판정·그래프를
 // 그린 뒤 그래프 영역으로 자동 스크롤한다. 1통·나머지 버튼은 기존 LINK 그대로.
 const GRAPH_LINK = 'https://jinoairport.github.io/weather_web/icing.html?view=graph';
+
+/* 카톡 버튼 링크에 발송 시각을 붙인다(링크 파라미터만 — 메시지 본문은 그대로).
+   icing.html이 이 값을 보고 "지금 화면이 그 알림을 받은 시각과 예보 기준이 다를 수 있다"는
+   안내를 보여준다(링크를 누른 시각이 발송 시각보다 한참 뒤일 수 있으므로). */
+function linkWithSentTime(base, nowHHMM) {
+  const sent = String(nowHHMM || '').replace(':', '');
+  if (!sent) return base;
+  return `${base}${base.includes('?') ? '&' : '?'}from=kakao&sent=${sent}`;
+}
 const DAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 /* GITHUB_OUTPUT에 이 실행이 실제로 판정을 했는지(ran) 적어둔다 — 워크플로가 이 값으로
@@ -232,7 +241,10 @@ function tempRangeKo(min, max) {
   return min === max ? `${min}℃` : `${min}~${max}℃`;
 }
 
-function build1Message(res) {
+/* ■조치 문구는 js/icing.js의 icingActionText(res)에서 가져온다 — 사이트(icing.html)의
+   "■ 조치" 상자와 같은 곳(한 함수)에서 나오므로 서로 다른 말을 할 수 없다. 그 함수는
+   judge()의 level/types만 보는 순수 함수라 여기서 결과가 달라질 일이 없다. */
+function build1Message(res, icing) {
   const header = fmtHeaderDate(res.target);
   if (res.level === 3) {
     const primary = pickPrimaryType(res);
@@ -242,7 +254,7 @@ function build1Message(res) {
     return composeWithLimit([
       { text: `[김해공항 노면결빙 예보] ${header} 새벽 「위험」` },
       { text: `■예상: ${expect}`, trimmable: true },
-      { text: '■조치: 제설제 살포인원 05시 조기출근 → 결빙 취약구간(그늘·물고임·보도) 제설제 사전 살포, 06시 승객 보행 전 완료 후 결과 단톡방 공유' },
+      { text: `■조치: ${icing.icingActionText(res)}` },
       { text: '※이후 단계가 바뀌면 재판정 통보' },
     ]);
   }
@@ -251,19 +263,15 @@ function build1Message(res) {
     return composeWithLimit([
       { text: `[김해공항 노면결빙 예보] ${header} 오늘 저녁 「주의」` },
       { text: `■예상: ${hourOnlyKo(res.evening_freeze_start_time) || '저녁'}경부터 노면 결빙 가능`, trimmable: true },
-      { text: '■조치: 추가 인원 조기출근 없음. 야간 점검자가 취약구간(그늘·물고임·보도) 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출' },
+      { text: `■조치: ${icing.icingActionText(res)}` },
       { text: '※이후 단계가 바뀌면 재판정 통보' },
     ]);
   }
-  // 재결빙(눈 녹은 물 재결빙)·물고임 잔류는 물기 제거가 핵심이라 조치 문구를 따로 쓴다
-  const action = (res.types.includes('재결빙') || res.types.includes('물고임'))
-    ? '추가 조기출근 없음. 야간 점검자가 05시경 물고임 구간 제수 및 취약구간 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출'
-    : '추가 조기출근 없음. 야간 점검자가 05시경 취약구간(그늘·물고임·보도) 순찰 → 결빙 시 국부 살포·단톡방 보고, 범위가 넓으면 살포인원 호출';
-  // 그 외(증발냉각/서리/노면영하/조기회복/강풍) — 사유와 관계없이 공통 예상 문구
+  // 그 외(증발냉각/서리/재결빙/물고임/노면영하/조기회복/강풍) — 사유와 관계없이 공통 예상 문구
   return composeWithLimit([
     { text: `[김해공항 노면결빙 예보] ${header} 새벽 「주의」` },
     { text: `■예상: 05~07시 취약구간 얇은 결빙 가능(일출 ${res.sunrise}, 06시 보행 전 확인 필요)`, trimmable: true },
-    { text: `■조치: ${action}` },
+    { text: `■조치: ${icing.icingActionText(res)}` },
     { text: '※이후 단계가 바뀌면 재판정 통보' },
   ]);
 }
@@ -814,11 +822,11 @@ async function runSampleSend(icing, sample, kakaoRestKey, kakaoClientSecret, kak
   if (spec.kind === 'alert') {
     const res = loadFixtureRes(icing, spec.dateIso);
     messages = res.level >= 2
-      ? [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]]
-      : [[buildCalmMessage(res), '결빙예측 페이지', LINK]];
+      ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]]
+      : [[buildCalmMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else {
     const { prior, res } = buildSampleReassessUp(icing);
-    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', LINK]];
+    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
   messages = messages.map(([text, buttonTitle, link]) => [prefixSampleTag(text), buttonTitle, link]);
 
@@ -1041,12 +1049,12 @@ async function main() {
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
   if (isManual) {
     messages = res.level >= 2
-      ? [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]]
-      : [[buildCalmMessage(res), '결빙예측 페이지', LINK]];
+      ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]]
+      : [[buildCalmMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'initial') {
-    messages = [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]];
+    messages = [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]];
   } else if (kind === 'escalate' || kind === 'cleanup') {
-    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', LINK]];
+    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
 
   if (!messages) {

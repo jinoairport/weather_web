@@ -161,7 +161,14 @@ def judge(hours, target):
              f"00~08시 최저 {min(h['T'] for h in morning):.0f}℃" if morning else "자료 없음"),
             ("결빙 시점 습함", dep_min is not None and dep_min <= c["A_max_dep"],
              f"기온-이슬점 차 {dep_min:.1f}℃ (기준 {c['A_max_dep']}℃ 이하)" if dep_min is not None else "해당 시간 없음"),
-        ]})
+        ],
+        # 표시 전용 구조화 수치(판정에는 쓰이지 않음) — js/icing.js와 같은 필드. backtest의
+        # '근접' 분석에 쓴다(level/met 계산에는 전혀 영향 없음).
+        "metrics": {
+            "전날 오후·저녁 비": {"cur": len(eve_rain), "thr": c["A_min_rain_hours"], "unit": "시간", "dir": "gte"},
+            "새벽 영하": {"cur": (min(h["T"] for h in morning) if morning else None), "thr": c["A_freeze_temp"], "unit": "℃", "dir": "lte"},
+            "결빙 시점 습함": {"cur": dep_min, "thr": c["A_max_dep"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 강수형
     tmin_night = min((h["T"] for h in night), default=None)
@@ -181,7 +188,12 @@ def judge(hours, target):
              f"{c['DS_precip_temp']:.0f}℃ 이하 강수 {len(cold_pr)}시간{' (' + ', '.join(kinds) + ')' if kinds else ''} (기준 {c['DS_min_precip_hours']}시간 이상)"),
             ("강수 중 습함", pr_dep is not None and pr_dep <= c["DS_max_dep"],
              f"기온-이슬점 차 {pr_dep:.1f}℃ (기준 {c['DS_max_dep']}℃ 이하)" if pr_dep is not None else "해당 강수 없음"),
-        ]})
+        ],
+        "metrics": {
+            "밤사이 노면 냉각": {"cur": tmin_night, "thr": c["DS_night_min_temp"], "unit": "℃", "dir": "lte"},
+            "영하 근처 강수 지속": {"cur": len(cold_pr), "thr": c["DS_min_precip_hours"], "unit": "시간", "dir": "gte"},
+            "강수 중 습함": {"cur": pr_dep, "thr": c["DS_max_dep"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 증발냉각(주의) — 기온은 영상이지만 젖은 노면이 마르며 노면 온도를 떨어뜨리는 경우
     after_last_rain_morning = [h for h in morning if (last is None or h["dt"] > last)]
@@ -198,7 +210,11 @@ def judge(hours, target):
              f"마지막 강수 {last.strftime('%m/%d %H시') if last else '없음'} (기준 {c['A_last_rain_hour']}시 이후)"),
             ("습구온도 영하", wb_min is not None and wb_min <= c["C3_wetbulb_freeze"],
              f"00~08시 최저 습구온도 {wb_min:.1f}℃ (기준 {c['C3_wetbulb_freeze']:.0f}℃ 이하)" if wb_min is not None else "해당 시간 없음"),
-        ]})
+        ],
+        "metrics": {
+            "전날 오후·저녁 비": {"cur": len(eve_rain), "thr": c["A_min_rain_hours"], "unit": "시간", "dir": "gte"},
+            "습구온도 영하": {"cur": wb_min, "thr": c["C3_wetbulb_freeze"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 서리(주의) — 맑고 바람 약한 새벽, 기온이 이슬점 가까이 떨어져 생기는 서리
     frost_hours = [h for h in morning
@@ -211,7 +227,10 @@ def judge(hours, target):
         "items": [
             ("맑고 바람 약한 새벽", len(frost_hours) >= c["FROST_min_hours"],
              f"조건 충족 {len(frost_hours)}시간 (기준 {c['FROST_min_hours']}시간 이상)"),
-        ]})
+        ],
+        "metrics": {
+            "맑고 바람 약한 새벽": {"cur": len(frost_hours), "thr": c["FROST_min_hours"], "unit": "시간", "dir": "gte"},
+        }})
 
     # ---- 재결빙(주의) — 최근 내린 눈·진눈깨비가 녹지 않고 남았다가 다시 어는 경우
     window48 = rng(d0 - c["RF_window_hours"] * H, d0)
@@ -231,7 +250,12 @@ def judge(hours, target):
              f"기온-이슬점 차 {snow_dep_min:.1f}℃ (기준 {c['RF_max_dep']}℃ 이하)" if snow_dep_min is not None else "해당 강수 없음"),
             ("새벽 영하", rf_morning_min is not None and rf_morning_min <= c["RF_freeze_temp"],
              f"00~08시 최저 {rf_morning_min:.0f}℃ (기준 {c['RF_freeze_temp']:.0f}℃ 이하)" if rf_morning_min is not None else "자료 없음"),
-        ]})
+        ],
+        "metrics": {
+            "최근 눈·진눈깨비": {"cur": len(snow_hours), "thr": c["RF_min_snow_hours"], "unit": "시간", "dir": "gte"},
+            "녹을 만큼 습함": {"cur": snow_dep_min, "thr": c["RF_max_dep"], "unit": "℃", "dir": "lte"},
+            "새벽 영하": {"cur": rf_morning_min, "thr": c["RF_freeze_temp"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 물고임 잔류(주의) — 최근 많은 비가 배수 안 되는 구간에 남아 있다가 어는 경우
     window36 = rng(d0 - c["PD_window_hours"] * H, d0)
@@ -246,7 +270,11 @@ def judge(hours, target):
              f"최근 {c['PD_window_hours']}시간 누적 {total_pcp:.1f}mm (기준 {c['PD_min_mm']:.0f}mm 이상)"),
             ("새벽 영하", pd_morning_min is not None and pd_morning_min <= c["PD_freeze_temp"],
              f"00~08시 최저 {pd_morning_min:.0f}℃ (기준 {c['PD_freeze_temp']:.0f}℃ 이하)" if pd_morning_min is not None else "자료 없음"),
-        ]})
+        ],
+        "metrics": {
+            "최근 많은 비": {"cur": total_pcp, "thr": c["PD_min_mm"], "unit": "mm", "dir": "gte"},
+            "새벽 영하": {"cur": pd_morning_min, "thr": c["PD_freeze_temp"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 기온 영상·노면 영하(주의) — 결빙형(A) 기온 기준만 완화했을 때 충족하는 경우(A 미충족 시만)
     ws_freeze = [h for h in morning if h["T"] <= c["WS_freeze_temp"] and (last is None or h["dt"] > last)]
@@ -259,7 +287,10 @@ def judge(hours, target):
         "items": [
             ("기온 1℃ 이하(완화 기준)", bool(ws_freeze),
              f"00~08시 최저 {min((h['T'] for h in morning), default=float('nan')):.0f}℃ (완화 기준 {c['WS_freeze_temp']:.0f}℃ 이하)" if morning else "자료 없음"),
-        ]})
+        ],
+        "metrics": {
+            "기온 1℃ 이하(완화 기준)": {"cur": (min(h["T"] for h in morning) if morning else None), "thr": c["WS_freeze_temp"], "unit": "℃", "dir": "lte"},
+        }})
 
     # ---- 저녁 결빙(주의) — 00~08시 판정보다 이른, 당일 20~24시 결빙
     eve_rain_1220 = [h for h in eve if is_precip(h) and d0 - 12 * H <= h["dt"] < d0 - 4 * H]
@@ -273,7 +304,10 @@ def judge(hours, target):
              f"{len(eve_rain_1220)}시간 (기준 {c['EVE_min_rain_hours']}시간 이상)"),
             ("저녁 영하", bool(eve_freeze_hours),
              f"20~24시 결빙 조건 충족 {len(eve_freeze_hours)}시간" if eve else "자료 없음"),
-        ]})
+        ],
+        "metrics": {
+            "저녁 전 비": {"cur": len(eve_rain_1220), "thr": c["EVE_min_rain_hours"], "unit": "시간", "dir": "gte"},
+        }})
 
     # ---- 단계 결정
     level = 3 if (A or DS) else 0
