@@ -17,6 +17,7 @@ function _saveOvCache(allData) {
         return {
           aptCode: item.apt.code,
           current: item.current,
+          isMock: !!item.isMock,
           days: item.days.map(function(dy) {
             return {
               date: dy.date.toISOString(), amWx: dy.amWx, pmWx: dy.pmWx,
@@ -40,7 +41,7 @@ function _loadOvCache() {
       var apt = AIRPORTS.find(function(a) { return a.code === item.aptCode; });
       if (!apt) return null;
       item.days.forEach(function(dy) { dy.date = new Date(dy.date); });
-      return { apt: apt, current: item.current, days: item.days };
+      return { apt: apt, current: item.current, days: item.days, isMock: !!item.isMock };
     }).filter(Boolean);
     if (restored.length < AIRPORTS.length) return null;
     return restored;
@@ -1035,7 +1036,8 @@ function renderOvTable(allData, dates) {
 
     /* ── 날씨 행 ── */
     h += '<tr class="ov-wx-row">';
-    h += '<td class="ov-apt-cell" rowspan="3">' + apt.name + '</td>';
+    h += '<td class="ov-apt-cell" rowspan="3">' + apt.name +
+         (item.isMock ? ' <span class="ov-mock-badge">예시</span>' : '') + '</td>';
     h += '<td class="ov-warn-cell" data-code="' + apt.code + '" rowspan="3" contenteditable="true">-</td>';
     h += '<td class="ov-label">날씨</td>';
     dates.forEach(function(d) {
@@ -1114,10 +1116,15 @@ function renderOvTable(allData, dates) {
 /* ===================== 단일 공항 데이터 로드 ===================== */
 async function loadAptData(apt, chipEl) {
   if (chipEl) chipEl.className = 'ov-chip loading';
+  /* 조회 실패로 mockAptData()가 쓰였는지 — overview.js의 조회 로직(위 kmaFetchApt 등)은
+     전혀 바꾸지 않고, 아래 결과(result)가 어느 mockAptData() 분기를 거쳤는지만 표시용으로
+     기록한다. 판정값·배치 로직에는 전혀 영향 없음(isMock은 화면 배지에만 쓰임). */
+  var isMock = false;
   try {
     var result;
     if (!CONFIG.API_KEY) {
       result = mockAptData(apt);
+      isMock = true;
     } else {
       /* 단기예보 + METAR + NCST 3개 병렬 호출 */
       var three = await Promise.allSettled([
@@ -1129,9 +1136,10 @@ async function loadAptData(apt, chipEl) {
 
       if (fcstP.status === 'fulfilled') {
         result = parseAptItems(fcstP.value);
-        if (!result.days.length) result = mockAptData(apt);
+        if (!result.days.length) { result = mockAptData(apt); isMock = true; }
       } else {
         result = mockAptData(apt);
+        isMock = true;
       }
 
       /* 1순위: METAR → current 보강 (실측기온·풍향풍속·시정·QNH) */
@@ -1212,13 +1220,16 @@ async function loadAptData(apt, chipEl) {
       }
     }
 
-    if (chipEl) chipEl.className = 'ov-chip done';
-    return { apt: apt, days: result.days, current: result.current };
+    if (chipEl) {
+      chipEl.className = isMock ? 'ov-chip mock' : 'ov-chip done';
+      if (isMock) chipEl.textContent = apt.name + ' 예시';
+    }
+    return { apt: apt, days: result.days, current: result.current, isMock: isMock };
   } catch (e) {
     console.warn('[' + apt.code + '] 실패:', e.message);
-    if (chipEl) chipEl.className = 'ov-chip err';
+    if (chipEl) { chipEl.className = 'ov-chip err'; }
     var mock = mockAptData(apt);
-    return { apt: apt, days: mock.days, current: mock.current };
+    return { apt: apt, days: mock.days, current: mock.current, isMock: true };
   }
 }
 
@@ -1253,9 +1264,12 @@ async function loadAll() {
   var _navType = (performance.getEntriesByType('navigation')[0] || {}).type;
   var cachedAll = (_navType === 'reload') ? null : _loadOvCache();
   if (cachedAll) {
-    // 캐시 데이터 사용
-    AIRPORTS.forEach(function(apt) {
-      if (chips[apt.code]) chips[apt.code].className = 'ov-chip done';
+    // 캐시 데이터 사용 — 캐시 당시 예시(mock) 자료였으면 칩도 그대로 반영
+    cachedAll.forEach(function(item) {
+      var chip = chips[item.apt.code];
+      if (!chip) return;
+      if (item.isMock) { chip.className = 'ov-chip mock'; chip.textContent = item.apt.name + ' 예시'; }
+      else chip.className = 'ov-chip done';
     });
     renderOvTable(cachedAll, dates);
     fetchAllWarnings().then(function(result) {
@@ -1289,7 +1303,7 @@ async function loadAll() {
       if (r.status === 'fulfilled') allData.push(r.value);
       else {
         var mock = mockAptData(batch[j]);
-        allData.push({ apt:batch[j], days:mock.days, current:mock.current });
+        allData.push({ apt:batch[j], days:mock.days, current:mock.current, isMock:true });
       }
     });
     if (i+BATCH < AIRPORTS.length)
