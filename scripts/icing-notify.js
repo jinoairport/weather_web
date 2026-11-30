@@ -41,6 +41,9 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const LOG_DIR = path.join(ROOT, 'data', 'icing-log');
 const LINK = 'https://jinoairport.github.io/weather_web/icing.html';
+// 2통("시간별 그래프 보기") 버튼만 이 링크로 — icing.html이 view=graph를 보면 판정·그래프를
+// 그린 뒤 그래프 영역으로 자동 스크롤한다. 1통·나머지 버튼은 기존 LINK 그대로.
+const GRAPH_LINK = 'https://jinoairport.github.io/weather_web/icing.html?view=graph';
 const DAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 /* GITHUB_OUTPUT에 이 실행이 실제로 판정을 했는지(ran) 적어둔다 — 워크플로가 이 값으로
@@ -659,11 +662,12 @@ function updateGithubSecret(name, value) {
 }
 
 /* ===================== 9. 카카오 "나에게 보내기" 전송 ===================== */
-async function sendKakaoMemo(accessToken, text, buttonTitle) {
+async function sendKakaoMemo(accessToken, text, buttonTitle, link) {
+  const url = link || LINK;
   const template = {
     object_type: 'text',
     text,
-    link: { web_url: LINK, mobile_web_url: LINK },
+    link: { web_url: url, mobile_web_url: url },
     button_title: buttonTitle || '결빙예측 페이지',
   };
   const resp = await fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
@@ -708,15 +712,16 @@ async function fetchFriendUuids(accessToken, excludeUuids) {
 
 /* 친구 전원에게 같은 메시지를 보낸다 — receiver_uuids는 최대 5명씩 나눠 보낸다(공식 제한).
    반환값은 집계(count)뿐이다 — 이름·uuid는 호출부를 포함해 어디에도 로그로 남기지 않는다. */
-async function sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids) {
+async function sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids, link) {
   const uuids = await fetchFriendUuids(accessToken, excludeUuids);
   const result = { total: uuids.length, successCount: 0, failCount: 0, failCodes: [] };
   if (!uuids.length) return result;
 
+  const url = link || LINK;
   const template = {
     object_type: 'text',
     text,
-    link: { web_url: LINK, mobile_web_url: LINK },
+    link: { web_url: url, mobile_web_url: url },
     button_title: buttonTitle || '결빙예측 페이지',
   };
 
@@ -809,31 +814,31 @@ async function runSampleSend(icing, sample, kakaoRestKey, kakaoClientSecret, kak
   if (spec.kind === 'alert') {
     const res = loadFixtureRes(icing, spec.dateIso);
     messages = res.level >= 2
-      ? [[build1Message(res), '결빙예측 페이지'], [build2Message(res), '시간별 그래프 보기']]
-      : [[buildCalmMessage(res), '결빙예측 페이지']];
+      ? [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]]
+      : [[buildCalmMessage(res), '결빙예측 페이지', LINK]];
   } else {
     const { prior, res } = buildSampleReassessUp(icing);
-    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지']];
+    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', LINK]];
   }
-  messages = messages.map(([text, buttonTitle]) => [prefixSampleTag(text), buttonTitle]);
+  messages = messages.map(([text, buttonTitle, link]) => [prefixSampleTag(text), buttonTitle, link]);
 
   console.log(`시험발송: sample=${sample}`);
   messages.forEach(([text]) => console.log(`  메시지 1건 (${text.length}자)`));
 
   const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-  for (const [text, buttonTitle] of messages) {
+  for (const [text, buttonTitle, link] of messages) {
     // eslint-disable-next-line no-await-in-loop
-    await sendKakaoMemo(accessToken, text, buttonTitle);
+    await sendKakaoMemo(accessToken, text, buttonTitle, link);
   }
 
   if (process.env.ICING_SEND_FRIENDS === 'true') {
     const excludeUuids = new Set(
       String(process.env.KAKAO_EXCLUDE_UUIDS || '').split(',').map(s => s.trim()).filter(Boolean),
     );
-    for (const [text, buttonTitle] of messages) {
+    for (const [text, buttonTitle, link] of messages) {
       try {
         // eslint-disable-next-line no-await-in-loop
-        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids);
+        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids, link);
         console.log(`친구 발송(시험): 대상 ${r.total}명, 성공 ${r.successCount}, 실패 ${r.failCount}`);
       } catch (e) {
         console.log('친구 발송(시험) 실패:', e.message);
@@ -1033,15 +1038,15 @@ async function main() {
   else if (res.level > maxAlerted) kind = 'escalate';
   else if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted) kind = 'cleanup';
 
-  let messages = null; // [[text, buttonTitle], ...] — 순서대로 연달아 발송
+  let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
   if (isManual) {
     messages = res.level >= 2
-      ? [[build1Message(res), '결빙예측 페이지'], [build2Message(res), '시간별 그래프 보기']]
-      : [[buildCalmMessage(res), '결빙예측 페이지']];
+      ? [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]]
+      : [[buildCalmMessage(res), '결빙예측 페이지', LINK]];
   } else if (kind === 'initial') {
-    messages = [[build1Message(res), '결빙예측 페이지'], [build2Message(res), '시간별 그래프 보기']];
+    messages = [[build1Message(res), '결빙예측 페이지', LINK], [build2Message(res), '시간별 그래프 보기', GRAPH_LINK]];
   } else if (kind === 'escalate' || kind === 'cleanup') {
-    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지']];
+    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', LINK]];
   }
 
   if (!messages) {
@@ -1069,9 +1074,9 @@ async function main() {
   let accessToken;
   try {
     accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-    for (const [text, buttonTitle] of messages) {
+    for (const [text, buttonTitle, link] of messages) {
       // eslint-disable-next-line no-await-in-loop
-      await sendKakaoMemo(accessToken, text, buttonTitle);
+      await sendKakaoMemo(accessToken, text, buttonTitle, link);
     }
   } catch (e) {
     // "나에게" 발송(기존 운영 경로)이 실패하면 지금까지와 똑같이 치명적 실패로 처리한다.
@@ -1085,10 +1090,10 @@ async function main() {
   // 전체 실행을 실패로 만들지 않고, 이상 감지 알림으로만 알린다(공개 로그엔 인원 수만 남긴다).
   if (sendToFriends) {
     const totals = { total: 0, successCount: 0, failCount: 0, failCodes: [] };
-    for (const [text, buttonTitle] of messages) {
+    for (const [text, buttonTitle, link] of messages) {
       try {
         // eslint-disable-next-line no-await-in-loop
-        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids);
+        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids, link);
         totals.total += r.total;
         totals.successCount += r.successCount;
         totals.failCount += r.failCount;
