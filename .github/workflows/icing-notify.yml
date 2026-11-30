@@ -25,6 +25,18 @@ on:
         description: "수동 테스트일 때만 의미 있음 — true로 주면 '나에게' 말고 친구에게도 시험 발송한다(기본은 나에게만)"
         required: false
         default: 'false'
+      sample:
+        description: "수동 테스트 전용 — 실제 판정 대신 고정 예시 메시지를 그대로 발송(모든 메시지 앞에 [시험발송] 표시). data/icing-log엔 남기지 않음"
+        required: false
+        type: choice
+        default: 'none'
+        options:
+          - 'none'
+          - '위험_비그친뒤'
+          - '위험_비눈'
+          - '주의_증발냉각'
+          - '주의_재결빙'
+          - '재판정_상향'
 
 permissions:
   contents: write
@@ -62,6 +74,7 @@ jobs:
           KAKAO_EXCLUDE_UUIDS: ${{ secrets.KAKAO_EXCLUDE_UUIDS }}
           ICING_IS_MANUAL: ${{ steps.ctx.outputs.is_manual }}
           ICING_SEND_FRIENDS: ${{ github.event.inputs.send_friends }}
+          ICING_SAMPLE: ${{ github.event.inputs.sample }}
         run: node scripts/icing-notify.js
 
       # steps.judge.outputs.ran: 감시 시간대 밖 자동 실행·같은 시(hour) 중복 실행처럼
