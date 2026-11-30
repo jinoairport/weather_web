@@ -97,6 +97,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
 .action-box b{color:var(--c)}
 .live-obs-line{font-size:13px;color:var(--sub);font-family:var(--mono);margin-top:8px}
 .live-obs-line .obs-stale{opacity:.55}
+.live-obs-line small{font-family:inherit;font-size:11.5px;opacity:.75}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
 .monitor-status{font-size:12.5px;margin-bottom:10px;font-family:var(--mono)}
@@ -683,7 +684,7 @@ function liveObsSummaryHtml(liveObs, nowMs){
   if (ground && ground.TS != null) {
     const hm = (ground.obs_time||"").slice(11,16) || "-";
     const old = (nowMs - ground.hourMs) > 3*3600000;
-    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${old?" (지연)":""}</span>`);
+    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${old?" (지연)":""} <small>(흙·잔디 표면, 노면 아님)</small></span>`);
   }
   return parts.length ? `<div class="live-obs-line">${parts.join(" · ")}</div>` : "";
 }
@@ -800,6 +801,7 @@ function render(j, log, liveObs){
         격자 예보(5km, 격자 ${j.grid})는 공항 안의 그늘·물고임 구간 차이를 반영하지 못하므로, '주의' 이상이면 취약 구간 순찰로 확인하세요.
         판정 결과는 자동 알림이 실행될 때마다 저장소에 기록되며, 상단 "판정 기록" 버튼으로 볼 수 있습니다.</p>
       <p class="note">공항 실측(METAR)은 기상청 API허브(예비: IEM)에서, 지면온도는 북부산(296) ASOS 관측소(공항 밖·흙 지면, 활주로 노면 아님)에서 받습니다.
+        북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
         김해공항은 AMOS(공항 자체 활주로 노면온도 관측)에 포함되지 않아, 실제 활주로 노면온도 자료는 아직 없습니다 — 공항 실측·지면온도는 모두 판정에 쓰이지 않는 참고·검증용입니다.</p>
     </details>`;
 }
@@ -841,7 +843,7 @@ function renderLog(log, season) {
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
       <p class="note">공항 실측·지면온도 열은 검증용 참고자료입니다(판정에 쓰이지 않음).</p>
-      <table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면</th></tr></thead>
+      <table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면(흙·잔디)</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7">기록이 없습니다.</td></tr>'}</tbody></table>
       ${anomalies.length ? `<h3>지연·오류 알림</h3><table><thead><tr><th>시각</th><th>내용</th></tr></thead><tbody>${anomalyRows}</tbody></table>` : ""}
       <p><button onclick="load(target)">← 돌아가기</button></p>
@@ -912,10 +914,10 @@ function chart(j, liveObs){
     if (groundPts.length) {
       const gpath = groundPts.map(p => `${x(p.i)},${y(p.v)}`).join(" L");
       s += `<path d="M${gpath}" fill="none" stroke="var(--ground)" stroke-width="2" stroke-dasharray="4 3"/>`;
-      groundPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.6" fill="var(--ground)"><title>북부산 지면 ${p.v}℃</title></circle>`; });
+      groundPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.6" fill="var(--ground)"><title>북부산 지면(흙·잔디) ${p.v}℃ — 노면 아님</title></circle>`; });
       const lastG = groundPts[groundPts.length - 1];
       const nearG = lastG.i > n * 0.82;
-      s += `<text x="${x(lastG.i)+(nearG?-6:8)}" y="${y(lastG.v)-8}" font-size="12.5" text-anchor="${nearG?"end":"start"}" fill="var(--ground)">지면(노면)</text>`;
+      s += `<text x="${x(lastG.i)+(nearG?-6:8)}" y="${y(lastG.v)-8}" font-size="12.5" text-anchor="${nearG?"end":"start"}" fill="var(--ground)">지면(흙·잔디)</text>`;
     }
   }
   const [sh,sm]=j.sunrise.split(":").map(Number); const si=hs.findIndex(h=>h.dt.slice(0,10)===j.target&&+h.dt.slice(11,13)===sh);
