@@ -101,8 +101,8 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/apikey.js"></script>
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
-<script src="js/api.js"></script>
-<script src="js/icing.js"></script>
+<script src="js/api.js?v=20261130"></script>
+<script src="js/icing.js?v=20261130"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 const DESC = {
@@ -123,6 +123,20 @@ const TYPE_LABEL = {
 };
 let target = null;
 
+const ERROR_KIND_KO = { timeout: "시간초과", network: "응답오류", http: "응답오류", code: "코드오류" };
+
+/* 로딩 중(아직 결과가 렌더링되지 않은 상태)에 잡히지 않은 오류가 나면 "판정하는 중" 자리에
+   오류 메시지를 보여준다 — 그 외(이미 렌더링된 뒤)에는 화면을 건드리지 않는다. */
+function showUnhandledError(msg){
+  const main = document.getElementById("main");
+  if (main && main.querySelector(".loading")) {
+    main.innerHTML = `<div class="error"><b>판정하지 못했습니다.</b><br>${msg || "알 수 없는 오류"}<br><br>
+      잠시 후 새로고침해 주세요.</div>`;
+  }
+}
+window.addEventListener("error", e => showUnhandledError(e && e.message));
+window.addEventListener("unhandledrejection", e => showUnhandledError(e && e.reason && e.reason.message || String(e && e.reason)));
+
 function iso(d){return d.toISOString().slice(0,10)}
 function kdate(s){const d=new Date(s+"T00:00");return `${d.getMonth()+1}월 ${d.getDate()}일(${"일월화수목금토"[d.getDay()]})`}
 
@@ -139,10 +153,21 @@ async function load(t){
     const targetObj = t ? parseTargetStr(t) : undefined;
     const j = await icingRunJudge(targetObj);
     target=j.target; render(j); pressButtons();
+    maybeScrollToGraph(j);
   }catch(e){
     main.innerHTML=`<div class="error"><b>판정하지 못했습니다.</b><br>${e.message}<br><br>
       설정의 기상청 인증키와 인터넷 연결을 확인한 뒤 [다시 판정]을 누르세요.</div>`;
   }
+}
+
+/* 카톡 2통("시간별 그래프 보기") 버튼으로 ?view=graph를 달고 들어온 경우, 판정·그래프 그리기가
+   끝난 뒤 그래프 영역으로 자동 스크롤한다. 예시·이전 자료(stale)일 때는 보여줄 실제 그래프가
+   아니므로 스크롤하지 않는다(조회 실패 때 스크롤하지 않는 것과 같은 이유). */
+function maybeScrollToGraph(j){
+  if (!j || j.is_real === false || String(j.base||"").startsWith("⚠")) return;
+  if (new URLSearchParams(location.search).get("view") !== "graph") return;
+  const el = document.getElementById("timeline-section");
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function pressButtons(){
@@ -162,11 +187,13 @@ function render(j){
   const dim = stale ? " stale-dim" : "";
   let verdictHtml;
   if (stale) {
+    const kindKo = ERROR_KIND_KO[j.error_kind] || "";
     verdictHtml = `<div class="verdict">
       <div class="stale-warn">
-        <b>⚠ 기상청 예보를 받지 못했습니다.</b><br>
+        <b>⚠ 기상청 예보를 받지 못했습니다.${kindKo?` (${kindKo})`:""}</b><br>
+        잠시 후 새로고침해 주세요.<br><br>
         아래 내용은 예시·이전 자료라 판정에 쓸 수 없습니다.<br>
-        잠시 후 다시 판정하거나, <a href="https://www.weather.go.kr/w/index.do" target="_blank" rel="noopener">기상청 날씨누리</a>에서 직접 확인하세요.
+        <a href="https://www.weather.go.kr/w/index.do" target="_blank" rel="noopener">기상청 날씨누리</a>에서 직접 확인할 수도 있습니다.
       </div>
     </div>`;
   } else {
@@ -196,7 +223,7 @@ function render(j){
   }
   document.getElementById("main").innerHTML=`
     ${verdictHtml}
-    <section class="timeline${dim}">
+    <section class="timeline${dim}" id="timeline-section">
       <h2>전날 12시 ~ 당일 12시${badge}</h2>
       <div class="legend">
         <span><i style="background:var(--ink)"></i>기온</span>
