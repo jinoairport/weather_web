@@ -946,7 +946,16 @@ async function main() {
 
   // 자동 실행은 항상 친구에게도 보낸다. 수동 실행(Run workflow)은 send_friends=true를 줬을 때만
   // 보낸다 — 기본은 "나에게"만 가게 해 테스트 메시지가 단톡방 사람들에게 매번 가지 않게 한다.
-  const sendToFriends = !isManual || process.env.ICING_SEND_FRIENDS === 'true';
+  // (대소문자·앞뒤 공백에 안전하게 'true' 비교 — 워크플로 입력값이 그대로 오지 않는 경우를
+  //  다음에 바로 알아챌 수 있도록 수신값 자체도 로그에 남긴다)
+  const rawSendFriends = process.env.ICING_SEND_FRIENDS;
+  const sendToFriends = !isManual || String(rawSendFriends || '').trim().toLowerCase() === 'true';
+  if (isManual) {
+    console.log(`ICING_SEND_FRIENDS 수신값: ${JSON.stringify(rawSendFriends)}`);
+  }
+  if (!sendToFriends) {
+    console.log('친구 발송: 건너뜀(수동 실행이고 send_friends=true가 아님)');
+  }
   const excludeUuids = new Set(
     String(process.env.KAKAO_EXCLUDE_UUIDS || '').split(',').map(s => s.trim()).filter(Boolean),
   );
@@ -983,17 +992,13 @@ async function main() {
         totals.failCodes.push(e.message);
       }
     }
-    if (totals.total === 0 && totals.failCount === 0) {
-      console.log('친구 발송: 대상 없음(동의한 친구 없음)');
-    } else if (totals.failCount > 0) {
+    console.log(`친구 발송: 대상 ${totals.total}명, 성공 ${totals.successCount}, 실패 ${totals.failCount}`);
+    if (totals.failCount > 0) {
       const codes = Array.from(new Set(totals.failCodes)).join(', ');
-      console.log(`친구 발송: 성공 ${totals.successCount}명, 실패 ${totals.failCount}명`);
       await sendAnomalyAlert(
         kakaoRestKey, kakaoClientSecret, kakaoRefreshToken,
         `친구 발송 일부 실패(${totals.failCount}명, 코드 ${codes})`, nowDisplay,
       );
-    } else {
-      console.log(`친구 발송: 성공 ${totals.successCount}명`);
     }
   }
 
