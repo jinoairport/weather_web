@@ -60,20 +60,26 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
   background:conic-gradient(from 0deg,rgba(79,216,255,.65),rgba(79,216,255,0) 30%)}
 @media (prefers-reduced-motion:no-preference){.radar::before{animation:radarsweep 3.4s linear infinite}}
 @keyframes radarsweep{to{transform:rotate(360deg)}}
+.radar-site{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;z-index:2}
 .flake-wrap{position:absolute;transform:translate(-50%,-50%);pointer-events:none;opacity:1}
-.flake-wrap.flake-caution{color:var(--lv2)}
-.flake-wrap.flake-danger{color:var(--lv3)}
+.flake-wrap.flake-caution{color:var(--lv2);opacity:.85}
+.flake-wrap.flake-danger{color:var(--lv3);opacity:.85}
 .flake-wrap.flake-near{color:var(--lv0);opacity:.45}
-.flake-wrap.flake-center{color:#9aa7b0;opacity:.75;z-index:1}
+.flake-wrap.flake-watch{color:#9aa7b0;opacity:.15}
 @media (prefers-reduced-motion:no-preference){
   .flake-wrap.flake-caution,.flake-wrap.flake-near{animation:flakeblink 3.4s linear infinite}
   .flake-wrap.flake-danger{animation:flakeblinkStrong 1.7s linear infinite}
-  .flake-wrap.flake-center{animation:flakeblinkFaint 3.4s linear infinite}
+  .flake-wrap.flake-watch{animation:flakeWatch 3.4s linear infinite}
 }
-@keyframes flakeblink{0%{opacity:.2}12%{opacity:1}30%{opacity:.2}100%{opacity:.2}}
+/* 탐지 느낌 — 스윕이 지날 때 밝게 올라갔다가 잔상처럼 서서히(주기의 절반 가까이) 흐려짐 */
+@keyframes flakeblink{0%{opacity:.15}8%{opacity:1}20%{opacity:.6}55%{opacity:.2}100%{opacity:.15}}
 @keyframes flakeblinkStrong{0%{opacity:.15;filter:drop-shadow(0 0 0 var(--lv3))}
-  10%{opacity:1;filter:drop-shadow(0 0 4px var(--lv3))}28%{opacity:.15;filter:drop-shadow(0 0 0 var(--lv3))}100%{opacity:.15;filter:drop-shadow(0 0 0 var(--lv3))}}
-@keyframes flakeblinkFaint{0%{opacity:.55}12%{opacity:.85}30%{opacity:.55}100%{opacity:.55}}
+  8%{opacity:1;filter:drop-shadow(0 0 5px var(--lv3))}
+  20%{opacity:.7;filter:drop-shadow(0 0 2px var(--lv3))}
+  55%{opacity:.25;filter:drop-shadow(0 0 0 var(--lv3))}
+  100%{opacity:.15;filter:drop-shadow(0 0 0 var(--lv3))}}
+/* 감시 중·이상 없음 — 평소엔 거의 안 보이다가 스윕이 지날 때만 잠깐 나타났다 사라짐 */
+@keyframes flakeWatch{0%{opacity:.04}8%{opacity:.55}18%{opacity:.15}30%{opacity:.04}100%{opacity:.04}}
 
 .verdict{display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:28px;align-items:stretch}
 .level{border:1px solid var(--rule);border-left:4px solid var(--c);border-radius:10px;
@@ -322,9 +328,11 @@ function unmetCaseHtml(ck){
   </details>`;
 }
 
-/* 레이더 안 눈송이 표시(2-6) — 케이스별 고정 위치(8방향), 단색 SVG 직접 그림(이모지·아이콘폰트 없음).
-   judge()의 level/met을 바꾸지 않는 순수 표시 — 정상+근접일 땐 흐린 시안, 주의/위험일 땐
-   해당 케이스 수만큼(최대 4개) 앰버/레드. 스윕 회전(3.4s)과 각도를 맞춰 애니메이션 지연을 둔다. */
+/* 레이더 안 눈송이 표시(2-6) — 케이스별 고정 위치(8방향, 반경 32%), 단색 SVG 직접 그림(이모지·
+   아이콘폰트 없음). judge()의 level/met을 바꾸지 않는 순수 표시 — 근접이면 흐린 시안, 주의/위험이면
+   해당 케이스 수만큼(최대 4개) 앰버/레드. 스윕 회전과 각도를 맞춰 애니메이션 지연을 둔다(탐지 느낌:
+   스윕이 지날 때 밝아졌다가 잔상처럼 서서히 흐려짐). 중앙은 레이더 자기 위치(김해공항) 십자선이고
+   눈송이는 전부 중앙에서 벗어난 자리에만 둔다. */
 const SNOWFLAKE_POS = {
   "결빙형":   { x:50,   y:18,   angle:0 },
   "강수형":   { x:72.6, y:27.4, angle:45 },
@@ -335,6 +343,10 @@ const SNOWFLAKE_POS = {
   "노면영하": { x:18,   y:50,   angle:270 },
   "저녁결빙": { x:27.4, y:27.4, angle:315 },
 };
+// "정상·이상 없음" 때 평소엔 거의 안 보이는 감시 표시 눈송이 — 케이스 자리(반경 32%)보다
+// 바깥쪽(반경 60%)의 고정 위치 하나(0°·45° 사이)에 둔다.
+const WATCH_POS = { x:61.5, y:22.3, angle:22.5 };
+
 function snowflakeSvg(){
   return `<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
     <g stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -343,10 +355,20 @@ function snowflakeSvg(){
     </g>
   </svg>`;
 }
+
+/* 레이더 중앙 — 공항 자기 위치 표시용 작은 십자선 + 점(눈송이 아님, 애니메이션 없음) */
+function radarSiteSvg(){
+  return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+    <g stroke="var(--ice)" stroke-width="1.6" stroke-linecap="round" opacity=".85">
+      <line x1="12" y1="2" x2="12" y2="9"/><line x1="12" y1="15" x2="12" y2="22"/>
+      <line x1="2" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="22" y2="12"/>
+    </g>
+    <circle cx="12" cy="12" r="2" fill="var(--ice)"/>
+  </svg>`;
+}
+
 function radarSnowflakesHtml(j, nearCount){
-  // 정상일 때도 레이더 중앙에 무채색 눈송이 1개를 항상 보여준다(시스템 상징) — 경보처럼 보이지
-  // 않게 아주 약하게만 밝아진다. 주의·위험일 땐 중앙 눈송이를 그대로 두고 케이스별 눈송이만 더한다.
-  let out = `<div class="flake-wrap flake-center" style="left:50%;top:50%">${snowflakeSvg()}</div>`;
+  let out = `<div class="radar-site" title="김해공항">${radarSiteSvg()}</div>`;
   let types = [];
   let cls = "";
   let cycle = 3.4;
@@ -363,6 +385,11 @@ function radarSnowflakesHtml(j, nearCount){
     const delay = (pos.angle / 360 * cycle).toFixed(2);
     return `<div class="flake-wrap ${cls}" style="left:${pos.x}%;top:${pos.y}%;animation-delay:${delay}s">${snowflakeSvg()}</div>`;
   }).join("");
+  // 정상이고 근접도 없음 — "감시 중·이상 없음" 표시용 눈송이 1개(평소 거의 안 보임)
+  if (j.level === 0 && nearCount === 0) {
+    const delay = (WATCH_POS.angle / 360 * 3.4).toFixed(2);
+    out += `<div class="flake-wrap flake-watch" style="left:${WATCH_POS.x}%;top:${WATCH_POS.y}%;animation-delay:${delay}s">${snowflakeSvg()}</div>`;
+  }
   return out;
 }
 
