@@ -6,7 +6,22 @@
 
 const KMA_BASE = 'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0';
 
-/* 기상청 API 공통 호출 (429/5xx 오류 시 재시도) */
+/* 15초 안에 응답이 없으면 중단한다 — 카톡 인앱 브라우저 등에서 fetch가 끝없이 멈추는 경우를
+   대비한 것(PC에서는 정상이었지만 인앱 브라우저에서 "판정하는 중"에 멈춘 사례가 있었음).
+   AbortSignal.timeout은 구형 웹뷰 호환성이 불확실해 쓰지 않고 setTimeout+AbortController로 직접 구현. */
+async function fetchWithTimeout(url, opts, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms || 15000);
+  try {
+    return await fetch(url, Object.assign({}, opts, { signal: controller.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* 기상청 API 공통 호출 (429/5xx 오류 시 재시도).
+   던지는 Error에 kind를 붙여둔다(timeout/network/http/code) — 호출부(icing.html)가
+   화면에 오류 종류를 구분해 보여줄 때 쓴다. */
 async function kmaFetch(endpoint, params, _retry = true) {
   const url = new URL(`${KMA_BASE}/${endpoint}`);
   const apiKey = CONFIG.API_KEY.includes('%') ? decodeURIComponent(CONFIG.API_KEY) : CONFIG.API_KEY;
@@ -19,18 +34,31 @@ async function kmaFetch(endpoint, params, _retry = true) {
   url.searchParams.set('nx', CONFIG.NX);
   url.searchParams.set('ny', CONFIG.NY);
 
-  const res = await fetch(url.toString());
+  let res;
+  try {
+    res = await fetchWithTimeout(url.toString(), undefined, 15000);
+  } catch (e) {
+    const err = new Error(e.name === 'AbortError' ? '기상청 응답 시간 초과(15초)' : `기상청 요청 실패: ${e.message}`);
+    err.kind = e.name === 'AbortError' ? 'timeout' : 'network';
+    throw err;
+  }
   if (!res.ok) {
     if (_retry && (res.status >= 500 || res.status === 429)) {
       const delay = res.status === 429 ? 5000 : 2000;
       await new Promise(r => setTimeout(r, delay));
       return kmaFetch(endpoint, params, false);
     }
-    throw new Error(`HTTP ${res.status}`);
+    const err = new Error(`HTTP ${res.status}`);
+    err.kind = 'http';
+    throw err;
   }
   const json = await res.json();
   const code = json?.response?.header?.resultCode;
-  if (code !== '00') throw new Error(`KMA 오류코드: ${code}`);
+  if (code !== '00') {
+    const err = new Error(`KMA 오류코드: ${code}`);
+    err.kind = 'code';
+    throw err;
+  }
   // items가 null이거나 없을 때 빈 배열 반환
   return json?.response?.body?.items?.item ?? [];
 }
@@ -304,7 +332,7 @@ async function fetchWrnList() {
   lu.searchParams.set('pageNo',    '1');
   lu.searchParams.set('numOfRows', '200');
   lu.searchParams.set('dataType',  'JSON');
-  var lj = await fetch(lu.toString()).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+  var lj = await fetchWithTimeout(lu.toString(), undefined, 15000).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
   var lItems = lj && lj.response && lj.response.body && lj.response.body.items && lj.response.body.items.item;
   if (!lItems) return [];
   if (!Array.isArray(lItems)) lItems = [lItems];
@@ -324,7 +352,7 @@ async function fetchWrnList() {
     mu.searchParams.set('tmFc',       stnLatest[stnId]);
     mu.searchParams.set('numOfRows',  '100');
     mu.searchParams.set('dataType',   'JSON');
-    var mj = await fetch(mu.toString()).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+    var mj = await fetchWithTimeout(mu.toString(), undefined, 15000).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
     var mItems = mj && mj.response && mj.response.body && mj.response.body.items && mj.response.body.items.item;
     if (!mItems) return;
     if (!Array.isArray(mItems)) mItems = [mItems];
@@ -506,6 +534,7 @@ async function fetchWeatherData(mode) {
     return _lastGoodData;
   } catch (err) {
     console.warn('[KMA API 오류]', err.message);
+    const errorKind = err.kind || 'unknown';
     if (_lastGoodData) {
       console.info('[KMA] 일시 오류 — 이전 데이터 유지');
       // ⚠ 중복 방지: 이미 stale 상태이면 baseTimeDisplay에 ⚠ 재추가 안 함
@@ -513,9 +542,9 @@ async function fetchWeatherData(mode) {
         ? _lastGoodData.baseTimeDisplay
         : `⚠${_lastGoodData.baseTimeDisplay}`;
       _lastGoodStale = true;
-      return { ..._lastGoodData, baseTimeDisplay: display };
+      return { ..._lastGoodData, baseTimeDisplay: display, errorKind };
     }
     console.error('API키 설정 확인: ⚙ 설정 → 기상청 오픈API 서비스키 입력 (data.go.kr)');
-    return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '⚠목업', weatherWarnings: [] };
+    return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '⚠목업', weatherWarnings: [], errorKind };
   }
 }
