@@ -529,18 +529,34 @@ async function icingCollectHours(target, forecastHourlyRows) {
   });
 
   // 2) 이미 지난 정시는 초단기실황으로 덮어씀 (겹치면 실황 우선)
+  //    시간초과가 연속 3회면 기상청 자체가 응답 불가 상태로 보고 나머지는 조회하지 않고 중단한다
+  //    (캐시가 비어 있는 상태에서 완전 장애가 나면 시간당 15초씩 누적되어 길게는 10분 넘게
+  //    기다리게 되는 것을 막기 위함 — 이렇게 끝내면 icingRunJudge를 호출한 쪽이 예외로 받아
+  //    "기상청 조회 실패"와 똑같이 처리한다).
   const cache = icingLoadObsCache();
   const pastEnd = Math.min(winEnd, nowMs);
+  let consecutiveTimeouts = 0;
   for (let ms = winStart; ms < pastEnd; ms += H) {
     const key = String(ms);
-    if (cache[key]) { hours[ms] = Object.assign({ dt: ms }, cache[key]); continue; }
+    if (cache[key]) { hours[ms] = Object.assign({ dt: ms }, cache[key]); consecutiveTimeouts = 0; continue; }
     try {
       const obs = await icingFetchObsHour(ms);
       cache[key] = obs;
       icingSaveObsCache(cache);
       hours[ms] = Object.assign({ dt: ms }, obs);
+      consecutiveTimeouts = 0;
     } catch (e) {
       // 실황 조회 실패 — 예보값이 이미 있으면 그대로 두고, 없으면 결측으로 남김(judge()의 missing_hours에 반영됨)
+      if (e && e.kind === 'timeout') {
+        consecutiveTimeouts += 1;
+        if (consecutiveTimeouts >= 3) {
+          const err = new Error('과거 실황 조회 연속 시간초과(3회) — 나머지 구간 조회를 중단합니다');
+          err.kind = 'timeout';
+          throw err;
+        }
+      } else {
+        consecutiveTimeouts = 0;
+      }
     }
   }
 
@@ -561,6 +577,7 @@ async function icingRunJudge(target) {
   const res = icingJudge(hours, target);
   res.base = data.baseTimeDisplay || '-';
   res.is_real = !!data.isReal; // 목업/캐시된 옛 예보(stale)는 baseTimeDisplay에 "목업"/"⚠" 접두로도 드러남 — 알림 쪽에서 신선도 판단에 씀
+  res.error_kind = data.errorKind || null; // stale일 때만 의미 있음 — timeout/network/http/code (icing.html이 화면에 구분 표시)
   res.grid = `${CONFIG.NX},${CONFIG.NY}`;
   res.now = icingFmtDateTime(nowMs);
   res.default_target = icingTargetIso(icingDefaultTarget(nowMs));
