@@ -19,7 +19,17 @@
 
    사용(모두 GitHub Actions 워크플로에서 환경변수로 전달):
      KMA_SERVICE_KEY, KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN,
-     GH_PAT, GITHUB_REPOSITORY(자동), ICING_IS_MANUAL(true|false)
+     GH_PAT, GITHUB_REPOSITORY(자동), ICING_IS_MANUAL(true|false),
+     KAKAO_EXCLUDE_UUIDS(쉼표 구분, 선택), ICING_SEND_FRIENDS(true|false, 수동 실행 때만 의미 있음)
+
+   "나에게 보내기"(과장 본인, 기존 그대로) 외에 "친구에게 보내기"를 추가한다 —
+   발송 때마다 GET /v1/api/talk/friends로 이 앱에 동의한 친구 전원(제외 목록 제외)을
+   다시 조회해 같은 메시지를 1통·2통 순서 그대로 보낸다. 자동 실행은 항상 보내고,
+   수동 실행(Run workflow)은 ICING_SEND_FRIENDS=true일 때만 보낸다(기본은 나에게만 —
+   테스트 메시지가 친구들에게 매번 가지 않도록). 친구 발송 실패는 "나에게" 발송의
+   성패와 분리해 다룬다 — 일부 실패는 이상 감지 알림으로만 알리고 실행 자체는
+   실패 처리하지 않는다(나에게 보내기 경로는 그대로 신뢰할 수 있어야 하므로).
+   공개 로그에는 성공·실패 인원 수만 남기고 이름·uuid는 절대 출력하지 않는다.
    =================================================== */
 'use strict';
 
@@ -667,6 +677,75 @@ async function sendKakaoMemo(accessToken, text, buttonTitle) {
   console.log('카카오 메시지 전송: 성공');
 }
 
+/* ===================== 9-0. 카카오톡 "친구에게 보내기" =====================
+   출처: https://developers.kakao.com/docs/ko/kakaotalk-social/rest-api (친구 목록),
+         https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api (친구 메시지 발송) */
+function chunkArray(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+/* 발송 때마다 다시 조회 — friend_setup.py 메뉴 2로 새 사람이 동의하면 다음 실행부터 자동 포함된다.
+   order/friend_order 등 추가 쿼리는 넣지 않는다(friend_setup.py에서 그 파라미터가 있으면
+   elements가 비어 오는 현상을 확인해 limit=100만 쓰기로 정했다 — 그 교훈 그대로 적용). */
+async function fetchFriendUuids(accessToken, excludeUuids) {
+  const resp = await fetch('https://kapi.kakao.com/v1/api/talk/friends?limit=100', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(`친구 목록 조회 실패 (${json.code ?? resp.status})`);
+  }
+  return (json.elements || [])
+    .map(e => e.uuid)
+    .filter(u => u && !excludeUuids.has(u));
+}
+
+/* 친구 전원에게 같은 메시지를 보낸다 — receiver_uuids는 최대 5명씩 나눠 보낸다(공식 제한).
+   반환값은 집계(count)뿐이다 — 이름·uuid는 호출부를 포함해 어디에도 로그로 남기지 않는다. */
+async function sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids) {
+  const uuids = await fetchFriendUuids(accessToken, excludeUuids);
+  const result = { total: uuids.length, successCount: 0, failCount: 0, failCodes: [] };
+  if (!uuids.length) return result;
+
+  const template = {
+    object_type: 'text',
+    text,
+    link: { web_url: LINK, mobile_web_url: LINK },
+    button_title: buttonTitle || '결빙예측 페이지',
+  };
+
+  for (const group of chunkArray(uuids, 5)) {
+    // eslint-disable-next-line no-await-in-loop
+    const resp = await fetch('https://kapi.kakao.com/v1/api/talk/friends/message/default/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+      },
+      body: new URLSearchParams({
+        receiver_uuids: JSON.stringify(group),
+        template_object: JSON.stringify(template),
+      }),
+    });
+    // eslint-disable-next-line no-await-in-loop
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      // 수신자 1명(또는 그 그룹) 전체가 HTTP 에러로 실패하는 경우 — failure_info 없이 코드만 온다
+      result.failCount += group.length;
+      result.failCodes.push(String(json.code ?? resp.status));
+      continue;
+    }
+    result.successCount += (json.successful_receiver_uuids || []).length;
+    (json.failure_info || []).forEach(fi => {
+      result.failCount += (fi.receiver_uuids || []).length;
+      result.failCodes.push(String(fi.code));
+    });
+  }
+  return result;
+}
+
 /* ===================== 9-1. 이상 감지(지연·오류) 알림 — 과장님에게만, 하루 1회 =====================
    대상일이 아니라 "오늘(실행일) KST 날짜" 기준으로 하루 1회만 보낸다. 판정 흐름이 실패해도
    이 알림 자체의 실패가 전체 실행을 추가로 막지는 않는다(최선 노력). */
@@ -865,18 +944,59 @@ async function main() {
     return;
   }
 
+  // 자동 실행은 항상 친구에게도 보낸다. 수동 실행(Run workflow)은 send_friends=true를 줬을 때만
+  // 보낸다 — 기본은 "나에게"만 가게 해 테스트 메시지가 단톡방 사람들에게 매번 가지 않게 한다.
+  const sendToFriends = !isManual || process.env.ICING_SEND_FRIENDS === 'true';
+  const excludeUuids = new Set(
+    String(process.env.KAKAO_EXCLUDE_UUIDS || '').split(',').map(s => s.trim()).filter(Boolean),
+  );
+
+  let accessToken;
   try {
-    const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     for (const [text, buttonTitle] of messages) {
       // eslint-disable-next-line no-await-in-loop
       await sendKakaoMemo(accessToken, text, buttonTitle);
     }
   } catch (e) {
+    // "나에게" 발송(기존 운영 경로)이 실패하면 지금까지와 똑같이 치명적 실패로 처리한다.
     appendIcingLog(res, isManual, kind, false, nowDisplay);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `카카오 발송 실패: ${e.message}`, nowDisplay);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
     return;
   }
+
+  // 친구 발송은 "나에게" 발송과 분리해서 다룬다 — 일부 실패해도 이미 성공한 나에게 발송·
+  // 전체 실행을 실패로 만들지 않고, 이상 감지 알림으로만 알린다(공개 로그엔 인원 수만 남긴다).
+  if (sendToFriends) {
+    const totals = { total: 0, successCount: 0, failCount: 0, failCodes: [] };
+    for (const [text, buttonTitle] of messages) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids);
+        totals.total += r.total;
+        totals.successCount += r.successCount;
+        totals.failCount += r.failCount;
+        totals.failCodes.push(...r.failCodes);
+      } catch (e) {
+        totals.failCount += 1; // 친구 목록 조회 자체가 실패하는 등 인원수를 알 수 없는 전체 실패
+        totals.failCodes.push(e.message);
+      }
+    }
+    if (totals.total === 0 && totals.failCount === 0) {
+      console.log('친구 발송: 대상 없음(동의한 친구 없음)');
+    } else if (totals.failCount > 0) {
+      const codes = Array.from(new Set(totals.failCodes)).join(', ');
+      console.log(`친구 발송: 성공 ${totals.successCount}명, 실패 ${totals.failCount}명`);
+      await sendAnomalyAlert(
+        kakaoRestKey, kakaoClientSecret, kakaoRefreshToken,
+        `친구 발송 일부 실패(${totals.failCount}명, 코드 ${codes})`, nowDisplay,
+      );
+    } else {
+      console.log(`친구 발송: 성공 ${totals.successCount}명`);
+    }
+  }
+
   appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay);
 }
 
@@ -890,5 +1010,5 @@ module.exports = {
   fmtHeaderDate, hourOnlyKo, precipPhrase, loadIcingModule,
   computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog,
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
-  sendAnomalyAlertCli,
+  sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
 };
