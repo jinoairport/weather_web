@@ -124,6 +124,148 @@ function saveObsCacheFile(cache) {
   fs.writeFileSync(OBS_CACHE_PATH, JSON.stringify(cache), 'utf8');
 }
 
+/* ===================== 1-1. 공항 실측(METAR)·북부산(296) 지면온도 수집 =====================
+   판정(icingJudge)과는 완전히 별개 — 이 블록이 전부 실패해도 판정·알림은 평소대로 진행된다
+   (참고 표시·기록용 자료만 못 받을 뿐). 기상청 API허브(authKey=KMA_APIHUB_KEY)를 우선 쓰고,
+   공항 실측(METAR)만 API허브가 안 되면 IEM(mesonet.agron.iastate.edu)으로 대체한다 — 북부산
+   ASOS 지면온도는 대체 출처가 없어 API허브 실패 시 그 시각만 비어 있게 된다.
+   AMOS(공항 기상관측)는 2026-11-30 조사 결과 RKPK(김해)가 대상 공항 7곳(인천·김포·제주·무안·
+   울산·여수·양양)에 없어 애초에 받을 수 없다 — 코드에 넣지 않았다(보고서 참고). */
+const LIVE_OBS_PATH = path.join(ROOT, 'data', 'obs-cache', 'live_obs.json');
+const LIVE_OBS_KEEP_MS = 7 * 24 * 3600000; // 최근 7일만 유지
+
+function loadLiveObs() {
+  try {
+    return JSON.parse(fs.readFileSync(LIVE_OBS_PATH, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+
+function pruneLiveObs(obj, nowMs) {
+  const cutoff = nowMs - LIVE_OBS_KEEP_MS;
+  const out = {};
+  Object.keys(obj).forEach(k => { if (Number(k) >= cutoff) out[k] = obj[k]; });
+  return out;
+}
+
+function saveLiveObs(obj) {
+  fs.mkdirSync(path.dirname(LIVE_OBS_PATH), { recursive: true });
+  fs.writeFileSync(LIVE_OBS_PATH, JSON.stringify(obj), 'utf8');
+}
+
+/* RKPK METAR(IWXXM/XML)에서 기온·이슬점·관측시각·현재날씨코드만 정규식으로 뽑는다 — 구조가
+   고정된 국제 표준(IWXXM 2023-1) 필드라 정규식으로도 안전하다(전체 XML 파서 불필요). */
+function parseMetarIwxxm(metarMsg) {
+  const s = String(metarMsg || '');
+  const tM = s.match(/<iwxxm:airTemperature[^>]*>(-?\d+(?:\.\d+)?)<\/iwxxm:airTemperature>/);
+  const tdM = s.match(/<iwxxm:dewpointTemperature[^>]*>(-?\d+(?:\.\d+)?)<\/iwxxm:dewpointTemperature>/);
+  const timeM = s.match(/<iwxxm:observationTime>[\s\S]*?<gml:timePosition>([^<]+)<\/gml:timePosition>/);
+  const wx = Array.from(s.matchAll(/<iwxxm:presentWeather[^>]*href="[^"]*\/([A-Za-z0-9+-]+)"/g)).map(m => m[1]);
+  return {
+    T: tM ? parseFloat(tM[1]) : null,
+    Td: tdM ? parseFloat(tdM[1]) : null,
+    obs_time_utc: timeM ? timeM[1] : null,
+    wx: wx.length ? wx : null,
+  };
+}
+
+async function fetchRkpkMetarApiHub(apiHubKey) {
+  const url = `https://apihub.kma.go.kr/api/typ02/openApi/AmmIwxxmService/getMetar?pageNo=1&numOfRows=1&dataType=JSON&icao=RKPK&authKey=${apiHubKey}`;
+  const res = await fetch(url);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`API허브 METAR HTTP ${res.status}`);
+  const item = json && json.response && json.response.body && json.response.body.items && json.response.body.items.item && json.response.body.items.item[0];
+  if (!item || !item.metarMsg) throw new Error('API허브 METAR 응답 비어있음');
+  const parsed = parseMetarIwxxm(item.metarMsg);
+  parsed.src = 'apihub';
+  return parsed;
+}
+
+/* 예비 — IEM은 현재날씨코드를 API허브와 같은 형태로 주지 않아 wx는 항상 null(그친 시각
+   추정은 이 출처일 때는 못 함, 화면에서 자연히 생략됨) */
+async function fetchRkpkMetarIem() {
+  const url = 'https://mesonet.agron.iastate.edu/json/current.py?station=RKPK&network=KR__ASOS';
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`IEM METAR HTTP ${res.status}`);
+  const json = await res.json();
+  const ob = json && json.last_ob;
+  if (!ob) throw new Error('IEM 응답에 last_ob 없음');
+  const fToC = f => Math.round((f - 32) * 5 / 9 * 10) / 10;
+  const t = ob['airtemp[F]'];
+  const td = ob['dewpointtemp[F]'];
+  return {
+    T: (t === undefined || t === null) ? null : fToC(t),
+    Td: (td === undefined || td === null) ? null : fToC(td),
+    obs_time_utc: ob.utc_valid || null,
+    wx: null,
+    src: 'iem',
+  };
+}
+
+/* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
+   icing은 loadIcingModule()이 돌려주는 js/icing.js 모듈 — KST 시각 계산을 그대로 재사용. */
+async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
+  const p = icing.icingKstDateParts(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
+  const pad2 = n => String(n).padStart(2, '0');
+  const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
+  const url = `https://apihub.kma.go.kr/api/typ01/url/kma_sfctm2.php?tm=${tm}&stn=296&disp=1&authKey=${apiHubKey}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API허브 ASOS HTTP ${res.status}`);
+  const arr = await res.json().catch(() => null);
+  const row = Array.isArray(arr) ? arr[0] : null;
+  if (!row) throw new Error('API허브 ASOS 응답 비어있음');
+  const num = v => (v === undefined || v === null || v === '-9' || v === '-99') ? null : parseFloat(v);
+  return { TS: num(row.TS), TA: num(row.TA), obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` };
+}
+
+/* 판정과 완전히 분리된 참고자료 수집 — 여기서 어떤 예외가 나도 호출부(main)에는 전파하지 않는다
+   (바깥에서 await하되 실패해도 그냥 흘려보냄). 공개 로그에는 authKey·요청 URL을 절대 남기지 않는다. */
+async function collectLiveObs(nowMs, icing) {
+  const apiHubKey = process.env.KMA_APIHUB_KEY;
+  if (!apiHubKey) {
+    console.log('실측 수집: KMA_APIHUB_KEY 없음 — 건너뜀');
+    return;
+  }
+  const hourMs = Math.floor(nowMs / 3600000) * 3600000;
+  const obs = loadLiveObs();
+  const entry = obs[String(hourMs)] || {};
+
+  try {
+    entry.metar = await fetchRkpkMetarApiHub(apiHubKey);
+  } catch (e1) {
+    console.log(`실측 수집: API허브 METAR 실패(${e1.message}) — IEM으로 대체 시도`);
+    try {
+      entry.metar = await fetchRkpkMetarIem();
+    } catch (e2) {
+      console.log(`실측 수집: IEM METAR도 실패(${e2.message})`);
+    }
+  }
+
+  try {
+    entry.ground = await fetchBukbusanGround(apiHubKey, nowMs, icing);
+  } catch (e3) {
+    console.log(`실측 수집: 북부산 지면온도 실패(${e3.message})`);
+  }
+
+  obs[String(hourMs)] = entry;
+  saveLiveObs(pruneLiveObs(obs, nowMs));
+}
+
+/* 최근 6시간 연속으로 METAR·지면온도 전부 못 받았으면 사유 문자열을, 아니면 null을 반환 —
+   이상 감지 알림(하루 1회)에만 덧붙이는 용도. */
+function liveObsFailureNote(nowMs) {
+  const obs = loadLiveObs();
+  const hourMs = Math.floor(nowMs / 3600000) * 3600000;
+  let consecutiveFail = 0;
+  for (let h = hourMs; h > hourMs - 6 * 3600000; h -= 3600000) {
+    const e = obs[String(h)];
+    if (e && (e.metar || e.ground)) break;
+    consecutiveFail += 1;
+  }
+  return consecutiveFail >= 6 ? `공항 실측·지면온도 수집 ${consecutiveFail}시간 연속 실패` : null;
+}
+
 /* ===================== 2. 발송 전 필수 게이트: tests/icing.test.js =====================
    공개 로그이므로 날짜별 비교표는 찍지 않고 통과/실패만 남긴다 */
 function runIcingTests() {
@@ -567,11 +709,23 @@ function cautionReasonTag(res) {
   return hit ? { 증발냉각: 'evap_cooling', 재결빙: 'refreeze', 물고임: 'puddle', 노면영하: 'warm_surface', 서리: 'frost', 저녁결빙: 'evening' }[hit] : 'unknown';
 }
 
+/* nowDisplay("YYYY-MM-DD HH:MM", KST 벽시계 문자열)에 해당하는 시각의 실측(live_obs) 항목을
+   찾는다 — detectExecutionGap 등 이 파일 다른 곳과 같은 "KST 숫자를 UTC getter로 읽는" epoch
+   규칙을 그대로 쓴다. 기록용일 뿐 판정에는 쓰이지 않는다. */
+function liveObsForDisplay(nowDisplay) {
+  const m = String(nowDisplay).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):/);
+  if (!m) return null;
+  const hourMs = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], 0, 0);
+  const obs = loadLiveObs();
+  return obs[String(hourMs)] || null;
+}
+
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
   try { log = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log = []; }
+  const liveObs = liveObsForDisplay(nowDisplay);
   log.push({
     executed_at: nowDisplay,
     is_manual: isManual,
@@ -588,6 +742,9 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay) {
     freeze_avg_wind: res.freeze_avg_wind,
     alert_kind: alertKind, // 'initial' | 'escalate' | 'cleanup' | null(발송 없음)
     sent,
+    // 검증용 참고자료(판정에는 전혀 안 쓰임) — 그 시각 공항 실측 기온, 북부산 지면온도
+    live_metar_t: liveObs && liveObs.metar ? liveObs.metar.T : null,
+    live_ground_ts: liveObs && liveObs.ground ? liveObs.ground.TS : null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -1001,6 +1158,18 @@ async function main() {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, gapReason, nowDisplay);
   }
 
+  // 2-1) 공항 실측(METAR)·북부산 지면온도 수집 — 판정과 완전히 별개(참고 표시·기록용).
+  //      여기서 뭐가 실패해도 판정·알림 흐름에는 전혀 영향을 주지 않는다(최선 노력).
+  try {
+    await collectLiveObs(nowMs, icing);
+  } catch (e) {
+    console.log(`실측 수집: 예기치 않은 오류(${e && e.message ? e.message : e}) — 건너뜀`);
+  }
+  const liveObsFail = liveObsFailureNote(nowMs);
+  if (liveObsFail) {
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, liveObsFail, nowDisplay);
+  }
+
   // 3) 실황 캐시 파일 → 인메모리 localStorage 시드(매시간 실행 간 기상청 재조회를 "새로 지난 시간"만으로 줄임)
   icing.__store.icing_obs_cache = JSON.stringify(loadObsCacheFile());
 
@@ -1136,4 +1305,6 @@ module.exports = {
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
+  collectLiveObs, loadLiveObs, liveObsFailureNote, parseMetarIwxxm,
+  fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround,
 };
