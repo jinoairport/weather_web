@@ -21,6 +21,10 @@ on:
         description: "cron-job.org가 호출할 때 'cron'을 넣는다(사람이 Run workflow로 누르면 비워둠 — 수동 테스트로 처리됨)"
         required: false
         default: ''
+      send_friends:
+        description: "수동 테스트일 때만 의미 있음 — true로 주면 '나에게' 말고 친구에게도 시험 발송한다(기본은 나에게만)"
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -55,7 +59,9 @@ jobs:
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
+          KAKAO_EXCLUDE_UUIDS: ${{ secrets.KAKAO_EXCLUDE_UUIDS }}
           ICING_IS_MANUAL: ${{ steps.ctx.outputs.is_manual }}
+          ICING_SEND_FRIENDS: ${{ github.event.inputs.send_friends }}
         run: node scripts/icing-notify.js
 
       # steps.judge.outputs.ran: 감시 시간대 밖 자동 실행·같은 시(hour) 중복 실행처럼
