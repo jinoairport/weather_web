@@ -169,9 +169,11 @@ function icingPyRoundHalfEven(x, digits) {
 
 /* Python의 f"{x:.Nf}" 문자열 포맷과 동일(음수 0도 "-0"으로 표시) */
 function icingPyFixed(x, digits) {
-  const abs = Math.abs(icingPyRoundHalfEven(x, digits));
-  const sign = x < 0 ? '-' : '';
-  return sign + abs.toFixed(digits);
+  const rounded = icingPyRoundHalfEven(x, digits);
+  // 부호는 "반올림한 결과"를 기준으로 정한다 — 그래야 -0.3℃ 같은 값이 반올림되어 0이 될 때
+  // "-0℃"가 아니라 "0℃"로 표시된다(rounded가 -0이면 `rounded < 0`은 false).
+  const sign = rounded < 0 ? '-' : '';
+  return sign + Math.abs(rounded).toFixed(digits);
 }
 
 function icingIsPrecip(h) {
@@ -237,7 +239,9 @@ function icingJudge(hours, target) {
       ['새벽 영하', freeze.length > 0,
         morning.length ? `00~08시 최저 ${icingPyFixed(Math.min(...morning.map(h => h.T)), 0)}℃` : '자료 없음'],
       ['결빙 시점 습함', depMin !== null && depMin <= c.A_max_dep,
-        depMin !== null ? `기온-이슬점 차 ${icingPyFixed(depMin, 1)}℃ (기준 ${c.A_max_dep}℃ 이하)` : '해당 시간 없음'],
+        depMin !== null
+          ? `기온-이슬점 차 ${icingPyFixed(depMin, 1)}℃ (기준 ${c.A_max_dep}℃ 이하) (기온-이슬점 차가 작을수록 공기가 습해 노면이 잘 마르지 않음)`
+          : '해당 시간 없음'],
     ],
   });
 
