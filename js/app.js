@@ -45,6 +45,8 @@ async function refreshData() {
     renderAll();
     const t   = APP_DATA.generatedAt;
     const src = APP_DATA.isReal ? '✓ 기상청' : '⚠ 목업';
+    const mockWarnEl = document.getElementById('mock-warning');
+    if (mockWarnEl) mockWarnEl.style.display = APP_DATA.isReal ? 'none' : 'block';
 
     // 초단기예보 실황 정보 상태바 표시
     let ncstStr = '';

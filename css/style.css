@@ -60,6 +60,13 @@ body {
 .sett-actions { display: flex; gap: 8px; margin-top: 10px; }
 .sett-hint { margin-top: 8px; font-size: 10px; color: #789; line-height: 1.6; }
 
+/* ===================== 목업(예시) 자료 경고 배너 ===================== */
+.mock-warning {
+  max-width: 900px; margin: 10px auto 0; padding: 10px 16px;
+  background: #D32F2F; color: #fff; font-size: 14px; font-weight: 700;
+  text-align: center; border-radius: 6px; letter-spacing: .2px;
+}
+
 /* ===================== 문서 컨테이너 ===================== */
 .doc-container {
   max-width: 900px;
