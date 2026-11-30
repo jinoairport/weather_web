@@ -216,6 +216,11 @@ function icingJudge(hours, target) {
   const night = rng(d0 - 6 * H, d0 + 10 * H);
   const day = rng(d0, d0 + 24 * H);
   const missing = 24 - win.length;
+  // 판정에는 전혀 쓰지 않는 표시용 정보 — win(판정 구간) 안에서 자료가 없는 시각을 "05시"처럼 나열한다.
+  const missingHourLabels = [];
+  for (let t = d0 - 12 * H; t < d0 + 12 * H; t += H) {
+    if (!by[t]) missingHourLabels.push(`${icingPad2(icingKstDateParts(t).h)}시`);
+  }
 
   const checks = [];
 
@@ -419,6 +424,7 @@ function icingJudge(hours, target) {
     first_risk_time: firstFreeze !== null ? icingFmtMdH(firstFreeze) : null,
     sunrise: icingFmtHm(sr),
     missing_hours: Math.max(missing, 0),
+    missing_hour_labels: missingHourLabels,
     hours: win.map(h => ({
       dt: icingFmtDateTime(h.dt), T: h.T, RH: h.RH,
       Td: h.Td === null || h.Td === undefined ? null : icingPyRoundHalfEven(h.Td, 1),
@@ -509,8 +515,10 @@ async function icingFetchObsHour(ms) {
 }
 
 /* 판정 구간(대상일 전날 12시 ~ 대상일 24시)의 시간별 자료 모으기.
-   이미 지난 정시는 초단기실황(캐시 우선), 나머지는 단기예보. 겹치면 실황 우선. */
-async function icingCollectHours(target, forecastHourlyRows) {
+   이미 지난 정시는 초단기실황(캐시 우선), 나머지는 단기예보. 겹치면 실황 우선.
+   onProgress(done, total)은 선택값 — 캐시에 없어 실제로 기상청에 조회해야 하는 시각 수 기준으로
+   부른다(알림 스크립트는 넘기지 않으므로 서버 쪽 동작엔 영향 없음, 사이트만 진행 표시에 씀). */
+async function icingCollectHours(target, forecastHourlyRows, onProgress) {
   const H = 3600000;
   const d0 = icingTargetToMs(target);
   // 재결빙(48시간)·물고임 잔류(36시간) 판정에 필요한 과거 구간까지 확보
@@ -529,35 +537,55 @@ async function icingCollectHours(target, forecastHourlyRows) {
   });
 
   // 2) 이미 지난 정시는 초단기실황으로 덮어씀 (겹치면 실황 우선)
+  //    캐시에 없는 시각만 모아 최대 6건씩 동시에 조회한다(순차 조회 때보다 훨씨 빠름).
   //    시간초과가 연속 3회면 기상청 자체가 응답 불가 상태로 보고 나머지는 조회하지 않고 중단한다
   //    (캐시가 비어 있는 상태에서 완전 장애가 나면 시간당 15초씩 누적되어 길게는 10분 넘게
   //    기다리게 되는 것을 막기 위함 — 이렇게 끝내면 icingRunJudge를 호출한 쪽이 예외로 받아
   //    "기상청 조회 실패"와 똑같이 처리한다).
   const cache = icingLoadObsCache();
   const pastEnd = Math.min(winEnd, nowMs);
-  let consecutiveTimeouts = 0;
+  const needFetch = [];
   for (let ms = winStart; ms < pastEnd; ms += H) {
     const key = String(ms);
-    if (cache[key]) { hours[ms] = Object.assign({ dt: ms }, cache[key]); consecutiveTimeouts = 0; continue; }
-    try {
-      const obs = await icingFetchObsHour(ms);
-      cache[key] = obs;
-      icingSaveObsCache(cache);
-      hours[ms] = Object.assign({ dt: ms }, obs);
-      consecutiveTimeouts = 0;
-    } catch (e) {
-      // 실황 조회 실패 — 예보값이 이미 있으면 그대로 두고, 없으면 결측으로 남김(judge()의 missing_hours에 반영됨)
-      if (e && e.kind === 'timeout') {
-        consecutiveTimeouts += 1;
-        if (consecutiveTimeouts >= 3) {
-          const err = new Error('과거 실황 조회 연속 시간초과(3회) — 나머지 구간 조회를 중단합니다');
-          err.kind = 'timeout';
-          throw err;
-        }
-      } else {
-        consecutiveTimeouts = 0;
-      }
+    if (cache[key]) {
+      hours[ms] = Object.assign({ dt: ms }, cache[key]);
+    } else {
+      needFetch.push(ms);
     }
+  }
+
+  const BATCH = 6;
+  let consecutiveTimeouts = 0;
+  let done = 0;
+  for (let i = 0; i < needFetch.length; i += BATCH) {
+    const batch = needFetch.slice(i, i + BATCH);
+    // eslint-disable-next-line no-await-in-loop
+    const settled = await Promise.allSettled(batch.map(ms => icingFetchObsHour(ms).then(obs => ({ ms, obs }))));
+    let abortErr = null;
+    settled.forEach((r, idx) => {
+      const ms = batch[idx];
+      if (r.status === 'fulfilled') {
+        cache[String(ms)] = r.value.obs;
+        hours[ms] = Object.assign({ dt: ms }, r.value.obs);
+        consecutiveTimeouts = 0;
+      } else {
+        // 실황 조회 실패 — 예보값이 이미 있으면 그대로 두고, 없으면 결측으로 남김(judge()의 missing_hours에 반영됨)
+        const e = r.reason;
+        if (e && e.kind === 'timeout') {
+          consecutiveTimeouts += 1;
+          if (consecutiveTimeouts >= 3 && !abortErr) {
+            abortErr = new Error('과거 실황 조회 연속 시간초과(3회) — 나머지 구간 조회를 중단합니다');
+            abortErr.kind = 'timeout';
+          }
+        } else {
+          consecutiveTimeouts = 0;
+        }
+      }
+      done += 1;
+    });
+    icingSaveObsCache(cache);
+    if (onProgress) onProgress(done, needFetch.length);
+    if (abortErr) throw abortErr;
   }
 
   return Object.keys(hours).map(Number).sort((a, b) => a - b).map(ms => hours[ms]);
@@ -567,13 +595,13 @@ async function icingCollectHours(target, forecastHourlyRows) {
 /* target이 없으면 기본 대상일(정오 이후 내일, 그 전 오늘) 사용.
    반환값은 icing_rules.py judge() 결과에 base/grid/now/default_target/criteria를 더한 것
    (app.py api_judge()와 동일한 형태) */
-async function icingRunJudge(target) {
+async function icingRunJudge(target, onProgress) {
   await CONFIG.ready;
   const nowMs = icingKstNowMs();
   target = target || icingDefaultTarget(nowMs);
 
   const data = await fetchWeatherData('normal');
-  const hours = await icingCollectHours(target, data.hourlyRows || []);
+  const hours = await icingCollectHours(target, data.hourlyRows || [], onProgress);
   const res = icingJudge(hours, target);
   res.base = data.baseTimeDisplay || '-';
   res.is_real = !!data.isReal; // 목업/캐시된 옛 예보(stale)는 baseTimeDisplay에 "목업"/"⚠" 접두로도 드러남 — 알림 쪽에서 신선도 판단에 씀

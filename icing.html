@@ -102,7 +102,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/api.js?v=20261130"></script>
-<script src="js/icing.js?v=20261130"></script>
+<script src="js/icing.js?v=20261130a"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 const DESC = {
@@ -146,12 +146,41 @@ function parseTargetStr(s){
   return { y, mo: m - 1, d };
 }
 
+/* 알림 스크립트(매시간 실행)가 저장소에 남겨둔 실황 캐시를 먼저 받아, 이 브라우저가
+   아직 모르는(최근에 연 적 없는) 과거 시각을 기상청에 직접 조회하지 않고 바로 채운다.
+   5초 안에 못 받으면 조용히 무시하고 기존 방식(기상청 직접 조회)으로만 진행한다.
+   비밀값이 들어있지 않은 공개 관측값(기온·습도·강수 등)만 담긴 파일이다. */
+async function seedSharedObsCache(){
+  try{
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let res;
+    try{
+      res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/obs-cache/rkpk.json",
+        { signal: controller.signal, cache: "no-store" });
+    } finally { clearTimeout(timer); }
+    if (!res.ok) return;
+    const shared = await res.json();
+    if (!shared || typeof shared !== "object") return;
+    const local = icingLoadObsCache();
+    let changed = false;
+    Object.keys(shared).forEach(k => {
+      if (!local[k]) { local[k] = shared[k]; changed = true; }
+    });
+    if (changed) icingSaveObsCache(local);
+  }catch(e){ /* 실패하면 무시 — 기상청 직접 조회로 충분히 동작한다 */ }
+}
+
 async function load(t){
   const main=document.getElementById("main");
   main.innerHTML='<div class="loading">예보를 받아 판정하는 중입니다…</div>';
   try{
+    await seedSharedObsCache();
     const targetObj = t ? parseTargetStr(t) : undefined;
-    const j = await icingRunJudge(targetObj);
+    const j = await icingRunJudge(targetObj, (done, total) => {
+      const loadingEl = main.querySelector(".loading");
+      if (loadingEl && total > 0) loadingEl.textContent = `기상청 자료 받는 중 (${done}/${total})`;
+    });
     target=j.target; render(j); pressButtons();
     maybeScrollToGraph(j);
   }catch(e){
@@ -202,7 +231,10 @@ function render(j){
     if(j.first_risk_time) facts.push(`위험 시작 예상 <b>${j.first_risk_time}</b>`);
     facts.push(`일출 <b>${j.sunrise}</b>`);
     if(j.types.length) facts.push(`유형 <b>${j.types.map(t=>TYPE_LABEL[t]||t).join(", ")}</b>`);
-    if(j.missing_hours>0) facts.push(`자료 빠진 시간 ${j.missing_hours}시간`);
+    if(j.missing_hours>0){
+      const labels = (j.missing_hour_labels||[]).join("·");
+      facts.push(`기상청 자료 없는 시간: ${j.missing_hours}시간${labels?`(${labels})`:""} — 판정에 일부 반영 안 됨`);
+    }
     const checks=j.checks.map(ck=>`
       <div class="check ${ck.met?"met":""}">
         <h3>${TYPE_LABEL[ck.type]||ck.type} ${ck.met?"· 조건 충족":"· 미충족"}</h3>
