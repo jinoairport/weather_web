@@ -97,7 +97,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
 .action-box b{color:var(--c)}
 .live-obs-line{font-size:13px;color:var(--sub);font-family:var(--mono);margin-top:8px}
 .live-obs-line .obs-stale{opacity:.55}
-.live-obs-line small{font-family:inherit;font-size:11.5px;opacity:.75}
+.live-obs-line small{font-family:inherit;font-size:11.5px;opacity:.75;display:block;margin-top:2px}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
 .monitor-status{font-size:12.5px;margin-bottom:10px;font-family:var(--mono)}
@@ -684,7 +684,7 @@ function liveObsSummaryHtml(liveObs, nowMs){
   if (ground && ground.TS != null) {
     const hm = (ground.obs_time||"").slice(11,16) || "-";
     const old = (nowMs - ground.hourMs) > 3*3600000;
-    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${old?" (지연)":""} <small>(흙·잔디 표면, 노면 아님)</small></span>`);
+    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${old?" (지연)":""}<small>(흙·잔디 표면, 노면 아님)</small></span>`);
   }
   return parts.length ? `<div class="live-obs-line">${parts.join(" · ")}</div>` : "";
 }

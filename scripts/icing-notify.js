@@ -68,6 +68,27 @@ function fail(msg) {
   process.exit(1);
 }
 
+/* GitHub Secret 값에 섞여 들어올 수 있는 앞뒤 공백·줄바꿈·둘러싼 따옴표를 제거한다 —
+   값 자체는 돌려줄 뿐 로그에 남기지 않는다. */
+function cleanSecret(v) {
+  if (v == null) return v;
+  let s = String(v).trim();
+  if (s.length >= 2) {
+    const first = s[0], last = s[s.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      s = s.slice(1, -1).trim();
+    }
+  }
+  return s;
+}
+
+/* 카카오 OAuth 토큰 갱신 실패 코드 → 어떤 시크릿이 의심되는지(값은 절대 안 보여줌) */
+const KAKAO_ERROR_HINT = {
+  KOE101: 'REST 키(KAKAO_REST_KEY) 의심',
+  KOE010: '클라이언트 시크릿(KAKAO_CLIENT_SECRET) 의심',
+  KOE322: '리프레시 토큰(KAKAO_REFRESH_TOKEN) 의심 — 만료·폐기됐을 수 있음',
+};
+
 /* ===================== 1. 사이트와 동일한 전역 구성 + icing.js 로드 =====================
    vm.runInThisContext는 진짜 전역 객체에 top-level 선언을 반영하므로,
    require('js/icing.js') 안에서 참조하는 kmaFetch/fetchWeatherData/CONFIG/
@@ -222,7 +243,7 @@ async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
 /* 판정과 완전히 분리된 참고자료 수집 — 여기서 어떤 예외가 나도 호출부(main)에는 전파하지 않는다
    (바깥에서 await하되 실패해도 그냥 흘려보냄). 공개 로그에는 authKey·요청 URL을 절대 남기지 않는다. */
 async function collectLiveObs(nowMs, icing) {
-  const apiHubKey = process.env.KMA_APIHUB_KEY;
+  const apiHubKey = cleanSecret(process.env.KMA_APIHUB_KEY);
   if (!apiHubKey) {
     console.log('실측 수집: KMA_APIHUB_KEY 없음 — 건너뜀');
     return;
@@ -250,6 +271,7 @@ async function collectLiveObs(nowMs, icing) {
 
   obs[String(hourMs)] = entry;
   saveLiveObs(pruneLiveObs(obs, nowMs));
+  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}`);
 }
 
 /* 최근 6시간 연속으로 METAR·지면온도 전부 못 받았으면 사유 문자열을, 아니면 null을 반환 —
@@ -798,7 +820,9 @@ async function refreshKakaoToken(restKey, clientSecret, refreshToken) {
   });
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    fail(`카카오 토큰 갱신 실패 (${json.error_code || resp.status})`);
+    const code = json.error_code || String(resp.status);
+    const hint = KAKAO_ERROR_HINT[code] ? ` — ${KAKAO_ERROR_HINT[code]}` : '';
+    fail(`카카오 토큰 갱신 실패 (${code})${hint}`);
   }
   console.log('access_token 갱신: 완료');
   if (json.refresh_token) {
@@ -1084,9 +1108,9 @@ function kstNowDisplay() {
 /* 워크플로의 "판정 기록 push" 단계처럼 icing-notify.js 바깥(셸)에서, 판정 과정 없이
    이상 알림만 보낼 때 쓰는 진입점 — KMA 키·판정 로직 로딩 없이 독립적으로 동작한다. */
 async function sendAnomalyAlertCli(reason) {
-  const kakaoRestKey = process.env.KAKAO_REST_KEY;
-  const kakaoClientSecret = process.env.KAKAO_CLIENT_SECRET;
-  const kakaoRefreshToken = process.env.KAKAO_REFRESH_TOKEN;
+  const kakaoRestKey = cleanSecret(process.env.KAKAO_REST_KEY);
+  const kakaoClientSecret = cleanSecret(process.env.KAKAO_CLIENT_SECRET);
+  const kakaoRefreshToken = cleanSecret(process.env.KAKAO_REFRESH_TOKEN);
   if (!kakaoRestKey || !kakaoClientSecret || !kakaoRefreshToken) {
     console.log('이상 알림(CLI): 카카오 시크릿 없음 — 생략');
     return;
@@ -1094,15 +1118,90 @@ async function sendAnomalyAlertCli(reason) {
   await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, reason, kstNowDisplay());
 }
 
+/* ===================== 9-2. API 키 만료 사전 알림 — 과장님에게만 =====================
+   config/key-expiry.json에 "키 이름": "yyyy-mm-dd" 만료일만 적어둔다. 하루 첫 실행(KST 16시대)에
+   30·14·7·1일 전이면 1통, 만료 지난 뒤로는 매일 1회. 같은 단계는 한 번만 — 어떤 단계를 이미
+   보냈는지는 data/key-expiry-state.json에 남긴다(이 파일도 코드가 아니라 상태이므로 자동 커밋 대상). */
+const KEY_EXPIRY_CONFIG_PATH = path.join(ROOT, 'config', 'key-expiry.json');
+const KEY_EXPIRY_STATE_PATH = path.join(ROOT, 'data', 'key-expiry-state.json');
+const KEY_EXPIRY_STAGES = [30, 14, 7, 1];
+
+function loadKeyExpiryConfig() {
+  try { return JSON.parse(fs.readFileSync(KEY_EXPIRY_CONFIG_PATH, 'utf8')); } catch (e) { return {}; }
+}
+
+function loadKeyExpiryState() {
+  try { return JSON.parse(fs.readFileSync(KEY_EXPIRY_STATE_PATH, 'utf8')); } catch (e) { return {}; }
+}
+
+function saveKeyExpiryState(state) {
+  fs.mkdirSync(path.dirname(KEY_EXPIRY_STATE_PATH), { recursive: true });
+  fs.writeFileSync(KEY_EXPIRY_STATE_PATH, JSON.stringify(state, null, 1), 'utf8');
+}
+
+function daysUntilDate(dateIso, todayIso) {
+  const a = Date.UTC(...todayIso.split('-').map(Number));
+  const b = Date.UTC(...dateIso.split('-').map(Number));
+  return Math.round((b - a) / 86400000);
+}
+
+async function sendKeyExpiryAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, name, dateIso, days) {
+  const label = days > 0 ? `만료 ${days}일 전` : `만료일(${dateIso}) 지남`;
+  const text = `[결빙알림] ${name} 인증키 ${label}(${dateIso}). 연장 신청 필요`;
+  try {
+    const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    await sendKakaoMemo(accessToken, text, '결빙예측 페이지');
+    console.log(`키 만료 알림 발송: ${name}(${label})`);
+  } catch (e) {
+    console.log(`키 만료 알림 발송 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+  }
+}
+
+/* 하루 첫 실행(KST 16시대)에만 부른다. test=true면 가장 급한(남은 날이 가장 적은) 만료 하나를
+   단계·중복 여부와 무관하게 즉시 1통 강제 발송한다(수동 시험 전용 — 상태 파일에 기록하지 않음). */
+async function checkKeyExpiry(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, todayIso, test) {
+  const config = loadKeyExpiryConfig();
+  const names = Object.keys(config);
+  if (!names.length) return;
+  const items = names.map(name => ({ name, date: config[name], days: daysUntilDate(config[name], todayIso) }));
+
+  if (test) {
+    const t = items.slice().sort((a, b) => a.days - b.days)[0];
+    console.log(`키 만료 시험발송: ${t.name}(${t.days}일)`);
+    await sendKeyExpiryAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, t.name, t.date, t.days);
+    return;
+  }
+
+  const state = loadKeyExpiryState();
+  let changed = false;
+  for (const it of items) {
+    const st = state[it.name] || { sentStages: [], lastExpiredAlertDate: null };
+    if (it.days <= 0) {
+      if (st.lastExpiredAlertDate !== todayIso) {
+        await sendKeyExpiryAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, it.name, it.date, it.days);
+        st.lastExpiredAlertDate = todayIso;
+        state[it.name] = st;
+        changed = true;
+      }
+    } else if (KEY_EXPIRY_STAGES.includes(it.days) && !st.sentStages.includes(it.days)) {
+      await sendKeyExpiryAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, it.name, it.date, it.days);
+      st.sentStages.push(it.days);
+      state[it.name] = st;
+      changed = true;
+    }
+  }
+  if (changed) saveKeyExpiryState(state);
+}
+
 /* ===================== 메인 =====================
    더 이상 16:30/21:00 슬롯이 없다 — cron-job.org가 매시간(16:30~04:30, 13회)
    workflow_dispatch를 호출하고(GitHub schedule은 보조), 매 실행이 스스로
    "오늘 대상일에 대해 지금 무엇을 보낼지"(초기/상향/정리(21:30)/반복-무발송)를 정한다. */
 async function main() {
-  const kmaKey = process.env.KMA_SERVICE_KEY;
-  const kakaoRestKey = process.env.KAKAO_REST_KEY;
-  const kakaoClientSecret = process.env.KAKAO_CLIENT_SECRET;
-  const kakaoRefreshToken = process.env.KAKAO_REFRESH_TOKEN;
+  const kmaKey = cleanSecret(process.env.KMA_SERVICE_KEY);
+  const kakaoRestKey = cleanSecret(process.env.KAKAO_REST_KEY);
+  const kakaoClientSecret = cleanSecret(process.env.KAKAO_CLIENT_SECRET);
+  const kakaoRefreshToken = cleanSecret(process.env.KAKAO_REFRESH_TOKEN);
   const isManual = process.env.ICING_IS_MANUAL === 'true';
 
   if (!kmaKey) fail('KMA_SERVICE_KEY 시크릿이 없습니다.');
@@ -1126,6 +1225,18 @@ async function main() {
   if (isManual && sample && sample !== 'none') {
     await runSampleSend(icing, sample, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour, nowHHMM);
     return;
+  }
+
+  // 0-1) API 키 만료 사전 알림 — 판정·발송 흐름과 완전히 별개(최선 노력, 실패해도 아래로 그대로 진행).
+  //      하루 첫 실행(KST 16시대)에만 자동으로 확인한다. 수동 실행에서 test_expiry=true를 주면
+  //      시간대와 무관하게 가장 급한 만료 1건을 즉시 시험발송한다.
+  const testExpiry = process.env.ICING_TEST_EXPIRY === 'true';
+  if (testExpiry || kstHour === 16) {
+    try {
+      await checkKeyExpiry(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, nowDisplay.slice(0, 10), testExpiry);
+    } catch (e) {
+      console.log(`키 만료 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+    }
   }
 
   // 0) 감시 시간대(KST 16:00~05:00) 밖의 자동 실행(schedule·cron-job.org)은 판정·발송·기록 없이 바로 종료.
@@ -1307,4 +1418,5 @@ module.exports = {
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
   collectLiveObs, loadLiveObs, liveObsFailureNote, parseMetarIwxxm,
   fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround,
+  checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
 };
