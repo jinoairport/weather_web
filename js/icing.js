@@ -668,6 +668,17 @@ async function icingRunJudge(target, onProgress) {
   delete res.criteria.lat;
   delete res.criteria.lon;
 
+  // [A] 예보-실측 차이 표시용 — 이번에 실제로 받은 단기예보 원본(icingCollectHours가 초단기실황으로
+  // 덮어쓰기 전의 값)의 시간별 기온과 그 발표시각. res.hours는 이미 실황으로 덮인 값이라 지난 시간의
+  // "그 시각 예보"를 알 수 없으므로 따로 들고 간다. judge()의 입력·출력 어디에도 관여하지 않는
+  // 순수 참조용 데이터이며, 이 발표(base_date/base_time)가 포함하지 못하는(이미 지난) 시각은
+  // 여기에 없다 — 호출부가 "그 시각 예보 없음"으로 처리한다.
+  res.forecast_hourly = (data.hourlyRows || []).map(r => ({
+    dt: icingFmtDateTime(icingMsFromLocalDate(r.time)), T: r.tmp,
+  }));
+  res.forecast_base_date = data.base_date || null;
+  res.forecast_base_time = data.base_time || null;
+
   return res;
 }
 
