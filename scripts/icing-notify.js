@@ -330,17 +330,25 @@ function liveObsFailureNote(nowMs) {
   return consecutiveFail >= 6 ? `공항 실측·지면온도 수집 ${consecutiveFail}시간 연속 실패` : null;
 }
 
-/* ===================== 2. 발송 전 필수 게이트: tests/icing.test.js =====================
-   공개 로그이므로 날짜별 비교표는 찍지 않고 통과/실패만 남긴다 */
-function runIcingTests() {
-  try {
-    execFileSync(process.execPath, [path.join(ROOT, 'tests', 'icing.test.js')], {
-      cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'],
-    });
-    console.log('사전 검증(tests/icing.test.js): 통과');
-  } catch (e) {
-    console.log('사전 검증(tests/icing.test.js): 실패');
-    fail('tests/icing.test.js 실패 — 발송하지 않고 종료합니다.');
+/* ===================== 2. 발송 전 필수 게이트: tests/icing.test.js, tests/timezone.test.js =====================
+   공개 로그이므로 날짜별 비교표는 찍지 않고 통과/실패만 남긴다. 둘 중 하나라도 실패하면
+   판정·발송을 하지 않고 끝내되, 조용히 실패해 아무도 못 알아채는 일이 없도록 카카오 이상
+   알림을 먼저 보낸 뒤 종료한다(sendAnomalyAlert는 자체적으로 실패를 삼키는 "최선 노력" 함수 —
+   이게 실패해도 fail()로 실행 자체는 끝맺는다). */
+async function runPreflightTests(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, nowDisplay) {
+  const suites = ['icing.test.js', 'timezone.test.js'];
+  for (const file of suites) {
+    const label = `tests/${file}`;
+    try {
+      execFileSync(process.execPath, [path.join(ROOT, 'tests', file)], {
+        cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'],
+      });
+      console.log(`사전 검증(${label}): 통과`);
+    } catch (e) {
+      console.log(`사전 검증(${label}): 실패`);
+      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `${label} 실패`, nowDisplay);
+      fail(`${label} 실패 — 발송하지 않고 종료합니다.`);
+    }
   }
 }
 
@@ -1290,7 +1298,7 @@ async function main() {
     return;
   }
 
-  runIcingTests();
+  await runPreflightTests(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, nowDisplay);
 
   const target = computeTarget(icing, nowMs);
   const targetIso = icing.icingTargetIso(target);
