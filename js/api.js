@@ -63,12 +63,26 @@ async function kmaFetch(endpoint, params, _retry = true) {
   return json?.response?.body?.items?.item ?? [];
 }
 
+/* KST(UTC+9) "지금"을 시스템 로컬 시간대와 무관하게 구한다 — js/icing.js의 icingKstDateParts()와
+   같은 방식(epoch에 9시간을 더해 UTC getter로 읽음). 이 파일(js/api.js)은 브라우저(사용자 OS가
+   보통 KST)뿐 아니라 scripts/icing-notify.js가 Node(GitHub Actions 러너 — 기본 UTC)에서
+   vm.runInThisContext로 그대로 불러 쓰므로, new Date()의 로컬 getter(getHours 등)에 기대면
+   실행 환경의 시간대에 따라 결과가 달라진다(실제로 이 버그로 발표시각이 9시간씩 어긋났었음). */
+function _kstNowMs() {
+  return Date.now() + 9 * 3600000;
+}
+function _kstDateParts(ms) {
+  const d = new Date(ms);
+  return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), day: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+}
+
 /* 단기예보 발표시각 계산 (02,05,08,11,14,17,20,23시)
    기상청 데이터 준비 시간 약 2~3분 → 5분 버퍼 적용
    미준비 오류는 getPrevBaseTime+재시도 로직으로 대응 (30분 대기 불필요) */
 function getBaseTime() {
-  const now      = new Date();
-  const totalMin = now.getHours() * 60 + now.getMinutes();
+  const kstMs = _kstNowMs();
+  const now = _kstDateParts(kstMs);
+  const totalMin = now.h * 60 + now.mi;
   const baseHours = [2, 5, 8, 11, 14, 17, 20, 23];
   const BUF = 5;
   let base = 23;
@@ -76,27 +90,29 @@ function getBaseTime() {
     if (totalMin >= bh * 60 + BUF) base = bh;
   }
   const pad = (n) => String(n).padStart(2, '0');
-  const d = new Date(now);
-  if (base === 23 && now.getHours() < 3) d.setDate(d.getDate() - 1);
-  const dateStr = `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}`;
+  let dayMs = kstMs;
+  if (base === 23 && now.h < 3) dayMs -= 86400000;
+  const dp = _kstDateParts(dayMs);
+  const dateStr = `${dp.y}${pad(dp.mo+1)}${pad(dp.day)}`;
   const timeStr = `${pad(base)}00`;
   return { base_date: dateStr, base_time: timeStr };
 }
 
-/* 직전 기준시각 반환 (재시도용: 현재 기준시각 API가 미준비일 때 사용) */
+/* 직전 기준시각 반환 (재시도용: 현재 기준시각 API가 미준비일 때 사용) — "지금"을 묻지 않고
+   주어진 base_date(이미 KST 날짜 문자열)만 하루 되돌리므로 Date.UTC/getUTC*로 시스템
+   시간대와 무관하게 계산한다. */
 function getPrevBaseTime(bt) {
   const baseHours = [2, 5, 8, 11, 14, 17, 20, 23];
   const curHour   = parseInt(bt.base_time.slice(0, 2), 10);
   const idx       = baseHours.indexOf(curHour);
   const pad       = n => String(n).padStart(2, '0');
   if (idx <= 0) {
-    const d = new Date(
-      parseInt(bt.base_date.slice(0, 4), 10),
-      parseInt(bt.base_date.slice(4, 6), 10) - 1,
-      parseInt(bt.base_date.slice(6, 8), 10)
-    );
-    d.setDate(d.getDate() - 1);
-    return { base_date: `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}`, base_time: '2300' };
+    const y = parseInt(bt.base_date.slice(0, 4), 10);
+    const mo = parseInt(bt.base_date.slice(4, 6), 10) - 1;
+    const day = parseInt(bt.base_date.slice(6, 8), 10);
+    const prevMs = Date.UTC(y, mo, day) - 86400000;
+    const dp = _kstDateParts(prevMs);
+    return { base_date: `${dp.y}${pad(dp.mo+1)}${pad(dp.day)}`, base_time: '2300' };
   }
   return { base_date: bt.base_date, base_time: pad(baseHours[idx - 1]) + '00' };
 }
@@ -175,13 +191,13 @@ function parseVilageFcst(items) {
 
 /* 초단기예보 발표시각 계산 — 매시 30분 발표 */
 function getNcstBaseTime() {
-  const now = new Date();
   const pad = n => String(n).padStart(2, '0');
-  const d   = new Date(now);
-  if (now.getMinutes() < 30) d.setHours(d.getHours() - 1);
+  let kstMs = _kstNowMs();
+  if (_kstDateParts(kstMs).mi < 30) kstMs -= 3600000;
+  const dp = _kstDateParts(kstMs);
   return {
-    base_date: `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}`,
-    base_time: `${pad(d.getHours())}30`,
+    base_date: `${dp.y}${pad(dp.mo+1)}${pad(dp.day)}`,
+    base_time: `${pad(dp.h)}30`,
   };
 }
 
@@ -435,9 +451,11 @@ let _lastGoodStale = false; // ⚠ 표시 중복 방지 플래그
    순차 조회해 채워넣는다(백필) — 하루 중 언제 접속해도 실제값 기준으로 정확해진다. */
 const _PCP_LEDGER_KEY = 'kma_pcp_ledger_v2'; // v2: 예보(PCP) 기반 구버전 원장과 값 형식이 달라 키 분리
 
-function _dateKey(d) {
+/* "오늘"(KST) 날짜키 — 시스템 로컬 시간대와 무관하게 구한다(위 getBaseTime()과 같은 이유) */
+function _dateKey() {
   const pad = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}`;
+  const dp = _kstDateParts(_kstNowMs());
+  return `${dp.y}${pad(dp.mo+1)}${pad(dp.day)}`;
 }
 
 function _loadPcpLedger() {
@@ -445,13 +463,13 @@ function _loadPcpLedger() {
     const raw = localStorage.getItem(_PCP_LEDGER_KEY);
     if (!raw) return {};
     const c = JSON.parse(raw);
-    return c.date === _dateKey(new Date()) ? c.hours : {};
+    return c.date === _dateKey() ? c.hours : {};
   } catch (e) { return {}; }
 }
 
 function _savePcpLedger(hours) {
   try {
-    localStorage.setItem(_PCP_LEDGER_KEY, JSON.stringify({ date: _dateKey(new Date()), hours }));
+    localStorage.setItem(_PCP_LEDGER_KEY, JSON.stringify({ date: _dateKey(), hours }));
   } catch (e) {}
 }
 
@@ -471,10 +489,10 @@ async function fetchObservedRn1(base_date, base_time) {
 
 /* 오늘 0시~현재 사이 원장에 없는 시간대만 순차 백필 (실패 시 그 이후는 중단, 다음 호출 때 재시도) */
 async function backfillPcpLedger() {
-  const now = new Date();
   const pad = n => String(n).padStart(2, '0');
-  const dateStr = _dateKey(now);
-  const lastObsHour = now.getMinutes() < 30 ? now.getHours() - 1 : now.getHours();
+  const dateStr = _dateKey();
+  const now = _kstDateParts(_kstNowMs());
+  const lastObsHour = now.mi < 30 ? now.h - 1 : now.h;
   const hours = _loadPcpLedger();
   for (let h = 0; h <= lastObsHour; h++) {
     if (hours[h] !== undefined) continue;

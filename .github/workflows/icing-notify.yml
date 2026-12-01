@@ -49,6 +49,11 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # 러너 기본 시간대(UTC)와 무관하게 동작하도록 js/icing.js 쪽에서 이미 KST 자체 계산으로
+      # 고쳤지만(epoch+9h를 UTC getter로 읽음), 혹시 놓친 곳이 있어도 이중으로 막아두는 보조
+      # 안전장치 — 이 값 하나로 코드가 맞고 틀리고가 갈리면 안 되므로 실제 수정은 코드 쪽에 있다.
+      TZ: Asia/Seoul
     steps:
       - uses: actions/checkout@v4
         with:
