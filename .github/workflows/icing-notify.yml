@@ -37,6 +37,10 @@ on:
           - '주의_증발냉각'
           - '주의_재결빙'
           - '재판정_상향'
+      test_expiry:
+        description: "수동 테스트 전용 — true로 주면 config/key-expiry.json의 가장 가까운 만료 알림을 시간대와 무관하게 즉시 1통 시험발송"
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -77,6 +81,7 @@ jobs:
           ICING_IS_MANUAL: ${{ steps.ctx.outputs.is_manual }}
           ICING_SEND_FRIENDS: ${{ github.event.inputs.send_friends }}
           ICING_SAMPLE: ${{ github.event.inputs.sample }}
+          ICING_TEST_EXPIRY: ${{ github.event.inputs.test_expiry }}
         run: node scripts/icing-notify.js
 
       # steps.judge.outputs.ran: 감시 시간대 밖 자동 실행·같은 시(hour) 중복 실행처럼
@@ -94,6 +99,7 @@ jobs:
           ADD_PATHS=""
           [ -d data/icing-log ] && ADD_PATHS="$ADD_PATHS data/icing-log/"
           [ -d data/obs-cache ] && ADD_PATHS="$ADD_PATHS data/obs-cache/"
+          [ -f data/key-expiry-state.json ] && ADD_PATHS="$ADD_PATHS data/key-expiry-state.json"
           if [ -z "$ADD_PATHS" ]; then
             echo "기록·캐시 경로가 생성되지 않음(기상청 조회 실패 등) — 커밋 건너뜀"
             exit 0
