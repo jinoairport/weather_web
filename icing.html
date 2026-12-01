@@ -121,6 +121,21 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
 .live-obs-line{font-size:13px;color:var(--sub);font-family:var(--mono);margin-top:8px}
 .live-obs-line .obs-stale{opacity:.55}
 .live-obs-line small{font-family:inherit;font-size:11.5px;opacity:.75;display:block;margin-top:2px}
+.cause-line{font-size:14px;color:var(--sub);margin:2px 0 10px}
+.checkin-top-line{font-size:13px;font-family:var(--mono);margin-top:6px}
+.checkin-top-line.ok{color:var(--sub)}
+.checkin-top-line.warn{color:var(--lv2);font-weight:700}
+.hstrip-section{margin-top:16px}
+.hstrip-wrap{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 14px}
+.hstrip-label{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-bottom:6px}
+.hstrip{display:flex;gap:2px}
+.hcell{flex:1;min-width:0;height:26px;border-radius:3px;cursor:pointer;position:relative;background:#3a4550}
+.hcell-cold{background:var(--lv1)}
+.hcell-warn{background:var(--lv2)}
+.hcell-danger{background:var(--lv3)}
+.hcell-tick{position:absolute;top:-5px;left:50%;transform:translateX(-50%);width:2px;height:4px;background:var(--yellow)}
+.hcell-tick-06{background:var(--ink);top:auto;bottom:-5px}
+.hstrip-info{margin-top:8px;font-size:12.5px;color:var(--sub);font-family:var(--mono);min-height:1.4em}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
 .monitor-status{font-size:12.5px;margin-bottom:10px;font-family:var(--mono)}
@@ -736,7 +751,9 @@ async function load(t){
     target=j.target;
     const log = await fetchSeasonLogSafe(j.target);
     const liveObs = await fetchLiveObsSafe();
-    render(j, log, liveObs); pressButtons();
+    let checkinRecords = null, checkinFailed = false;
+    try { checkinRecords = await fetchCheckinRecords(); } catch (e) { checkinFailed = true; }
+    render(j, log, liveObs, checkinRecords, checkinFailed); pressButtons();
     maybeScrollToGraph(j);
     computeDayStrip().then(renderDayStrip).catch(() => {
       const el = document.getElementById("day-strip");
@@ -843,7 +860,144 @@ function findRainEndTime(liveObs, nowMs){
   return `${icingPad2(p.h)}:00`;
 }
 
-function render(j, log, liveObs){
+/* ===================== [시간대 띠·원인/지속·점검 결과 표시] =====================
+   전부 judge()가 이미 돌려주는 값(j.hours, j.types, j.last_rain_ms, j.sunrise_ms 등 —
+   icing.js 주석에 "판정 로직에는 영향 없음"이라고 명시된 필드들)만 다시 읽어 화면에
+   보여주는 표시 전용 계산이다. icingJudge()/CONFIG는 전혀 건드리지 않는다. */
+
+/* 대상일 전날 18시~당일 09시(16칸)의 시간별 상태 — j.hours(이미 "전날 12시~당일 12시"
+   구간을 들고 있음)에서 그대로 뽑아 쓴다. 칸 색은 j.level이 주의/위험일 때만 앰버/레드로
+   강조한다(judge()가 실제로 그렇게 판정했을 때만 "위험한 시간대"처럼 보이게 하려는 것 —
+   정상·관심인 날은 영하 여부만 하늘색으로 보여준다). */
+function buildHourStrip(j){
+  const H = 3600000;
+  const tp = parseTargetStr(j.target);
+  const d0 = icingKstMs(tp.y, tp.mo, tp.d, 0, 0);
+  const startMs = d0 - 6*H, endMs = d0 + 9*H;
+  const byDt = {};
+  (j.hours||[]).forEach(h => { byDt[h.dt] = h; });
+  const cells = [];
+  for (let t = startMs; t <= endMs; t += H) {
+    const h = byDt[icingFmtDateTime(t)];
+    const p = icingKstDateParts(t);
+    let cls = "none";
+    if (h && h.T != null) {
+      if (h.T <= 0) cls = "cold";
+      if (j.level >= 2 && h.T <= 0) {
+        const precipNow = (h.pty || 0) > 0 || (h.pcp || 0) > 0;
+        const afterRain = j.last_rain_ms != null && t > j.last_rain_ms;
+        if (precipNow || afterRain) cls = j.level === 3 ? "danger" : "warn";
+      }
+    }
+    cells.push({
+      ms: t, hm: `${icingPad2(p.h)}:00`, T: h ? h.T : null, Td: h ? h.Td : null,
+      pcpText: h ? `${h.pty_name || "비 없음"}${h.pcp ? " " + h.pcp + "mm" : ""}` : "자료 없음",
+      cls,
+      isSunrise: j.sunrise_ms != null && j.sunrise_ms >= t && j.sunrise_ms < t + H,
+      is0600: p.h === 6 && t >= d0,
+    });
+  }
+  return cells;
+}
+
+function hourStripHtml(j){
+  const cells = buildHourStrip(j);
+  const body = cells.map(c => {
+    const ticks = (c.isSunrise ? '<span class="hcell-tick" title="일출"></span>' : "")
+      + (c.is0600 ? '<span class="hcell-tick hcell-tick-06" title="06시(보행 시작)"></span>' : "");
+    return `<div class="hcell hcell-${c.cls}" data-hm="${c.hm}" data-t="${c.T==null?"":c.T}" data-td="${c.Td==null?"":c.Td}" data-pcp="${c.pcpText}" title="${c.hm}">${ticks}</div>`;
+  }).join("");
+  return `<section class="hstrip-section"><div class="hstrip-wrap">
+    <div class="hstrip-label"><span>전날 18시</span><span>일출·06시 눈금</span><span>09시</span></div>
+    <div class="hstrip" id="hstrip">${body}</div>
+    <div class="hstrip-info" id="hstrip-info">칸을 누르면 그 시간 값을 볼 수 있습니다.</div>
+  </div></section>`;
+}
+
+function setupHourStrip(){
+  const strip = document.getElementById("hstrip");
+  const info = document.getElementById("hstrip-info");
+  if (!strip || !info) return;
+  strip.addEventListener("click", e => {
+    const cell = e.target.closest(".hcell");
+    if (!cell) return;
+    const t = cell.dataset.t, td = cell.dataset.td;
+    info.textContent = `${cell.dataset.hm} 기온 ${t===""?"-":t+"℃"} · 이슬점 ${td===""?"-":td+"℃"} · ${cell.dataset.pcp}`;
+  });
+}
+
+/* "MM/DD HH시" -> "HH시" (j.last_rain_time/precip_start_time 같은 기존 표시 필드에서 시각만 뽑음) */
+function causeHourFromMdH(mdH){
+  const m = String(mdH||"").match(/(\d{1,2})시$/);
+  return m ? `${m[1]}시` : null;
+}
+
+/* 1번 띠에서 실제로 앰버/레드로 표시된 칸의 처음·끝 시각 — "지속" 문구용 */
+function causeDurationText(j){
+  const flagged = buildHourStrip(j).filter(c => c.cls === "warn" || c.cls === "danger");
+  if (!flagged.length) return null;
+  const firstH = icingKstDateParts(flagged[0].ms).h;
+  const lastH = icingKstDateParts(flagged[flagged.length-1].ms).h;
+  return `${icingPad2(firstH)}~${icingPad2(lastH)}시`;
+}
+
+/* ICE_META(쉬운 말 설명)에 대응하는 "원인" 한 줄 — judge()가 실제로 충족(met)시킨 유형(j.types)
+   중 하나를 골라 만든다. j.types는 judge() 결과를 그대로 참조만 하는 표시용 배열. */
+function causeLineHtml(j){
+  if (j.level === 0) return "";
+  const types = j.types || [];
+  let cause = null;
+  if (types.includes("결빙형")) {
+    const h = causeHourFromMdH(j.last_rain_time);
+    cause = h ? `${h}까지 비 → 새벽 영하` : "비 그친 뒤 새벽 영하";
+  } else if (types.includes("강수형")) {
+    const h = causeHourFromMdH(j.precip_start_time);
+    cause = h ? `${h}부터 영하권 강수` : "영하권 강수 지속";
+  } else if (types.includes("증발냉각")) {
+    cause = "비 그친 뒤 마르며 노면 냉각";
+  } else if (types.includes("서리")) {
+    cause = "맑고 바람 약한 새벽 서리";
+  } else if (types.includes("재결빙")) {
+    cause = "쌓인 눈·진눈깨비 재동결";
+  } else if (types.includes("물고임")) {
+    cause = "고인 물 동결";
+  } else if (types.includes("노면영하")) {
+    cause = "그늘·교량 등 노면 선행 동결";
+  } else if (types.includes("저녁결빙")) {
+    cause = "저녁부터 조기 결빙";
+  }
+  if (!cause) return "";
+  const dur = causeDurationText(j);
+  return `<div class="cause-line">원인: ${cause}${dur ? ` / 지속: ${dur}` : ""}</div>`;
+}
+
+/* 오늘 점검 결과 상단 표시 — 점검기록 웹 앱 조회가 이미 실패했으면(checkinFailed) 이 줄만
+   숨기고 나머지 화면은 그대로 둔다(판정에는 애초에 쓰이지 않는 참고 표시이므로). */
+function checkinTopLineHtml(j, checkinRecords, checkinFailed, nowMs){
+  if (checkinFailed) return "";
+  const matches = (checkinRecords||[]).filter(r => {
+    const p = ciParseRecordDate(r.date);
+    return p && p.iso === j.target;
+  });
+  if (matches.length) {
+    const withAt = matches.map(r => ({ r, atP: ciParseRecordDate(r.at) }));
+    withAt.sort((a,b) => String(a.atP?a.atP.hm:"").localeCompare(String(b.atP?b.atP.hm:"")));
+    const last = withAt[withAt.length-1];
+    const hm = last.atP ? last.atP.hm : "--:--";
+    const loc = ciToArray(last.r.locations).join("·");
+    const act = ciToArray(last.r.actions).join("·");
+    const extra = matches.length > 1 ? ` 외 ${matches.length-1}건` : "";
+    return `<div class="checkin-top-line ok">${hm} 점검: ${last.r.ice||"-"}${loc?`(${loc})`:""}${act?` · ${act}`:""}${extra}</div>`;
+  }
+  if (j.level >= 2) {
+    const tp = parseTargetStr(j.target);
+    const sixAmMs = icingKstMs(tp.y, tp.mo, tp.d, 6, 0);
+    if (nowMs >= sixAmMs) return `<div class="checkin-top-line warn">⚠ 점검 결과 미입력</div>`;
+  }
+  return "";
+}
+
+function render(j, log, liveObs, checkinRecords, checkinFailed){
   currentJudge = j;
   stopRadarAnimation();
   document.getElementById("meta").textContent=`판정 ${j.now}`;
@@ -898,13 +1052,16 @@ function render(j, log, liveObs){
           </div>
         </div>
         <div class="name">${levelLabel}</div>
+        ${causeLineHtml(j)}
         <div class="action">${j.action}</div>
         <div class="facts">${facts.join("<br>")}</div>
         ${liveObsSummaryHtml(liveObs, icingKstNowMs())}
+        ${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}
         ${j.level >= 2 ? `<div class="action-box"><b>■ 조치</b><br>${icingActionText(j)}</div>` : ""}
       </div>
       <div class="checks">${metCards}${unmetHtml}${mitigation}</div>
-    </div>`;
+    </div>
+    ${hourStripHtml(j)}`;
   }
   document.getElementById("main").innerHTML=`
     ${verdictHtml}
@@ -938,7 +1095,7 @@ function render(j, log, liveObs){
         북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
         김해공항은 AMOS(공항 자체 활주로 노면온도 관측)에 포함되지 않아, 실제 활주로 노면온도 자료는 아직 없습니다 — 공항 실측·지면온도는 모두 판정에 쓰이지 않는 참고·검증용입니다.</p>
     </details>`;
-  if (!stale) setupRadarAnimation(j);
+  if (!stale) { setupRadarAnimation(j); setupHourStrip(); }
 }
 
 /* "YYYY-MM-DD" -> 동절기 라벨("2026-27") — scripts/icing-notify.js의 winterSeasonLabel()과 같은 규칙
