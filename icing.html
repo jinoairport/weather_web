@@ -624,7 +624,7 @@ async function fetchSeasonLogSafe(dateIso){
     const season = seasonLabel(dateIso || iso(new Date()));
     const url = `https://raw.githubusercontent.com/jinoairport/weather_web/master/data/icing-log/${season}.json`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     let res;
     try{ res = await fetch(url, { signal: controller.signal, cache: "no-store" }); }
     finally{ clearTimeout(timer); }
@@ -724,7 +724,7 @@ function renderDayStrip(days){
 async function fetchLiveObsSafe(){
   try{
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     let res;
     try{ res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/obs-cache/live_obs.json", { signal: controller.signal, cache: "no-store" }); }
     finally{ clearTimeout(timer); }
@@ -741,7 +741,7 @@ async function fetchLiveObsSafe(){
 async function fetchForecastHourlySafe(){
   try{
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     let res;
     try{ res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/obs-cache/forecast-hourly.json", { signal: controller.signal, cache: "no-store" }); }
     finally{ clearTimeout(timer); }
@@ -768,22 +768,38 @@ async function load(t){
   try{
     await seedSharedObsCache();
     const targetObj = t ? parseTargetStr(t) : undefined;
+    const targetIso = t || icingTargetIso(icingDefaultTarget(icingKstNowMs()));
+
+    // 부가 자료(저장소·점검기록 웹앱) 4종 — 기상청 조회(icingRunJudge, 아래)와 동시에 전부
+    // 요청을 시작한다. 전부 각자 안에서 5초 시간제한을 두고 있어(fetchSeasonLogSafe 등) 실패·
+    // 지연돼도 null로 끝날 뿐, 판정 화면의 핵심 경로인 기상청 조회를 막지 않는다.
+    const logP = fetchSeasonLogSafe(targetIso);
+    const liveObsP = fetchLiveObsSafe();
+    const forecastHourlyP = fetchForecastHourlySafe();
+    const checkinP = fetchCheckinRecords().then(records => ({ records, failed: false }))
+      .catch(() => ({ records: null, failed: true }));
+
     const j = await icingRunJudge(targetObj, (done, total) => {
       const loadingEl = main.querySelector(".loading");
       if (loadingEl && total > 0) loadingEl.textContent = `기상청 자료 받는 중 (${done}/${total})`;
     });
     target=j.target;
-    const log = await fetchSeasonLogSafe(j.target);
-    const liveObs = await fetchLiveObsSafe();
-    const forecastHourly = await fetchForecastHourlySafe();
-    let checkinRecords = null, checkinFailed = false;
-    try { checkinRecords = await fetchCheckinRecords(); } catch (e) { checkinFailed = true; }
-    render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly); pressButtons();
+
+    // 판정 화면(단계·조건·그래프)을 기상청 자료만으로 먼저 그린다 — 부가 자료 줄은 아직
+    // 비어 있다가, 위에서 이미 시작해둔 요청이 끝나는 대로 아래에서 그 줄만 채운다.
+    render(j, null, null, null, false, null); pressButtons();
     maybeScrollToGraph(j);
     computeDayStrip().then(renderDayStrip).catch(() => {
       const el = document.getElementById("day-strip");
       if (el) el.innerHTML = "";
     });
+
+    logP.then(log => { refreshMonitorStatusWrap(log); refreshVariabilityWrap(j, log); });
+    liveObsP.then(liveObs => {
+      refreshLiveObsWrap(liveObs);
+      forecastHourlyP.then(forecastHourly => refreshObsDiffWrap(j, liveObs, forecastHourly));
+    });
+    checkinP.then(({ records, failed }) => refreshCheckinTopWrap(j, records, failed));
   }catch(e){
     const targetIso = t || icingTargetIso(icingDefaultTarget(icingKstNowMs()));
     const log = await fetchSeasonLogSafe(targetIso);
@@ -1000,6 +1016,7 @@ function causeLineHtml(j){
    숨기고 나머지 화면은 그대로 둔다(판정에는 애초에 쓰이지 않는 참고 표시이므로). */
 function checkinTopLineHtml(j, checkinRecords, checkinFailed, nowMs){
   if (checkinFailed) return "";
+  if (checkinRecords === null) return ""; // 아직 조회 중(결과 도착 전) — 성급하게 "미입력"으로 보여주지 않음
   const matches = (checkinRecords||[]).filter(r => {
     const p = ciParseRecordDate(r.date);
     return p && p.iso === j.target;
@@ -1080,6 +1097,35 @@ function setupObsDiff(){
   });
 }
 
+/* ===================== [로딩 속도 개선] 부가 자료 지연 채움 =====================
+   판정 화면(단계·조건·그래프)은 기상청 자료만 오면 먼저 그리고, 저장소·웹앱에서 받는
+   부가 자료(공항 실측, 예보-실측 차이, 예보 변동, 점검 결과, 자동 감시 상태)는 각자 도착하는
+   대로 그 줄만 다시 채운다 — load()가 전부 동시에 요청을 시작해두고, 그 Promise들이 끝나는
+   대로 아래 함수들을 불러 해당 wrap만 innerHTML로 교체한다(전체 재렌더 없음, judge() 결과는
+   이미 그려진 그대로 — 판정에는 전혀 영향 없음). */
+function refreshMonitorStatusWrap(log){
+  const el = document.getElementById("monitor-status-wrap");
+  if (el) el.innerHTML = monitorStatusHtml(log);
+}
+function refreshLiveObsWrap(liveObs){
+  const el = document.getElementById("live-obs-wrap");
+  if (el) el.innerHTML = liveObsSummaryHtml(liveObs, icingKstNowMs());
+}
+function refreshObsDiffWrap(j, liveObs, forecastHourly){
+  const el = document.getElementById("obs-diff-wrap");
+  if (!el) return;
+  el.innerHTML = obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly);
+  setupObsDiff();
+}
+function refreshVariabilityWrap(j, log){
+  const el = document.getElementById("variability-wrap");
+  if (el) el.innerHTML = variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs());
+}
+function refreshCheckinTopWrap(j, checkinRecords, checkinFailed){
+  const el = document.getElementById("checkin-top-wrap");
+  if (el) el.innerHTML = checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs());
+}
+
 /* [B] 예보 변동성 — 같은 대상일의 저장소 기록(data/icing-log, 자동 알림 스크립트가 매 실행마다
    남긴 것) 중 최근 6회의 level_name이 몇 번 바뀌었는지만 세는 표시 전용 계산.
    judge() 결과 자체는 그대로 두고, 과거 기록을 참고만 한다. */
@@ -1147,7 +1193,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     verdictHtml = `<div class="verdict">
       <div class="level" style="--c:${c}">
         ${kakaoTimeDiffBanner(j.now)}
-        ${monitorStatusHtml(log)}
+        <div id="monitor-status-wrap">${monitorStatusHtml(log)}</div>
         <div class="top">
           <div class="radar">${radarSnowflakesHtml(j, nearCases.length)}</div>
           <div>
@@ -1159,10 +1205,10 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
         ${causeLineHtml(j)}
         <div class="action">${j.action}</div>
         <div class="facts">${facts.join("<br>")}</div>
-        ${liveObsSummaryHtml(liveObs, icingKstNowMs())}
-        ${obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly)}
-        ${variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs())}
-        ${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}
+        <div id="live-obs-wrap">${liveObsSummaryHtml(liveObs, icingKstNowMs())}</div>
+        <div id="obs-diff-wrap">${obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly)}</div>
+        <div id="variability-wrap">${variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs())}</div>
+        <div id="checkin-top-wrap">${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}</div>
         ${j.level >= 2 ? `<div class="action-box"><b>■ 조치</b><br>${icingActionText(j)}</div>` : ""}
       </div>
       <div class="checks">${metCards}${unmetHtml}${mitigation}</div>
@@ -1422,7 +1468,11 @@ async function postCheckin(payload){
 }
 
 async function fetchCheckinRecords(){
-  const resp = await fetch(CHECKIN_URL, { redirect: "follow", cache: "no-store" });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  let resp;
+  try{ resp = await fetch(CHECKIN_URL, { redirect: "follow", cache: "no-store", signal: controller.signal }); }
+  finally{ clearTimeout(timer); }
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const json = await resp.json();
   if (!json.ok) throw new Error(json.error || "조회 실패");
