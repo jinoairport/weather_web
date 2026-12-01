@@ -125,6 +125,12 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
 .checkin-top-line{font-size:13px;font-family:var(--mono);margin-top:6px}
 .checkin-top-line.ok{color:var(--sub)}
 .checkin-top-line.warn{color:var(--lv2);font-weight:700}
+.obs-diff-line{font-size:13px;font-family:var(--mono);margin-top:4px;cursor:pointer}
+.obs-diff-line.warn{color:var(--lv2);font-weight:700}
+.obs-diff-line.note{color:var(--sub)}
+.variability-line{font-size:13px;font-family:var(--mono);margin-top:4px;color:var(--lv2);font-weight:700}
+.variability-mark{color:var(--lv2);font-weight:700}
+.ci-ice-note{font-size:12px;color:var(--sub);margin:8px 0 0}
 .hstrip-section{margin-top:16px}
 .hstrip-wrap{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 14px}
 .hstrip-label{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-bottom:6px}
@@ -252,6 +258,7 @@ tr.pr td{color:var(--rain);font-weight:600}
         <button type="button" data-val="일부 결빙">일부 결빙</button>
         <button type="button" data-val="넓은 결빙">넓은 결빙</button>
       </div>
+      <p class="ci-ice-note">일부 결빙: 그늘·물고임 등 취약구간 몇 군데에 얇은 얼음 / 넓은 결빙: 보행로·도로가 이어진 구간에 얼음, 걷기 위험</p>
     </div>
     <div class="checkin-row">
       <label>위치(여러 개 선택 가능)</label>
@@ -298,7 +305,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/api.js?v=20261130"></script>
-<script src="js/icing.js?v=20261130a"></script>
+<script src="js/icing.js?v=20261201"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 전문용어(이슬점·습구·복사냉각·증발냉각) 없이 쉬운 말로만 쓴다.
@@ -727,6 +734,23 @@ async function fetchLiveObsSafe(){
   }catch(e){ return null; }
 }
 
+/* [A] 알림 스크립트가 매 실행 시 저장소에 남긴, 시각별 단기예보 스냅샷(data/obs-cache/forecast-hourly.json —
+   같은 시각이 지나기 전까지는 최신 발표로 갱신되고, 지난 뒤로는 "그 시각 직전 마지막 예보"로 고정됨).
+   이게 있으면 이번 세션에서 받은 j.forecast_hourly(발표 이후 미래 시간만 있음)보다 우선 써서,
+   실측 시각이 이미 지난 발표분이라 이번 세션 응답에 없는 경우도 비교할 수 있게 한다. */
+async function fetchForecastHourlySafe(){
+  try{
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    let res;
+    try{ res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/obs-cache/forecast-hourly.json", { signal: controller.signal, cache: "no-store" }); }
+    finally{ clearTimeout(timer); }
+    if (!res.ok) return null;
+    const obj = await res.json();
+    return (obj && typeof obj === "object") ? obj : null;
+  }catch(e){ return null; }
+}
+
 async function load(t){
   const main=document.getElementById("main");
   const graphView = isGraphView();
@@ -751,9 +775,10 @@ async function load(t){
     target=j.target;
     const log = await fetchSeasonLogSafe(j.target);
     const liveObs = await fetchLiveObsSafe();
+    const forecastHourly = await fetchForecastHourlySafe();
     let checkinRecords = null, checkinFailed = false;
     try { checkinRecords = await fetchCheckinRecords(); } catch (e) { checkinFailed = true; }
-    render(j, log, liveObs, checkinRecords, checkinFailed); pressButtons();
+    render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly); pressButtons();
     maybeScrollToGraph(j);
     computeDayStrip().then(renderDayStrip).catch(() => {
       const el = document.getElementById("day-strip");
@@ -997,7 +1022,86 @@ function checkinTopLineHtml(j, checkinRecords, checkinFailed, nowMs){
   return "";
 }
 
-function render(j, log, liveObs, checkinRecords, checkinFailed){
+/* "YYYYMMDD"/"HHMM" -> "1일 14시 발표" */
+function forecastBaseLabel(j){
+  if (!j.forecast_base_date || !j.forecast_base_time) return null;
+  const dd = parseInt(j.forecast_base_date.slice(6,8), 10);
+  const hh = parseInt(j.forecast_base_time.slice(0,2), 10);
+  return `${dd}일 ${hh}시 발표`;
+}
+/* "YYYYMMDDHHMM"(알림 스크립트가 저장한 forecast-hourly.json의 base) -> "1일 14시 발표" */
+function forecastBaseLabelFromStr(baseStr){
+  if (!baseStr || baseStr.length < 10) return null;
+  const dd = parseInt(baseStr.slice(6,8), 10);
+  const hh = parseInt(baseStr.slice(8,10), 10);
+  return `${dd}일 ${hh}시 발표`;
+}
+
+/* [A] 예보-실측 차이 경고 — 공항 실측(METAR) 최신값과, "그 시각에 대해 나왔던 단기예보 값"을
+   비교한다. j.hours는 지난 시간이 이미 실황(격자)으로 덮여 있어 여기 쓰면 "예보 오차"가 아니라
+   "격자 실황 vs 공항 지점" 차이가 돼버리므로 쓰지 않는다. 먼저 알림 스크립트가 저장소에 남긴
+   forecast-hourly.json(지난 시각도 "그때 나왔던 마지막 예보"로 남아있음)에서 찾고, 거기 없으면
+   이번 세션에서 받은 j.forecast_hourly(발표 이후 미래 시간만 있음)에서 찾는다.
+   둘 다 없으면(그 시각 단기예보 값을 구할 수 없음) 아예 표시하지 않는다 — 실황과 비교한 값을
+   "예보보다"라고 보여주지 않기 위함. */
+function obsDiffHtml(j, liveObs, nowMs, forecastHourly){
+  if (!liveObs) return "";
+  const metar = latestLiveObsEntry(liveObs, "metar");
+  if (!metar || metar.T == null) return "";
+  if ((nowMs - metar.hourMs) > 3*3600000) return ""; // 3시간 넘게 오래된 실측이면 표시하지 않음
+  let fcT = null, baseLabel = null;
+  const stored = forecastHourly && forecastHourly[String(metar.hourMs)];
+  if (stored && stored.T != null) {
+    fcT = stored.T;
+    baseLabel = forecastBaseLabelFromStr(stored.base);
+  } else {
+    const dtStr = icingFmtDateTime(metar.hourMs);
+    const fc = (j.forecast_hourly||[]).find(x => x.dt === dtStr);
+    if (fc && fc.T != null) { fcT = fc.T; baseLabel = forecastBaseLabel(j); }
+  }
+  if (fcT == null) return "";
+  const diff = metar.T - fcT; // +면 실측이 더 따뜻함
+  if (Math.abs(diff) < 2) return "";
+  const hm = utcIsoToKstHHMM(metar.obs_time_utc) || icingFmtDateTime(metar.hourMs).slice(11,16);
+  const detail = `${hm} 공항 실측 ${metar.T}℃ · 같은 시각 예보 ${fcT}℃${baseLabel?`(${baseLabel})`:""}`;
+  const mainText = diff <= -2
+    ? `예보보다 ${fmtNum(Math.abs(diff))}℃ 낮게 관측 중 → 새벽 결빙 가능성 커질 수 있음`
+    : `예보보다 ${fmtNum(Math.abs(diff))}℃ 높게 관측 중`;
+  const cls = diff <= -2 ? "warn" : "note";
+  return `<div class="obs-diff-line ${cls}" id="obs-diff-line" data-main="${mainText}" data-detail="${detail}" title="${detail}">${mainText}</div>`;
+}
+function setupObsDiff(){
+  const el = document.getElementById("obs-diff-line");
+  if (!el) return;
+  el.addEventListener("click", () => {
+    const expanded = el.dataset.expanded === "1";
+    el.textContent = expanded ? el.dataset.main : el.dataset.detail;
+    el.dataset.expanded = expanded ? "0" : "1";
+  });
+}
+
+/* [B] 예보 변동성 — 같은 대상일의 저장소 기록(data/icing-log, 자동 알림 스크립트가 매 실행마다
+   남긴 것) 중 최근 6회의 level_name이 몇 번 바뀌었는지만 세는 표시 전용 계산.
+   judge() 결과 자체는 그대로 두고, 과거 기록을 참고만 한다. */
+function forecastVariabilityInfo(log, targetIso){
+  if (!log) return null;
+  const entries = log.filter(e => !e.anomaly && e.target === targetIso && e.level_name)
+    .sort((a,b) => String(a.executed_at).localeCompare(String(b.executed_at)));
+  const recent = entries.slice(-6);
+  if (recent.length < 2) return null;
+  let changes = 0;
+  for (let i = 1; i < recent.length; i++) { if (recent[i].level_name !== recent[i-1].level_name) changes++; }
+  return { changes, count: recent.length, variable: changes >= 2 };
+}
+function variabilityLineHtml(varInfo, nowMs){
+  if (!varInfo || !varInfo.variable) return "";
+  const p = icingKstDateParts(nowMs);
+  const todayH2130 = icingKstMs(p.y, p.mo, p.d, 21, 30);
+  const msg = nowMs < todayH2130 ? "21:30 재판정 확인" : "다음 판정 확인";
+  return `<div class="variability-line">예보 변동 큼 — ${msg}</div>`;
+}
+
+function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
   currentJudge = j;
   stopRadarAnimation();
   document.getElementById("meta").textContent=`판정 ${j.now}`;
@@ -1056,6 +1160,8 @@ function render(j, log, liveObs, checkinRecords, checkinFailed){
         <div class="action">${j.action}</div>
         <div class="facts">${facts.join("<br>")}</div>
         ${liveObsSummaryHtml(liveObs, icingKstNowMs())}
+        ${obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly)}
+        ${variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs())}
         ${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}
         ${j.level >= 2 ? `<div class="action-box"><b>■ 조치</b><br>${icingActionText(j)}</div>` : ""}
       </div>
@@ -1095,7 +1201,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed){
         북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
         김해공항은 AMOS(공항 자체 활주로 노면온도 관측)에 포함되지 않아, 실제 활주로 노면온도 자료는 아직 없습니다 — 공항 실측·지면온도는 모두 판정에 쓰이지 않는 참고·검증용입니다.</p>
     </details>`;
-  if (!stale) { setupRadarAnimation(j); setupHourStrip(); }
+  if (!stale) { setupRadarAnimation(j); setupHourStrip(); setupObsDiff(); }
 }
 
 /* "YYYY-MM-DD" -> 동절기 라벨("2026-27") — scripts/icing-notify.js의 winterSeasonLabel()과 같은 규칙
@@ -1146,7 +1252,8 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
     const last = sentEntries[sentEntries.length - 1] || entries[entries.length - 1];
     const reason = last && last.caution_reason ? (CAUTION_REASON_KO[last.caution_reason] || "-") : "-";
     const firstText = first ? `${first.executed_at.slice(11)} ${first.level_name}` : "-";
-    const lastText = last ? last.level_name : "-";
+    const varInfo = forecastVariabilityInfo(log, d);
+    const lastText = (last ? last.level_name : "-") + (varInfo && varInfo.variable ? ' <span class="variability-mark">(변동)</span>' : "");
     // [4] 검증용 — 그 마지막 판정 시각의 공항 실측 기온·북부산 지면온도(판정에는 안 쓰임)
     const liveT = last && last.live_metar_t != null ? `${last.live_metar_t}℃` : "-";
     const liveTs = last && last.live_ground_ts != null ? `${last.live_ground_ts}℃` : "-";

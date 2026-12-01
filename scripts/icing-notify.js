@@ -175,6 +175,48 @@ function saveLiveObs(obj) {
   fs.writeFileSync(LIVE_OBS_PATH, JSON.stringify(obj), 'utf8');
 }
 
+/* [A] icing.html의 "예보-실측 차이 경고"가 지난 시각에도 "그 시각 직전에 실제로 나왔던 단기예보"를
+   찾을 수 있도록, 매 실행 시 받은 단기예보(res.forecast_hourly, icingRunJudge()가 표시용으로 덧붙인
+   값 — judge() 판정 자체와는 무관)를 시각별로 저장해둔다. 판정·알림과 완전히 분리된 참고자료라
+   main()에서 try/catch로 감싸 호출하며, 여기서 나는 어떤 오류도 판정·알림 흐름에 전파하지 않는다. */
+const FORECAST_HOURLY_PATH = path.join(ROOT, 'data', 'obs-cache', 'forecast-hourly.json');
+const FORECAST_HOURLY_KEEP_MS = 7 * 24 * 3600000; // 최근 7일만 유지
+
+function loadForecastHourly() {
+  try { return JSON.parse(fs.readFileSync(FORECAST_HOURLY_PATH, 'utf8')); } catch (e) { return {}; }
+}
+
+function saveForecastHourly(obj) {
+  fs.mkdirSync(path.dirname(FORECAST_HOURLY_PATH), { recursive: true });
+  fs.writeFileSync(FORECAST_HOURLY_PATH, JSON.stringify(obj), 'utf8');
+}
+
+/* 지금부터 24시간 앞까지만 저장한다(그 이상은 icing.html의 A가 애초에 비교하지 않는 범위 —
+   METAR 최신 실측은 항상 "지금 근처" 시각이므로 24시간 뒤 예보는 저장할 필요가 없음).
+   같은 시각이 아직 지나지 않았으면 이번 발표값으로 덮어쓰고(최신 발표가 더 정확),
+   이미 지난 시각은 기존 값을 그대로 두어("그 시각 직전 마지막 예보" 고정) 사후에 바뀌지 않게 한다. */
+function saveForecastHourlySnapshot(res, nowMs, icing) {
+  if (!res.forecast_base_date || !res.forecast_base_time) return;
+  const base = res.forecast_base_date + res.forecast_base_time; // "202612011400"
+  const obj = loadForecastHourly();
+  const horizon = nowMs + 24 * 3600000;
+  (res.forecast_hourly || []).forEach(h => {
+    const m = String(h.dt || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m || h.T == null) return;
+    const ms = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (ms > horizon) return;
+    const key = String(ms);
+    if (ms < nowMs) {
+      if (!obj[key]) obj[key] = { T: h.T, base };
+    } else {
+      obj[key] = { T: h.T, base };
+    }
+  });
+  const cutoff = nowMs - FORECAST_HOURLY_KEEP_MS;
+  Object.keys(obj).forEach(k => { if (Number(k) < cutoff) delete obj[k]; });
+  saveForecastHourly(obj);
+}
+
 /* RKPK METAR(IWXXM/XML)에서 기온·이슬점·관측시각·현재날씨코드만 정규식으로 뽑는다 — 구조가
    고정된 국제 표준(IWXXM 2023-1) 필드라 정규식으로도 안전하다(전체 XML 파서 불필요). */
 function parseMetarIwxxm(metarMsg) {
@@ -1316,6 +1358,12 @@ async function main() {
     return;
   }
 
+  try {
+    saveForecastHourlySnapshot(res, nowMs, icing);
+  } catch (e) {
+    console.log(`예보값 저장 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
   console.log(`판정 단계: ${res.level_name}`);
 
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
@@ -1419,4 +1467,5 @@ module.exports = {
   collectLiveObs, loadLiveObs, liveObsFailureNote, parseMetarIwxxm,
   fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround,
   checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
+  loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,
 };
