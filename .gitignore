@@ -4,3 +4,5 @@ js/apikey.js
 __pycache__/
 *.pyc
 .icing-state/
+run_server.vbs
+server.log
