@@ -51,6 +51,37 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 48px}
 .site-nav button:hover{background:var(--panel2);color:var(--ink)}
 @media (max-width:820px){.tabs,.site-nav{padding-left:16px;padding-right:16px}}
 
+/* ---- 점검 결과 입력 ---- */
+.checkin-section{max-width:1180px;margin:0 auto;padding:0 28px;}
+.checkin-toggle{display:block;width:100%;min-height:48px;font-size:14px;font-weight:700;
+  background:var(--panel);border:1px solid var(--rule);color:var(--lv0);border-radius:8px}
+.checkin-toggle:hover{background:var(--panel2)}
+.checkin-form{margin-top:10px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;
+  padding:16px 18px 20px}
+.checkin-form h3{font-size:14px;margin:0 0 12px;color:var(--sub);font-weight:600}
+.checkin-row{margin-bottom:14px}
+.checkin-row label{display:block;font-size:13px;color:var(--sub);margin-bottom:6px}
+.checkin-row label .req{color:var(--lv3)}
+.checkin-row input[type="date"],.checkin-row select,.checkin-row textarea,.checkin-row input[type="text"]{
+  font:inherit;font-size:15px;min-height:48px;width:100%;max-width:280px;background:var(--panel2);
+  color:var(--ink);border:1px solid var(--rule);border-radius:8px;padding:8px 10px}
+.checkin-row textarea{max-width:100%;min-height:72px;resize:vertical}
+.ci-btngroup,.ci-chiprow{display:flex;flex-wrap:wrap;gap:8px}
+.ci-btngroup button,.ci-chiprow button{min-height:48px;padding:8px 16px;border-radius:8px;
+  border:1px solid var(--rule);background:var(--panel2);color:var(--sub);font-size:14px}
+.ci-btngroup button.sel{border-color:var(--lv0);color:var(--lv0);background:rgba(79,216,255,.12);font-weight:700}
+.ci-chiprow button.sel{border-color:var(--lv2);color:var(--lv2);background:rgba(255,176,32,.12);font-weight:700}
+.ci-photo-note{font-size:13px;color:var(--sub);margin:0 0 14px}
+.checkin-actions{margin-top:4px}
+.ci-submit-btn{min-height:48px;width:100%;font-size:15px;font-weight:700;border-radius:8px;
+  background:var(--lv0);color:#06131c;border:none}
+.ci-submit-btn:disabled{opacity:.5;cursor:default}
+.ci-result{margin-top:12px;font-size:15px;font-weight:700;min-height:1em}
+.ci-result.ok{color:var(--lv0)}
+.ci-result.fail{color:var(--lv3)}
+.checkin-mismatch{color:var(--lv3);font-weight:700}
+@media (max-width:820px){.checkin-section{padding-left:16px;padding-right:16px}}
+
 /* ---- 레이더 스윕(장식용, CSS만) ---- */
 .radar{width:56px;height:56px;border-radius:50%;flex:0 0 auto;position:relative;overflow:visible;
   background:repeating-radial-gradient(circle at 50% 50%,rgba(79,216,255,.22) 0 1px,transparent 1px 14px),
@@ -148,6 +179,8 @@ svg text{font-family:var(--mono)}
 details{margin-top:18px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:10px 16px}
 summary{cursor:pointer;font-weight:600;color:var(--ink)}
 table{border-collapse:collapse;width:100%;margin-top:10px;font-size:14px;font-family:var(--mono)}
+.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.table-scroll table{width:max-content;min-width:100%}
 th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap;color:var(--ink)}
 th{color:var(--sub);font-weight:600}
 th:first-child,td:first-child{text-align:left}
@@ -187,6 +220,66 @@ tr.pr td{color:var(--rain);font-weight:600}
   <button data-off="2" role="tab">모레 아침</button>
 </div>
 <main id="main"><div class="loading">예보를 받아 판정하는 중입니다…</div></main>
+<section class="checkin-section">
+  <button id="checkin-toggle" class="checkin-toggle" type="button" aria-expanded="false">점검 결과 입력 ▸</button>
+  <div id="checkin-form" class="checkin-form" hidden>
+    <h3>점검 결과 입력</h3>
+    <div class="checkin-row">
+      <label for="ci-date">대상일</label>
+      <input type="date" id="ci-date">
+    </div>
+    <div class="checkin-row">
+      <label for="ci-level">판정 단계</label>
+      <select id="ci-level">
+        <option value="0">정상</option>
+        <option value="1">관심</option>
+        <option value="2">주의</option>
+        <option value="3">위험</option>
+      </select>
+    </div>
+    <div class="checkin-row">
+      <label>결빙 여부 <span class="req">*</span></label>
+      <div class="ci-btngroup" id="ci-ice" role="group" aria-label="결빙 여부">
+        <button type="button" data-val="없음">없음</button>
+        <button type="button" data-val="일부 결빙">일부 결빙</button>
+        <button type="button" data-val="넓은 결빙">넓은 결빙</button>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label>위치(여러 개 선택 가능)</label>
+      <div class="ci-chiprow" id="ci-loc" role="group" aria-label="위치">
+        <button type="button" data-val="그늘">그늘</button>
+        <button type="button" data-val="물고임">물고임</button>
+        <button type="button" data-val="보도">보도</button>
+        <button type="button" data-val="구내도로">구내도로</button>
+        <button type="button" data-val="계류장">계류장</button>
+        <button type="button" data-val="기타">기타</button>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label>조치(여러 개 선택 가능)</label>
+      <div class="ci-chiprow" id="ci-action" role="group" aria-label="조치">
+        <button type="button" data-val="점검만">점검만</button>
+        <button type="button" data-val="제수">제수</button>
+        <button type="button" data-val="국부 살포">국부 살포</button>
+        <button type="button" data-val="살포인원 호출">살포인원 호출</button>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label for="ci-memo">메모(선택)</label>
+      <textarea id="ci-memo" maxlength="300"></textarea>
+    </div>
+    <div class="checkin-row">
+      <label for="ci-name">입력자 이름</label>
+      <input type="text" id="ci-name" maxlength="20" placeholder="이름">
+    </div>
+    <p class="ci-photo-note">사진은 단톡방에 올려 주세요.</p>
+    <div class="checkin-actions">
+      <button type="button" id="ci-submit" class="ci-submit-btn">저장</button>
+    </div>
+    <div id="ci-result" class="ci-result" aria-live="polite"></div>
+  </div>
+</section>
 <footer class="site-nav">
   <button onclick="location.href='index.html'">메인</button>
   <button onclick="location.href='overview.html'">전체현황</button>
@@ -217,6 +310,7 @@ const MITIGATION_META = { code:"MITIGATION", en:"MITIGATION", name:"해소 요�
    기온·온도차 1℃ / 시간 1시간 / 강수량 3mm 이내면 "근접"으로 표시한다. */
 const NEAR_TOLERANCE = { "℃": 1, "시간": 1, "mm": 3 };
 let target = null;
+let currentJudge = null; // [점검 결과 입력] 대상일·판정 단계 기본값 채우기용 — judge() 입출력엔 관여하지 않음
 
 /* 항목 설명 문자열(예: "기온-이슬점 차 1.2℃ (기준 2.0℃ 이하)")에서 "현재값"과 "기준값" 숫자를
    뽑아 막대로 보여준다 — 새 계산이 아니라 이미 판정 결과에 들어있는 표시 문자열을 그대로
@@ -713,6 +807,7 @@ function findRainEndTime(liveObs, nowMs){
 }
 
 function render(j, log, liveObs){
+  currentJudge = j;
   document.getElementById("meta").textContent=`판정 ${j.now}`;
   const stale = !j.is_real || String(j.base||"").startsWith("⚠");
   const badge = stale ? '<span class="stale-badge">예시·이전 자료</span>' : "";
@@ -798,7 +893,7 @@ function render(j, log, liveObs){
     <details class="note-collapse">
       <summary>판정 기준 안내 ▸</summary>
       <p class="note">판정 기준은 '22~'26 동절기 중 살포·제빙 기록이 있는 573일(결빙 대응 6건)을 공항 관측으로 역검증해 정한 잠정값입니다.
-        격자 예보(5km, 격자 ${j.grid})는 공항 안의 그늘·물고임 구간 차이를 반영하지 못하므로, '주의' 이상이면 취약 구간 순찰로 확인하세요.
+        격자 예보(5km, 격자 ${j.grid})는 공항 안의 그늘·물고임 구간 차이를 반영하지 못하므로, '주의' 이상이면 취약 구간 점검으로 확인하세요.
         판정 결과는 자동 알림이 실행될 때마다 저장소에 기록되며, 상단 "판정 기록" 버튼으로 볼 수 있습니다.</p>
       <p class="note">공항 실측(METAR)은 기상청 API허브(예비: IEM)에서, 지면온도는 북부산(296) ASOS 관측소(공항 밖·흙 지면, 활주로 노면 아님)에서 받습니다.
         북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
@@ -816,13 +911,35 @@ function seasonLabel(dateIso) {
 
 const CAUTION_REASON_KO = { early_recovery: "조기 회복", strong_wind: "강풍", evap_cooling: "마르며 얼기", refreeze: "눈 녹은 물 재결빙", puddle: "물고임 결빙", warm_surface: "그늘·교량 결빙", frost: "서리", evening: "저녁 결빙", unknown: "-" };
 
-function renderLog(log, season) {
+/* Apps Script GET이 date/at을 "Tue Dec 01 2026 09:31:00 GMT+0900 (한국 표준시)" 형식(Date.toString())으로
+   돌려준다(실제 POST·GET으로 확인) — 대상일 "YYYY-MM-DD"와 맞추려면 KST 달력 날짜로 다시 뽑아내야 한다. */
+function ciParseRecordDate(str){
+  const dt = new Date(str || "");
+  if (isNaN(dt.getTime())) return null;
+  const p = icingKstDateParts(dt.getTime() + 9*3600000);
+  return { iso: `${p.y}-${icingPad2(p.mo+1)}-${icingPad2(p.d)}`, hm: `${icingPad2(p.h)}:${icingPad2(p.mi)}` };
+}
+/* locations/actions도 실제로는 배열이 아니라 쉼표로 이어진 문자열로 온다(시트 셀 값 그대로) — 방어적으로 둘 다 처리 */
+function ciToArray(v){
+  if (Array.isArray(v)) return v;
+  if (v == null || v === "") return [];
+  return String(v).split(",").map(s=>s.trim()).filter(Boolean);
+}
+
+function renderLog(log, season, checkinRecords, checkinFailed) {
   const byDate = {};
   const anomalies = [];
   log.forEach(r => {
     if (r.anomaly) { anomalies.push(r); return; }
     const d = byDate[r.target] || (byDate[r.target] = { entries: [] });
     d.entries.push(r);
+  });
+  const checkinByDate = {};
+  (checkinRecords || []).forEach(r => {
+    const parsed = ciParseRecordDate(r.date);
+    if (!parsed) return;
+    const rec = Object.assign({}, r, { _iso: parsed.iso, _hm: parsed.hm });
+    (checkinByDate[parsed.iso] || (checkinByDate[parsed.iso] = [])).push(rec);
   });
   const dates = Object.keys(byDate).sort();
   const rows = dates.map(d => {
@@ -836,15 +953,36 @@ function renderLog(log, season) {
     // [4] 검증용 — 그 마지막 판정 시각의 공항 실측 기온·북부산 지면온도(판정에는 안 쓰임)
     const liveT = last && last.live_metar_t != null ? `${last.live_metar_t}℃` : "-";
     const liveTs = last && last.live_ground_ts != null ? `${last.live_ground_ts}℃` : "-";
-    return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td></tr>`;
+    // [점검 결과 입력] — 저장소(Apps Script) 조회 결과를 대상일로 맞춰 표시. 조회 자체가 실패하면
+    // 이 열만 "조회 불가"로 두고 나머지 열은 그대로 보여준다(검증용 참고자료, 판정에는 쓰이지 않음).
+    let checkinText;
+    if (checkinFailed) {
+      checkinText = "조회 불가";
+    } else {
+      const matches = checkinByDate[d] || [];
+      if (!matches.length) {
+        checkinText = "-";
+      } else {
+        const lastC = matches[matches.length - 1];
+        const atParsed = ciParseRecordDate(lastC.at);
+        const hm = atParsed ? atParsed.hm : "";
+        const locText = ciToArray(lastC.locations).join("·");
+        const highRisk = lastText === "주의" || lastText === "위험";
+        const lowRisk = lastText === "정상" || lastText === "관심";
+        const mismatch = (highRisk && lastC.ice === "없음") || (lowRisk && lastC.ice && lastC.ice !== "없음");
+        const text = `${lastC.ice || "-"}${hm ? ` (${hm})` : ""}${locText ? ` · ${locText}` : ""}`;
+        checkinText = mismatch ? `<span class="checkin-mismatch">${text} ⚠</span>` : text;
+      }
+    }
+    return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td><td>${checkinText}</td></tr>`;
   }).join("");
   const anomalyRows = anomalies.map(a => `<tr><td>${a.executed_at}</td><td>${a.reason}</td></tr>`).join("");
   document.getElementById("main").innerHTML = `
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
-      <p class="note">공항 실측·지면온도 열은 검증용 참고자료입니다(판정에 쓰이지 않음).</p>
-      <table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면(흙·잔디)</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="7">기록이 없습니다.</td></tr>'}</tbody></table>
+      <p class="note">공항 실측·지면온도·점검 결과 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과가 서로 다른 경우입니다.</p>
+      <div class="table-scroll"><table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면(흙·잔디)</th><th>점검 결과</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="8">기록이 없습니다.</td></tr>'}</tbody></table></div>
       ${anomalies.length ? `<h3>지연·오류 알림</h3><table><thead><tr><th>시각</th><th>내용</th></tr></thead><tbody>${anomalyRows}</tbody></table>` : ""}
       <p><button onclick="load(target)">← 돌아가기</button></p>
     </section>`;
@@ -855,10 +993,16 @@ async function showLog() {
   main.innerHTML = '<div class="loading">기록을 불러오는 중입니다…</div>';
   const season = seasonLabel(target || iso(new Date()));
   const url = `https://raw.githubusercontent.com/jinoairport/weather_web/master/data/icing-log/${season}.json`;
+  let checkinRecords = null, checkinFailed = false;
+  try {
+    checkinRecords = await fetchCheckinRecords();
+  } catch (e) {
+    checkinFailed = true;
+  }
   try {
     const resp = await fetch(url, { cache: "no-store" });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    renderLog(await resp.json(), season);
+    renderLog(await resp.json(), season, checkinRecords, checkinFailed);
   } catch (e) {
     main.innerHTML = `<div class="error"><b>판정 기록을 불러오지 못했습니다.</b><br>${e.message}<br><br>
       이번 동절기(${season}) 기록이 아직 없을 수 있습니다.<br><br>
@@ -936,6 +1080,121 @@ function chart(j, liveObs){
   }
   return s+"</svg>";
 }
+
+/* ===================== [점검 결과 입력] — 구글 Apps Script 웹 앱에 저장(판정 로직과 무관) =====================
+   리다이렉트(script.googleusercontent.com)를 거쳐 응답하므로 redirect:"follow"로 받는다.
+   CORS 사전요청(OPTIONS)을 피하려고 Content-Type을 text/plain으로 보낸다(본문은 그대로 JSON 문자열). */
+const CHECKIN_URL = "https://script.google.com/macros/s/AKfycbw1HSQtVf2DgALC9dTyhc6vdAcdPYGRcJkc3R5hj7vb3QWenJG9zmseAHZ7tApSnYYQ9A/exec";
+const CHECKIN_TOKEN = "GimhaeIcingForecast2627";
+const CI_LEVEL_NAME = ["정상","관심","주의","위험"];
+
+async function postCheckin(payload){
+  const resp = await fetch(CHECKIN_URL, {
+    method: "POST",
+    redirect: "follow",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+  if (!json.ok) throw new Error(json.error || "저장 실패");
+  return json;
+}
+
+async function fetchCheckinRecords(){
+  const resp = await fetch(CHECKIN_URL, { redirect: "follow", cache: "no-store" });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+  if (!json.ok) throw new Error(json.error || "조회 실패");
+  return json.records || [];
+}
+
+const ciSelected = { ice: null, loc: new Set(), action: new Set() };
+let ciLastSavedKey = null;
+let ciPrefilled = false;
+
+function ciResetChips(){
+  ciSelected.ice = null; ciSelected.loc.clear(); ciSelected.action.clear();
+  document.querySelectorAll("#ci-ice button,#ci-loc button,#ci-action button").forEach(b=>b.classList.remove("sel"));
+}
+
+function ciOpenForm(){
+  const form = document.getElementById("checkin-form");
+  const toggle = document.getElementById("checkin-toggle");
+  const opening = form.hidden;
+  form.hidden = false;
+  toggle.setAttribute("aria-expanded","true");
+  toggle.textContent = "점검 결과 입력 ▾";
+  if (opening && !ciPrefilled) {
+    document.getElementById("ci-date").value = target || "";
+    document.getElementById("ci-level").value = currentJudge ? String(currentJudge.level) : "0";
+    document.getElementById("ci-name").value = (() => { try { return localStorage.getItem("ci_name") || ""; } catch(e){ return ""; } })();
+    ciPrefilled = true;
+  }
+}
+function ciCloseForm(){
+  const form = document.getElementById("checkin-form");
+  const toggle = document.getElementById("checkin-toggle");
+  form.hidden = true;
+  toggle.setAttribute("aria-expanded","false");
+  toggle.textContent = "점검 결과 입력 ▸";
+}
+document.getElementById("checkin-toggle").addEventListener("click", () => {
+  const form = document.getElementById("checkin-form");
+  if (form.hidden) ciOpenForm(); else ciCloseForm();
+});
+document.querySelectorAll("#ci-ice button").forEach(b=>b.addEventListener("click", () => {
+  document.querySelectorAll("#ci-ice button").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel");
+  ciSelected.ice = b.dataset.val;
+}));
+document.querySelectorAll("#ci-loc button").forEach(b=>b.addEventListener("click", () => {
+  b.classList.toggle("sel");
+  if (b.classList.contains("sel")) ciSelected.loc.add(b.dataset.val); else ciSelected.loc.delete(b.dataset.val);
+}));
+document.querySelectorAll("#ci-action button").forEach(b=>b.addEventListener("click", () => {
+  b.classList.toggle("sel");
+  if (b.classList.contains("sel")) ciSelected.action.add(b.dataset.val); else ciSelected.action.delete(b.dataset.val);
+}));
+
+document.getElementById("ci-submit").addEventListener("click", async () => {
+  const result = document.getElementById("ci-result");
+  const btn = document.getElementById("ci-submit");
+  const date = document.getElementById("ci-date").value;
+  const level = Number(document.getElementById("ci-level").value);
+  const memo = document.getElementById("ci-memo").value.trim();
+  const name = document.getElementById("ci-name").value.trim();
+  if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
+  if (!ciSelected.ice) { result.className = "ci-result fail"; result.textContent = "결빙 여부를 선택하세요(필수)."; return; }
+
+  const payload = {
+    token: CHECKIN_TOKEN, date, level, ice: ciSelected.ice,
+    locations: Array.from(ciSelected.loc), actions: Array.from(ciSelected.action),
+    memo, name,
+  };
+  const key = JSON.stringify(payload);
+  if (key === ciLastSavedKey) {
+    result.className = "ci-result fail";
+    result.textContent = "바로 앞과 같은 내용입니다 — 내용을 바꾼 뒤 다시 저장하세요.";
+    return;
+  }
+
+  btn.disabled = true;
+  result.className = "ci-result";
+  result.textContent = "저장 중…";
+  try {
+    await postCheckin(payload);
+    ciLastSavedKey = key;
+    try { if (name) localStorage.setItem("ci_name", name); } catch(e){ /* 저장 공간 문제는 무시 */ }
+    result.className = "ci-result ok";
+    result.textContent = `저장 완료 — ${date} ${CI_LEVEL_NAME[level]} / ${ciSelected.ice}`;
+  } catch (e) {
+    result.className = "ci-result fail";
+    result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 document.querySelectorAll("#ctrl button[data-off]").forEach(b=>b.addEventListener("click",()=>load(b.dataset.date)));
 document.getElementById("refresh").addEventListener("click",()=>load(target));
