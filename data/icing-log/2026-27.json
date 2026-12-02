@@ -1712,5 +1712,29 @@
   "sent": false,
   "live_metar_t": 15,
   "live_ground_ts": 11.6
+ },
+ {
+  "executed_at": "2026-12-02 20:35",
+  "is_manual": false,
+  "target": "2026-12-03",
+  "level": 0,
+  "level_name": "정상",
+  "types": [],
+  "downgrade_types": [],
+  "caution_reason": null,
+  "forecast_base": "12/02 20:00 발표",
+  "morning_min_temp": 12,
+  "night_min_temp": 12,
+  "last_rain_time": "12/03 05시",
+  "last_rain_ms": 1796274000000,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "live_metar_t": 14,
+  "live_ground_ts": 11.6
  }
 ]
