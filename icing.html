@@ -316,8 +316,8 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/apikey.js"></script>
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
-<script src="js/api.js?v=20261201"></script>
-<script src="js/icing.js?v=20261201"></script>
+<script src="js/api.js?v=20261204"></script>
+<script src="js/icing.js?v=20261204"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -1354,16 +1354,22 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
         checkinText = mismatch ? `<span class="checkin-mismatch">${text} ⚠</span>` : text;
       }
     }
-    return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td><td>${checkinText}</td></tr>`;
+    // [시험] 공항이 속한 격자(95,76)로 나란히 돌려본 판정 — scripts/icing-notify.js가 매 실행마다
+    // 기록해둔 grid9576 필드를 그대로 보여줄 뿐, 판정에는 전혀 쓰이지 않는 참고 열이다.
+    const g9576 = last && last.grid9576;
+    const g9576Text = !g9576 ? "-"
+      : g9576.status ? g9576.status
+      : `${g9576.level_name}${g9576.mismatch ? ' <span class="checkin-mismatch">⚠</span>' : ""}`;
+    return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td><td>${checkinText}</td><td>${g9576Text}</td></tr>`;
   }).join("");
   const anomalyRows = anomalies.map(a => `<tr><td>${a.executed_at}</td><td>${a.reason}</td></tr>`).join("");
   document.getElementById("main").innerHTML = `
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
-      <p class="note">공항 실측·지면온도·점검 결과 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과가 서로 다른 경우입니다.</p>
+      <p class="note">공항 실측·지면온도·점검 결과·(95,76) 판정 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과(또는 격자 95,76 판정)가 서로 다른 경우입니다.</p>
       <div class="scroll-hint">→ 밀어서 보기</div>
-      <div class="table-scroll"><table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면(흙·잔디)</th><th>점검 결과</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="8">기록이 없습니다.</td></tr>'}</tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th>대상일(새벽)</th><th>최초 알림</th><th>최종 단계</th><th>사유</th><th>발송</th><th>공항 실측</th><th>북부산 지면(흙·잔디)</th><th>점검 결과</th><th>(95,76) 판정(시험)</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="9">기록이 없습니다.</td></tr>'}</tbody></table></div>
       ${anomalies.length ? `<h3>지연·오류 알림</h3><table><thead><tr><th>시각</th><th>내용</th></tr></thead><tbody>${anomalyRows}</tbody></table>` : ""}
       <p><button onclick="load(target)">← 돌아가기</button></p>
     </section>`;

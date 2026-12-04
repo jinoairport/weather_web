@@ -511,8 +511,15 @@ function getAccumPcpToday() {
   return Object.values(hours).reduce((s, v) => s + Math.max(0, v || 0), 0);
 }
 
-/* 메인 데이터 페치 */
-async function fetchWeatherData(mode) {
+/* 메인 데이터 페치
+   opts.bypassCache: true면 이 호출은 _lastGoodData(인메모리 "최근 성공값" 폴백)를
+   전혀 읽지도 쓰지도 않는다. _lastGoodData는 격자(NX,NY)로 구분되지 않는 단일 값이라,
+   같은 프로세스 안에서 다른 격자로 한 번 더 조회할 때(예: 결빙 판정의 (95,76) 시험 조회)
+   그대로 두면 실패 시 "방금 다른 격자로 받은 성공값"이 섞여 나올 수 있다 — 그래서
+   그런 임시/시험 조회는 반드시 bypassCache:true로 불러 완전히 격리한다. 기본값(false)은
+   기존 동작과 100% 동일 — 사이트·결빙 판정 본 조회는 전혀 영향받지 않는다. */
+async function fetchWeatherData(mode, opts) {
+  const bypassCache = !!(opts && opts.bypassCache);
   if (!CONFIG.API_KEY) {
     console.info('API 키 없음 → 목업 데이터 사용');
     return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '목업', weatherWarnings: [] };
@@ -542,18 +549,25 @@ async function fetchWeatherData(mode) {
     ]);
 
     const { dailyRows, hourlyRows } = parseVilageFcst(vilageItems);
-    try { await backfillPcpLedger(); } catch (e) { console.warn('[누적강수량 백필 실패]', e.message); }
+    // 누적강수량 원장(_PCP_LEDGER_KEY)은 날짜로만 구분되고 격자로 구분되지 않는다 —
+    // bypassCache 호출(다른 격자로 잠깐 조회하는 시험 경로)이 그 사이 빈 시간대를
+    // 엉뚱한 격자 값으로 채워버리지 않도록 이 경로에서는 백필을 건너뛴다.
+    if (!bypassCache) {
+      try { await backfillPcpLedger(); } catch (e) { console.warn('[누적강수량 백필 실패]', e.message); }
+    }
     const weatherWarnings = warnings.status === 'fulfilled' ? warnings.value : [];
     const ncstData = ncst.status === 'fulfilled' ? ncst.value : null;
 
-    _lastGoodData  = { dailyRows, hourlyRows, generatedAt: new Date(), isReal: true, baseTimeDisplay, base_date, base_time, weatherWarnings, ncstData };
+    const result = { dailyRows, hourlyRows, generatedAt: new Date(), isReal: true, baseTimeDisplay, base_date, base_time, weatherWarnings, ncstData };
+    if (bypassCache) return result;
+    _lastGoodData  = result;
     _lastGoodStale = false;
     _saveCache(_lastGoodData);
     return _lastGoodData;
   } catch (err) {
     console.warn('[KMA API 오류]', err.message);
     const errorKind = err.kind || 'unknown';
-    if (_lastGoodData) {
+    if (!bypassCache && _lastGoodData) {
       console.info('[KMA] 일시 오류 — 이전 데이터 유지');
       // ⚠ 중복 방지: 이미 stale 상태이면 baseTimeDisplay에 ⚠ 재추가 안 함
       const display = _lastGoodStale
