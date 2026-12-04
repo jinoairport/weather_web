@@ -5,22 +5,33 @@ name: 노면 결빙 예측 카카오톡 알림
 # tests/ 등)는 master 브랜치에만 있고 main에는 복사하지 않는다 — 아래 checkout 단계에서
 # ref: master로 그 코드를 그대로 받아와 실행한다.
 #
-# 실행은 외부 예약 서비스(cron-job.org)가 KST 16:30~익일 04:30 매시 30분(13회)
-# GitHub API로 workflow_dispatch를 호출하는 방식이 기준이다(GitHub의 schedule은
-# 혼잡 시 9~13시간까지도 지연된 전례가 있어 더 이상 실행 시각을 맡기지 않는다).
-# 아래 두 schedule은 cron-job.org가 멈췄을 때의 보조 안전망으로만 남겨둔다 —
-# 같은 시(hour)에 이미 실행된 기록이 있으면 스크립트 스스로 아무것도 하지 않고
-# 끝나므로(중복 실행 방지), 둘이 겹쳐 돌아도 중복 발송은 없다.
+# 실행은 외부 예약 서비스(구글 Apps Script의 dispatchIcing, 과거 cron-job.org와 같은 역할)가
+# KST 16:30~익일 04:30 매시 30분(13회, mode=judge 전체 판정)과 KST 05~15시 매시 정각(11회,
+# mode=collect METAR만 수집)에 GitHub API로 workflow_dispatch를 호출하는 방식이 기준이다
+# (GitHub의 schedule은 혼잡 시 9~13시간까지도 지연된 전례가 있어 실행 시각을 맡기지 않는다).
+# 아래 세 schedule은 Apps Script가 멈췄을 때의 보조 안전망으로만 남겨둔다 — 분을 실제
+# 트리거(정각·30분)와 겹치지 않는 값(17/20/50분)으로 둬서 거의 항상 "같은 시에 이미 실행된
+# 기록이 있어 건너뜀"으로 조용히 끝나게 한다(중복 실행 방지는 스크립트 스스로 함, 둘이 겹쳐
+# 돌아도 중복 발송·중복 수집 없음).
 on:
   schedule:
-    - cron: '20 7 * * *'  # KST 16:20(보조)
-    - cron: '50 11 * * *' # KST 20:50(보조)
+    - cron: '17 * * * *'  # 매시 17분 — mode=collect(METAR 수집) 보조
+    - cron: '20 7 * * *'  # KST 16:20(보조, mode=judge)
+    - cron: '50 11 * * *' # KST 20:50(보조, mode=judge)
   workflow_dispatch:
     inputs:
       source:
-        description: "cron-job.org가 호출할 때 'cron'을 넣는다(사람이 Run workflow로 누르면 비워둠 — 수동 테스트로 처리됨)"
+        description: "Apps Script(또는 cron-job.org)가 호출할 때 'cron'을 넣는다(사람이 Run workflow로 누르면 비워둠 — 수동 테스트로 처리됨)"
         required: false
         default: ''
+      mode:
+        description: "judge(기본, 전체 판정·알림) 또는 collect(METAR만 수집 — 판정·발송·결빙 기록 없음, 감시 시간대 밖에서도 동작)"
+        required: false
+        type: choice
+        default: 'judge'
+        options:
+          - 'judge'
+          - 'collect'
       send_friends:
         description: "수동 테스트일 때만 의미 있음 — true로 주면 '나에게' 말고 친구에게도 시험 발송한다(기본은 나에게만)"
         required: false
@@ -49,6 +60,13 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 수집(collect) 실행과 판정(judge) 실행을 서로 다른 concurrency 그룹으로 분리한다 —
+    # 매시 정각 전후로 두 종류가 겹쳐 돌아도 수집 실행이 판정 실행을 큐에서 막지(또는
+    # 취소하지) 않는다. 같은 그룹 안에서는 겹치면 뒤 실행이 대기(취소하지 않음 — 둘 다
+    # 끝까지 돈 뒤 "같은 시 중복 실행" 자체 판별로 정리됨).
+    concurrency:
+      group: icing-notify-${{ ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || github.event.inputs.mode == 'collect') && 'collect' || 'judge' }}
+      cancel-in-progress: false
     env:
       # 러너 기본 시간대(UTC)와 무관하게 동작하도록 js/icing.js 쪽에서 이미 KST 자체 계산으로
       # 고쳤지만(epoch+9h를 UTC getter로 읽음), 혹시 놓친 곳이 있어도 이중으로 막아두는 보조
@@ -63,17 +81,24 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 수동/자동 판별 (schedule·cron-job.org 호출 = 자동, 사람이 Run workflow = 수동 테스트)
+      - name: 수동/자동·수집모드 판별 (schedule·Apps Script 호출 = 자동, 사람이 Run workflow = 수동 테스트)
         id: ctx
         run: |
           IS_MANUAL=false
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.source }}" != "cron" ]; then
             IS_MANUAL=true
           fi
+          MODE="judge"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "17 * * * *" ]; then
+            MODE="collect"
+          elif [ "${{ github.event.inputs.mode }}" = "collect" ]; then
+            MODE="collect"
+          fi
           echo "is_manual=$IS_MANUAL" >> "$GITHUB_OUTPUT"
-          echo "트리거=${{ github.event_name }}, source입력=${{ github.event.inputs.source }}, 수동실행=$IS_MANUAL"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "트리거=${{ github.event_name }}, source입력=${{ github.event.inputs.source }}, 수동실행=$IS_MANUAL, mode=$MODE"
 
-      - name: 판정 + 카카오톡 알림
+      - name: 판정 + 카카오톡 알림 (mode=collect면 METAR 수집만 하고 즉시 종료)
         id: judge
         env:
           KMA_SERVICE_KEY: ${{ secrets.KMA_SERVICE_KEY }}
@@ -84,6 +109,7 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
           KAKAO_EXCLUDE_UUIDS: ${{ secrets.KAKAO_EXCLUDE_UUIDS }}
           ICING_IS_MANUAL: ${{ steps.ctx.outputs.is_manual }}
+          ICING_MODE: ${{ steps.ctx.outputs.mode }}
           ICING_SEND_FRIENDS: ${{ github.event.inputs.send_friends }}
           ICING_SAMPLE: ${{ github.event.inputs.sample }}
           ICING_TEST_EXPIRY: ${{ github.event.inputs.test_expiry }}

@@ -460,6 +460,11 @@ function icingJudge(hours, target) {
     sunrise: icingFmtHm(sr),
     missing_hours: Math.max(missing, 0),
     missing_hour_labels: missingHourLabels,
+    // [그림자 판정용] 이번 판정이 실제로 계산에 쓴 전체 구간(-48h~+24h)의 시간별 자료를
+    // ms 키 그대로 노출한다(판정(checks/level)에는 전혀 쓰이지 않는 순수 출력 전용 —
+    // 호출부가 같은 실행에서 받은 자료를 재가공해 "그림자" 판정을 한 번 더 돌릴 때,
+    // 미래(단기예보) 구간을 다시 조회하지 않고 그대로 재사용할 수 있게 한다).
+    hours_by_ms: by,
     hours: win.map(h => ({
       dt: icingFmtDateTime(h.dt), T: h.T, RH: h.RH,
       Td: h.Td === null || h.Td === undefined ? null : icingPyRoundHalfEven(h.Td, 1),
