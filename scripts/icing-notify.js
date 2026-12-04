@@ -217,6 +217,81 @@ function saveForecastHourlySnapshot(res, nowMs, icing) {
   saveForecastHourly(obj);
 }
 
+/* ===================== [시험] 공항이 속한 격자(95,76) 나란히 판정 =====================
+   격자는 초단기실황뿐 아니라 "단기예보"(미래 구간) 값도 정하므로, 사이트가 실제로 쓰는
+   (96,76)과 공식 좌표변환값(95,76)의 단기예보를 나란히 받아 비교해둔다.
+   판정 로직(icingJudge)·사이트 설정(js/config.js의 CONFIG.NX/NY)은 전혀 바꾸지 않는다 — 이
+   함수 안에서만 Node 전역 CONFIG.NX/NY를 잠깐 95,76으로 바꿔 단기예보를 한 번 더 받고(기상청
+   호출 1회 추가), 끝나면 반드시 원래 값(96,76)으로 되돌린다(finally). 지나간 시간(실황)은
+   icingCollectHours가 내부 캐시(icing.__store.icing_obs_cache — 이미 (96,76) 판정 때 채워둔
+   것)를 그대로 재사용하므로 실황 재조회는 없다 — 미래 시간(단기예보)만 (95,76) 것으로 바뀐다.
+   실패해도 호출부가 try/catch로 감싸므로 판정·발송에는 영향이 없다. */
+async function runGrid9576Test(icing, target, res96) {
+  const savedNX = global.CONFIG.NX, savedNY = global.CONFIG.NY;
+  let data9576;
+  try {
+    global.CONFIG.NX = 95;
+    global.CONFIG.NY = 76;
+    // bypassCache:true — fetchWeatherData의 인메모리 "최근 성공값" 폴백(_lastGoodData)은
+    // 격자로 구분되지 않으므로, 끄지 않으면 이 조회가 실패했을 때 방금 (96,76)으로 받은
+    // 성공값이 "(95,76) 결과"인 것처럼 섞여 나올 수 있다 — 그래서 이 시험 조회만은 그
+    // 폴백을 아예 읽지도 쓰지도 않게 한다(운영 (96,76) 조회·캐시는 전혀 건드리지 않음).
+    data9576 = await global.fetchWeatherData('normal', { bypassCache: true });
+  } finally {
+    global.CONFIG.NX = savedNX;
+    global.CONFIG.NY = savedNY;
+  }
+
+  // 실제 기상청 응답이 아니면(목업·조회 실패) 그 값으로 판정하지 않는다 — 판정 없이
+  // 조회 실패만 기록한다.
+  const real9576 = !!data9576.isReal && !String(data9576.baseTimeDisplay || '').startsWith('⚠')
+    && !String(data9576.baseTimeDisplay || '').includes('목업');
+  if (!real9576) {
+    return { status: '조회 실패' };
+  }
+
+  const hours9576 = await icing.icingCollectHours(target, data9576.hourlyRows || []);
+  const res9576 = icing.icingJudge(hours9576, target);
+
+  // 같은 실행의 두 격자 "단기예보"(미래 구간)만 비교 — 과거 실황은 어차피 똑같으므로 의미 없다.
+  // 판정이 실제로 보는 구간(전날 12시~당일 12시)으로 한정한다.
+  const H = 3600000;
+  const d0 = icing.icingTargetToMs(target);
+  const windowStart = d0 - 12 * H, windowEnd = d0 + 12 * H;
+  const by9576 = {};
+  (data9576.hourlyRows || []).forEach(r => {
+    by9576[icing.icingMsFromLocalDate(r.time)] = r;
+  });
+  let compared = 0, rainMismatch = 0;
+  const absDiffs = [];
+  (res96.forecast_hourly || []).forEach(h => {
+    const m = String(h.dt).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m || h.T == null) return;
+    const ms = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (ms < windowStart || ms > windowEnd) return;
+    const r9576 = by9576[ms];
+    if (!r9576) return;
+    compared += 1;
+    absDiffs.push(Math.abs(h.T - r9576.tmp));
+    if (((h.PTY || 0) > 0) !== ((r9576.pty || 0) > 0)) rainMismatch += 1;
+  });
+  const diffSummary = compared
+    ? {
+        compared_hours: compared,
+        max_temp_diff: Math.max(...absDiffs),
+        avg_temp_diff: Math.round((absDiffs.reduce((s, v) => s + v, 0) / compared) * 10) / 10,
+        rain_hour_diff_count: rainMismatch,
+      }
+    : null;
+
+  return {
+    level: res9576.level, level_name: res9576.level_name, types: res9576.types,
+    morning_min_temp: res9576.morning_min_temp, last_rain_time: res9576.last_rain_time,
+    mismatch: res9576.level_name !== res96.level_name,
+    diff_summary: diffSummary,
+  };
+}
+
 /* RKPK METAR(IWXXM/XML)에서 기온·이슬점·관측시각·현재날씨코드만 정규식으로 뽑는다 — 구조가
    고정된 국제 표준(IWXXM 2023-1) 필드라 정규식으로도 안전하다(전체 XML 파서 불필요). */
 function parseMetarIwxxm(metarMsg) {
@@ -792,7 +867,7 @@ function liveObsForDisplay(nowDisplay) {
   return obs[String(hourMs)] || null;
 }
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay) {
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
@@ -817,6 +892,8 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay) {
     // 검증용 참고자료(판정에는 전혀 안 쓰임) — 그 시각 공항 실측 기온, 북부산 지면온도
     live_metar_t: liveObs && liveObs.metar ? liveObs.metar.T : null,
     live_ground_ts: liveObs && liveObs.ground ? liveObs.ground.TS : null,
+    // [시험] 공항이 속한 격자(95,76)로 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
+    grid9576: grid9576 || null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -1372,6 +1449,13 @@ async function main() {
     console.log(`예보값 저장 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
   }
 
+  let grid9576 = null;
+  try {
+    grid9576 = await runGrid9576Test(icing, target, res);
+  } catch (e) {
+    console.log(`(95,76) 시험 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
   console.log(`판정 단계: ${res.level_name}`);
 
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
@@ -1395,7 +1479,7 @@ async function main() {
 
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
-    appendIcingLog(res, isManual, kind, false, nowDisplay);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576);
     return;
   }
 
@@ -1424,7 +1508,7 @@ async function main() {
     }
   } catch (e) {
     // "나에게" 발송(기존 운영 경로)이 실패하면 지금까지와 똑같이 치명적 실패로 처리한다.
-    appendIcingLog(res, isManual, kind, false, nowDisplay);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `카카오 발송 실패: ${e.message}`, nowDisplay);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
     return;
@@ -1457,7 +1541,7 @@ async function main() {
     }
   }
 
-  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay);
+  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576);
 }
 
 if (require.main === module) {
@@ -1476,4 +1560,5 @@ module.exports = {
   fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround,
   checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
   loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,
+  runGrid9576Test,
 };
