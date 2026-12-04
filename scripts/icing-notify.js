@@ -292,19 +292,129 @@ async function runGrid9576Test(icing, target, res96) {
   };
 }
 
+/* ===================== [시험] 공항 METAR 그림자(shadow) 판정 =====================
+   지나간 시간의 기온·습도·풍속·강수형태·하늘상태를 전부 공항 METAR 기준으로 바꾼 입력으로
+   icingJudge를 한 번 더 돌려본다(강수량 mm은 지시대로 기존 실황 RN1 그대로 둔다). 기상청
+   추가 호출은 0회 — (96,76) 본 판정이 이미 돌려준 res96.hours_by_ms(-48h~+24h 전체, 미래
+   구간은 단기예보 그대로)를 그대로 베이스로 쓰고, live_obs.json에 이미 수집해둔 METAR만
+   지난 시간에 덮어씌운다. METAR가 없는 시간은 기존 실황(사상) 값 그대로 — 판정·CONFIG는
+   전혀 안 건드린다(icingJudge를 "입력만 바꿔" 한 번 더 호출할 뿐).
+   liveObs를 인자로 받는다(이 함수 안에서 직접 파일을 읽지 않음) — 순수 함수로 두어야
+   테스트에서 실제 data/obs-cache/live_obs.json을 건드리지 않고 검증할 수 있다. */
+function buildShadowMetarHours(res96, nowMs, liveObs) {
+  const baseByMs = res96.hours_by_ms || {};
+  const H = 3600000;
+  const merged = {};
+  Object.keys(baseByMs).forEach(key => {
+    const ms = Number(key);
+    const base = Object.assign({}, baseByMs[key]);
+    if (ms < nowMs) {
+      const hourMs = Math.floor(ms / H) * H;
+      const m = (liveObs[String(hourMs)] || {}).metar;
+      if (m && m.T !== null && m.T !== undefined) {
+        base.T = m.T;
+        if (m.RH !== null && m.RH !== undefined) base.RH = m.RH;
+        if (m.wsd !== null && m.wsd !== undefined) base.wsd = m.wsd;
+        base.pty = m.pty || 0;
+        if (m.sky !== null && m.sky !== undefined) base.sky = m.sky;
+        base.src = 'METAR';
+        // base.pcp(강수량 mm)는 의도적으로 건드리지 않는다 — 기존 실황(사상 AWS) RN1 그대로.
+      }
+    }
+    merged[ms] = base;
+  });
+  return Object.values(merged);
+}
+
+async function runShadowMetarTest(icing, target, res96, nowMs) {
+  const hours = buildShadowMetarHours(res96, nowMs, loadLiveObs());
+  const resShadow = icing.icingJudge(hours, target);
+  return {
+    level: resShadow.level, level_name: resShadow.level_name, types: resShadow.types,
+    morning_min_temp: resShadow.morning_min_temp, last_rain_time: resShadow.last_rain_time,
+    mismatch: resShadow.level_name !== res96.level_name,
+  };
+}
+
 /* RKPK METAR(IWXXM/XML)에서 기온·이슬점·관측시각·현재날씨코드만 정규식으로 뽑는다 — 구조가
-   고정된 국제 표준(IWXXM 2023-1) 필드라 정규식으로도 안전하다(전체 XML 파서 불필요). */
+   고정된 국제 표준(IWXXM 2023-1) 필드라 정규식으로도 안전하다(전체 XML 파서 불필요).
+
+   ===== METAR → 판정용 시간별 자료 변환 규칙 (tools/icing-ref/backtest.py의 load()와 대조) =====
+   그림자 판정(shadow_metar)이 쓸 T/RH/풍속/강수형태/하늘상태 변환은 과거 검증 스크립트
+   backtest.py와 "같은 규칙"을 쓴다. 아래는 함수 단위 대조표(완전히 같은 로직은 "동일",
+   데이터 소스 차이로 불가피하게 달라진 부분은 이유를 적었다):
+
+   - 풍속 kt→m/s: backtest `kt * 0.5144` (load() 93행) ↔ 여기 `metarWsdFromKt()` 동일 상수.
+   - 강수형태(PTY): backtest `rain=RA/DZ, snow=SN/PL/GR/GS; pty=2(둘다)/3(눈)/1(비)/0`
+     (load() 79~81행) ↔ 여기 `metarWxToPty()` 완전히 동일한 코드·분기.
+   - 하늘상태(SKY): backtest `COVER={CLR:0,SKC:0,NSC:0,NCD:0,FEW:2,SCT:4,BKN:7,OVC:8,VV:8}`,
+     `cov=max(해당 시간 구름층들), CAVOK면 cov=0`, `sky=1(cov<=2)/3(cov<=7)/4(그 외)`
+     (load() 82~85행) ↔ 여기 `METAR_COVER`·`metarCloudToSky()` 완전히 동일한 표·임계값.
+     IWXXM에서 "구름 없음"은 실제 응답으로 cloudAndVisibilityOK="true"(CAVOK 상당) 형태를
+     확인했다 — <iwxxm:cloud> 자체가 없거나 레이어가 0개인 경우(NSC/NCD 상당)는 실제
+     응답으로는 못 봤지만, COVER 표에서 NSC·NCD도 어차피 0점이라 "레이어 0개=cov 0"으로
+     처리해도 같은 결과라 안전하게 포함해뒀다(운영하며 실제 그런 응답이 오면 로그로 확인).
+   - 습도(RH): backtest는 IEM ASOS CSV의 relh 컬럼을 그대로 읽어 쓸 뿐 계산을 안 한다
+     (load() 75행 `rh = num(main["relh"])`) — **대조할 동일 함수가 backtest.py에 없다**.
+     API허브 METAR(IWXXM)는 기온·이슬점만 주고 습도 필드가 없어, 어쩔 수 없이 새로
+     `metarRhFromTd()`를 추가했다 — icing.js의 기존 `icingDewpoint()`(이슬점 계산)와
+     똑같은 Magnus 상수(a=17.62, b=243.12)를 거꾸로 푼 것이라 "같은 공식 계열"이다.
+   - 한 시간에 보고가 여러 개일 때 대표값 선택(backtest load() 74·87~91행: 평소엔 "정시"
+     관측 1건, 강수 관측 시간이면 그중 기온이 가장 낮은 wx 관측을 대표로): **우리 수집
+     파이프라인에는 적용되지 않는다** — getMetar는 최신 보고 1건만 주고(numOfRows를 올려도
+     동일, 실제 호출로 확인), 과거 특정 시각을 조회하는 기능이 없어 시간당 정확히 1건만
+     수집·저장된다(collectLiveObs가 매시 1회). 따라서 "여러 개 중 고르기" 상황 자체가
+     생기지 않아 이 규칙은 코드로 옮기지 않았다(옮겨봐야 쓰일 데이터가 없음).
+   - 강수량(mm): backtest는 METAR의 p01i(인치)를 mm로 환산해 쓰지만, 그림자 판정은
+     지시에 따라 METAR 강수량을 아예 안 쓰고 기존 실황(사상 AWS) RN1을 그대로 쓴다 —
+     의도적으로 다르게 한 부분. */
+const METAR_COVER = { CLR: 0, SKC: 0, NSC: 0, NCD: 0, FEW: 2, SCT: 4, BKN: 7, OVC: 8, VV: 8 };
+
+function metarCloudToSky(amounts, cavok) {
+  const cov = cavok ? 0 : Math.max(0, ...(amounts || []).map(a => (a in METAR_COVER ? METAR_COVER[a] : 0)));
+  return cov <= 2 ? 1 : cov <= 7 ? 3 : 4;
+}
+
+function metarWxToPty(wxText) {
+  const s = String(wxText || '');
+  const rain = ['RA', 'DZ'].some(k => s.includes(k));
+  const snow = ['SN', 'PL', 'GR', 'GS'].some(k => s.includes(k));
+  return rain && snow ? 2 : snow ? 3 : rain ? 1 : 0;
+}
+
+/* Magnus 역산(T·Td → RH) — icingDewpoint(T,RH→Td)와 같은 상수(a=17.62, b=243.12)를 거꾸로 푼 것.
+   backtest.py에는 대응하는 함수가 없다(IEM 데이터는 RH를 직접 제공) — 위 설명 참고. */
+function metarRhFromTd(t, td) {
+  if (t === null || t === undefined || td === null || td === undefined) return null;
+  const a = 17.62, b = 243.12;
+  const rh = 100 * Math.exp((a * td) / (b + td) - (a * t) / (b + t));
+  return Math.min(100, Math.max(0, rh));
+}
+
+function metarWsdFromKt(kt) {
+  return (kt === null || kt === undefined) ? null : kt * 0.5144;
+}
+
 function parseMetarIwxxm(metarMsg) {
   const s = String(metarMsg || '');
   const tM = s.match(/<iwxxm:airTemperature[^>]*>(-?\d+(?:\.\d+)?)<\/iwxxm:airTemperature>/);
   const tdM = s.match(/<iwxxm:dewpointTemperature[^>]*>(-?\d+(?:\.\d+)?)<\/iwxxm:dewpointTemperature>/);
   const timeM = s.match(/<iwxxm:observationTime>[\s\S]*?<gml:timePosition>([^<]+)<\/gml:timePosition>/);
   const wx = Array.from(s.matchAll(/<iwxxm:presentWeather[^>]*href="[^"]*\/([A-Za-z0-9+-]+)"/g)).map(m => m[1]);
+  const wsM = s.match(/<iwxxm:meanWindSpeed[^>]*>(-?\d+(?:\.\d+)?)<\/iwxxm:meanWindSpeed>/);
+  const wsKt = wsM ? parseFloat(wsM[1]) : null;
+  const cavok = /cloudAndVisibilityOK="true"/.test(s);
+  const amounts = Array.from(s.matchAll(/<iwxxm:amount\b[^>]*xlink:href="[^"]*\/([A-Za-z]+)"/g)).map(m => m[1]);
+  const T = tM ? parseFloat(tM[1]) : null;
+  const Td = tdM ? parseFloat(tdM[1]) : null;
   return {
-    T: tM ? parseFloat(tM[1]) : null,
-    Td: tdM ? parseFloat(tdM[1]) : null,
+    T, Td,
     obs_time_utc: timeM ? timeM[1] : null,
     wx: wx.length ? wx : null,
+    RH: metarRhFromTd(T, Td),
+    wsd: metarWsdFromKt(wsKt),
+    pty: metarWxToPty((wx || []).join(' ')),
+    sky: metarCloudToSky(amounts, cavok),
   };
 }
 
@@ -320,8 +430,11 @@ async function fetchRkpkMetarApiHub(apiHubKey) {
   return parsed;
 }
 
-/* 예비 — IEM은 현재날씨코드를 API허브와 같은 형태로 주지 않아 wx는 항상 null(그친 시각
-   추정은 이 출처일 때는 못 함, 화면에서 자연히 생략됨) */
+/* 예비 — IEM(mesonet.agron.iastate.edu)은 backtest.py가 쓰는 것과 같은 IEM ASOS 계열
+   자료라 skycover[code]·presentwx·windspeed[kt] 필드가 같은 코드 체계(FEW/SCT/BKN/OVC,
+   RA/SN 등)를 쓴다 — 그래서 API허브와 똑같은 metarWxToPty/metarCloudToSky/metarWsdFromKt를
+   그대로 재사용할 수 있다(이전에는 wx가 항상 null이었는데, 이번에 presentwx를 추가로
+   읽어 그 한계를 없앴다). */
 async function fetchRkpkMetarIem() {
   const url = 'https://mesonet.agron.iastate.edu/json/current.py?station=RKPK&network=KR__ASOS';
   const res = await fetch(url);
@@ -332,11 +445,19 @@ async function fetchRkpkMetarIem() {
   const fToC = f => Math.round((f - 32) * 5 / 9 * 10) / 10;
   const t = ob['airtemp[F]'];
   const td = ob['dewpointtemp[F]'];
+  const T = (t === undefined || t === null) ? null : fToC(t);
+  const Td = (td === undefined || td === null) ? null : fToC(td);
+  const wsKt = ob['windspeed[kt]'];
+  const wx = (Array.isArray(ob.presentwx) && ob.presentwx.length) ? ob.presentwx : null;
+  const amounts = (Array.isArray(ob['skycover[code]']) ? ob['skycover[code]'] : []).filter(Boolean);
   return {
-    T: (t === undefined || t === null) ? null : fToC(t),
-    Td: (td === undefined || td === null) ? null : fToC(td),
+    T, Td,
     obs_time_utc: ob.utc_valid || null,
-    wx: null,
+    wx,
+    RH: metarRhFromTd(T, Td),
+    wsd: (wsKt === undefined || wsKt === null) ? null : metarWsdFromKt(wsKt),
+    pty: metarWxToPty((wx || []).join(' ')),
+    sky: metarCloudToSky(amounts, false),
     src: 'iem',
   };
 }
@@ -935,7 +1056,7 @@ function liveObsForDisplay(nowDisplay) {
   return obs[String(hourMs)] || null;
 }
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576) {
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
@@ -962,6 +1083,8 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576) {
     live_ground_ts: liveObs && liveObs.ground ? liveObs.ground.TS : null,
     // [시험] 공항이 속한 격자(95,76)로 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
     grid9576: grid9576 || null,
+    // [시험] 지나간 시간을 공항 METAR 기준으로 바꿔 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
+    shadow_metar: shadowMetar || null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -1414,6 +1537,22 @@ async function main() {
   const kstHour = icing.icingKstDateParts(nowMs).h;
   const nowHHMM = nowDisplay.slice(11, 16);
 
+  // mode=collect — 감시 시간대(16:00~05:00) 밖에서도 매시 돌아 공항 METAR만 live_obs.json에
+  // 모아둔다(판정·알림·data/icing-log 기록 전혀 없음). 그림자 판정(shadow_metar)이 지나간
+  // 시간의 METAR를 쓸 수 있으려면 하루 내내 빠짐없이 모아둬야 하기 때문 — 기존 판정 실행
+  // (mode=judge, 기본값)의 흐름·시크릿 요구사항은 전혀 바뀌지 않는다.
+  if (process.env.ICING_MODE === 'collect') {
+    console.log('모드: collect — METAR만 수집하고 판정·발송 없이 종료합니다.');
+    try {
+      await collectLiveObs(nowMs, icing);
+      setStepOutput('ran', 'true'); // live_obs.json 변경분을 커밋 단계가 집어가도록
+    } catch (e) {
+      console.log(`수집 모드 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+      setStepOutput('ran', 'false');
+    }
+    return;
+  }
+
   // 시험발송(sample) — 수동 실행 전용. 실제 판정 대신 고정 예시를 그대로 보내고, 그 자리에서 끝낸다
   // (data/icing-log·알림 상태에는 전혀 손대지 않음 — 아래 흐름으로 절대 안 들어간다).
   const sample = process.env.ICING_SAMPLE;
@@ -1533,6 +1672,13 @@ async function main() {
     console.log(`(95,76) 시험 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
   }
 
+  let shadowMetar = null;
+  try {
+    shadowMetar = await runShadowMetarTest(icing, target, res, nowMs);
+  } catch (e) {
+    console.log(`공항 METAR 그림자 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
   console.log(`판정 단계: ${res.level_name}`);
 
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
@@ -1556,7 +1702,7 @@ async function main() {
 
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
-    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576, shadowMetar);
     return;
   }
 
@@ -1585,7 +1731,7 @@ async function main() {
     }
   } catch (e) {
     // "나에게" 발송(기존 운영 경로)이 실패하면 지금까지와 똑같이 치명적 실패로 처리한다.
-    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576, shadowMetar);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `카카오 발송 실패: ${e.message}`, nowDisplay);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
     return;
@@ -1618,7 +1764,7 @@ async function main() {
     }
   }
 
-  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576);
+  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576, shadowMetar);
 }
 
 if (require.main === module) {
@@ -1637,5 +1783,6 @@ module.exports = {
   fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround, fetchAwsHourly, fillObsCacheGapsWithAws904,
   checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
   loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,
-  runGrid9576Test,
+  runGrid9576Test, runShadowMetarTest, buildShadowMetarHours,
+  metarCloudToSky, metarWxToPty, metarRhFromTd, metarWsdFromKt,
 };
