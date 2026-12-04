@@ -317,7 +317,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/api.js?v=20261204"></script>
-<script src="js/icing.js?v=20261204"></script>
+<script src="js/icing.js?v=20261204b"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -1264,8 +1264,8 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
       <summary>시간별 자료 보기${badge}</summary>
       <div class="scroll-hint">→ 밀어서 보기</div>
       <div class="table-scroll"><table><thead><tr><th>시각</th><th>기온℃</th><th>기온−이슬점(℃, 작을수록 습함)</th><th>습도%</th><th>강수</th><th>강수량mm</th><th>풍속m/s</th><th>하늘</th><th>자료</th></tr></thead>
-      <tbody>${j.hours.map(h=>`<tr class="${h.T<=0?"frz":""} ${h.pty?"pr":""}">
-        <td>${h.dt.slice(5)}</td><td>${h.T}</td><td>${h.Td==null?"-":h.Td}</td><td>${h.RH==null?"-":h.RH}</td><td>${h.pty_name||"-"}</td>
+      <tbody>${j.hours.map(h=>`<tr class="${h.T<=0?"frz":""} ${(h.pty||h.pty_unknown)?"pr":""}">
+        <td>${h.dt.slice(5)}</td><td>${h.T}</td><td>${h.Td==null?"-":h.Td}</td><td>${h.RH==null?"-":h.RH}</td><td>${h.pty_unknown?("강수(형태 미상·사상AWS)"+(h.possible_snow?" · 눈 가능성":"")):(h.pty_name||"-")}</td>
         <td>${h.pcp||"-"}</td><td>${h.wsd==null?"-":h.wsd.toFixed(1)}</td><td>${h.sky_name||"-"}</td><td>${h.src}</td></tr>`).join("")}</tbody></table></div>
     </details>
     <details class="note-collapse">
@@ -1419,8 +1419,9 @@ function chart(j, liveObs){
     s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${isZero?"#fff":"rgba(255,255,255,.10)"}" stroke-width="${isZero?1.5:1}" ${isZero?'stroke-dasharray="7 5"':""}/>
         <text x="${L-6}" y="${y(v)+4}" font-size="${axisFs}" text-anchor="end" fill="${isZero?"#fff":"var(--sub)"}">${v}℃</text>`;}
   const col={1:"var(--rain)",2:"var(--mix)",3:"var(--snow)",4:"var(--rain)"};
-  hs.forEach((h,i)=>{ if(h.pty){ const ph=Math.min(40,10+(h.pcp||0)*8);
-    s+=`<rect x="${x(i)-bw*0.35}" y="${H-B-ph}" width="${bw*0.7}" height="${ph}" fill="${col[h.pty]}" opacity=".85"><title>${h.dt.slice(5)} ${h.pty_name} ${h.pcp||""}</title></rect>`;}});
+  hs.forEach((h,i)=>{ const ptyEff=h.pty||(h.pty_unknown?1:0); if(ptyEff){ const ph=Math.min(40,10+(h.pcp||0)*8);
+    const label=h.pty_unknown?("강수(형태 미상·사상AWS)"+(h.possible_snow?" · 눈 가능성":"")):h.pty_name;
+    s+=`<rect x="${x(i)-bw*0.35}" y="${H-B-ph}" width="${bw*0.7}" height="${ph}" fill="${col[ptyEff]}" opacity="${h.pty_unknown?.5:.85}"><title>${h.dt.slice(5)} ${label} ${h.pcp||""}</title></rect>`;}});
   const path=k=>hs.map((h,i)=>h[k]==null?null:`${x(i)},${y(h[k])}`).filter(Boolean).join(" L");
   s+=`<path d="M${path("Td")}" fill="none" stroke="var(--humid)" stroke-width="2" stroke-dasharray="3 3"/>`;
   s+=`<path d="M${path("T")}" fill="none" stroke="var(--ice)" stroke-width="3"/>`;

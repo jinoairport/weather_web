@@ -467,6 +467,10 @@ function icingJudge(hours, target) {
       pcp: h.pcp || 0, wsd: h.wsd === undefined ? null : h.wsd,
       sky: h.sky === undefined ? null : h.sky, sky_name: ICING_SKY_NAME[h.sky] || '',
       src: h.src || '',
+      // [사상 AWS 보강] 강수형태를 모른 채 강수량만 채운 시간(판정(icingJudge)에는 전혀 영향 없음 —
+      // 표시 전용: pty가 그대로 0이라 재결빙 규칙([2,3].includes(pty))·precip_kinds 어디에도 안 잡힘).
+      pty_unknown: !!h.pty_unknown,
+      possible_snow: !!(h.pty_unknown && (h.pcp || 0) > 0 && h.T !== null && h.T !== undefined && h.T <= 1),
     })),
     /* ---- 아래부터는 메시지 작성용으로 추가한 항목(판정 로직에는 영향 없음) ---- */
     downgrade_types,

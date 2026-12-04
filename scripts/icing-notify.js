@@ -153,7 +153,7 @@ function saveObsCacheFile(cache) {
    AMOS(공항 기상관측)는 2026-11-30 조사 결과 RKPK(김해)가 대상 공항 7곳(인천·김포·제주·무안·
    울산·여수·양양)에 없어 애초에 받을 수 없다 — 코드에 넣지 않았다(보고서 참고). */
 const LIVE_OBS_PATH = path.join(ROOT, 'data', 'obs-cache', 'live_obs.json');
-const LIVE_OBS_KEEP_MS = 7 * 24 * 3600000; // 최근 7일만 유지
+const LIVE_OBS_KEEP_MS = 10 * 24 * 3600000; // 최근 10일만 유지(사상 AWS 기록 추가로 7일→10일)
 
 function loadLiveObs() {
   try {
@@ -357,6 +357,22 @@ async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
   return { TS: num(row.TS), TA: num(row.TA), obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` };
 }
 
+/* 사상(904) AWS 시간자료(API허브 awsh.php) — 컬럼: YYMMDDHHMI STN TA WD WS RN_DAY RN_HR1 HM PA PS
+   (2026-12-04 실측으로 확인한 실제 응답 포맷). -9/-99/-999는 결측(기상청 AWS 관례와 동일하게 처리).
+   tm을 직접 받아 "지금 기준 1시간 전"(실시간 수집)과 "과거 특정 시각"(rkpk.json 빈칸 메우기)
+   양쪽에 재사용한다. */
+async function fetchAwsHourly(apiHubKey, stn, tm) {
+  const url = `https://apihub.kma.go.kr/api/typ01/url/awsh.php?tm=${tm}&stn=${stn}&authKey=${apiHubKey}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API허브 AWS HTTP ${res.status}`);
+  const text = await res.text();
+  const line = text.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#')).pop();
+  if (!line) throw new Error('API허브 AWS 응답 비어있음');
+  const p = line.split(/\s+/);
+  const num = v => (v === undefined || v === '-9' || v === '-99' || v === '-999') ? null : parseFloat(v);
+  return { TA: num(p[2]), WS: num(p[4]), RN_HR1: num(p[6]), HM: num(p[7]) };
+}
+
 /* 판정과 완전히 분리된 참고자료 수집 — 여기서 어떤 예외가 나도 호출부(main)에는 전파하지 않는다
    (바깥에서 await하되 실패해도 그냥 흘려보냄). 공개 로그에는 authKey·요청 URL을 절대 남기지 않는다. */
 async function collectLiveObs(nowMs, icing) {
@@ -386,9 +402,61 @@ async function collectLiveObs(nowMs, icing) {
     console.log(`실측 수집: 북부산 지면온도 실패(${e3.message})`);
   }
 
+  try {
+    const p = icing.icingKstDateParts(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
+    const pad2 = n => String(n).padStart(2, '0');
+    const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
+    const aws = await fetchAwsHourly(apiHubKey, '904', tm);
+    entry.aws904 = Object.assign({ obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` }, aws);
+  } catch (e4) {
+    console.log(`실측 수집: 사상 AWS 실패(${e4.message})`);
+  }
+
   obs[String(hourMs)] = entry;
   saveLiveObs(pruneLiveObs(obs, nowMs));
-  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}`);
+  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}, 사상AWS ${entry.aws904 ? 'OK' : '실패'}`);
+}
+
+/* ===================== [A] rkpk.json(격자 96,76 실황 캐시) 빈칸을 사상 AWS로 메우기 =====================
+   icing_obs_cache(rkpk.json)는 48시간(재결빙)·36시간(물고임 잔류) 판정에 필요한 과거 실황을
+   담아두는 캐시다. 네트워크 장애 등으로 특정 시각이 빠지면 icingCollectHours가 그 시각만 다시
+   기상청에 조회하는데, 격자(96,76) 실황은 사상 AWS(904) 관측과 86시간 비교에서 기온이 소수점까지
+   일치했으므로(이번 세션 조사 결과) 빈 시간을 사상 AWS 과거값으로 먼저 메워 기상청 재조회를
+   줄인다. 강수형태(PTY)는 추정하지 않는다 — icingIsPrecip()이 "pty>0 또는 pcp>0"면 강수로 보는
+   기존 결측 처리 규칙을 그대로 타도록 pty는 0(미상)으로 두고 pcp(RN_HR1)만 채운다.
+   icingJudge·icingCollectHours 자체는 전혀 건드리지 않는다 — 이 함수는 icing.__store에 넣기
+   "전" 단계에서 원본 캐시 객체(obs-cache 파일 형식 그대로)를 보강할 뿐이다. */
+async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey) {
+  if (!apiHubKey) return cache;
+  const H = 3600000;
+  const d0 = icing.icingTargetToMs(target);
+  const winStart = d0 - 48 * H;
+  const winEnd = Math.min(d0 + 24 * H, nowMs);
+  const MAX_FILL = 10; // 비정상적으로 캐시가 많이 비어도 실행당 과도한 조회를 막는 안전장치
+  const pad2 = n => String(n).padStart(2, '0');
+  let filled = 0;
+  for (let ms = Math.ceil(winStart / H) * H; ms < winEnd && filled < MAX_FILL; ms += H) {
+    const key = String(ms);
+    if (cache[key]) continue;
+    try {
+      const p = icing.icingKstDateParts(ms);
+      const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
+      const aws = await fetchAwsHourly(apiHubKey, '904', tm);
+      if (aws.TA === null) continue; // 유효한 기온값이 없으면 메우지 않고 결측 그대로 둔다
+      // pty는 그대로 0(미상)으로 둔다 — icingIsPrecip(pty>0 또는 pcp>0)과 재결빙 규칙([2,3].includes(pty))
+      // 양쪽 다 전혀 안 건드리면서, pty_unknown만 표시용으로 추가해 "강수는 있었으나 비/눈 구분은 모름"을
+      // 화면에 알릴 수 있게 한다(icingJudge는 이 필드를 읽지 않으므로 판정에는 전혀 영향 없음).
+      cache[key] = {
+        T: aws.TA, RH: aws.HM, pty: 0, pty_unknown: (aws.RN_HR1 || 0) > 0,
+        pcp: aws.RN_HR1 || 0, wsd: aws.WS, sky: null, src: 'aws904',
+      };
+      filled += 1;
+    } catch (e) {
+      // 이 시각은 결측으로 남겨둔다 — icingCollectHours가 기존처럼 기상청(96,76)으로 재조회 시도
+    }
+  }
+  if (filled) console.log(`실황 캐시 보강: 사상 AWS로 ${filled}시간 메움`);
+  return cache;
 }
 
 /* 최근 6시간 연속으로 METAR·지면온도 전부 못 받았으면 사유 문자열을, 아니면 null을 반환 —
@@ -1409,7 +1477,16 @@ async function main() {
   }
 
   // 3) 실황 캐시 파일 → 인메모리 localStorage 시드(매시간 실행 간 기상청 재조회를 "새로 지난 시간"만으로 줄임)
-  icing.__store.icing_obs_cache = JSON.stringify(loadObsCacheFile());
+  //    시드하기 전에 빈 시간이 있으면 사상 AWS(904)로 먼저 메운다(icingCollectHours·icingJudge는 안 건드림).
+  let obsCacheForSeed = loadObsCacheFile();
+  try {
+    obsCacheForSeed = await fillObsCacheGapsWithAws904(
+      obsCacheForSeed, nowMs, target, icing, cleanSecret(process.env.KMA_APIHUB_KEY)
+    );
+  } catch (e) {
+    console.log(`실황 캐시 보강 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+  icing.__store.icing_obs_cache = JSON.stringify(obsCacheForSeed);
 
   let res;
   try {
@@ -1557,7 +1634,7 @@ module.exports = {
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
   collectLiveObs, loadLiveObs, liveObsFailureNote, parseMetarIwxxm,
-  fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround,
+  fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround, fetchAwsHourly, fillObsCacheGapsWithAws904,
   checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
   loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,
   runGrid9576Test,
