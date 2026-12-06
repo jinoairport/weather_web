@@ -3724,5 +3724,51 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   }
+ },
+ {
+  "executed_at": "2026-12-06 21:35",
+  "is_manual": false,
+  "target": "2026-12-07",
+  "level": 0,
+  "level_name": "정상",
+  "types": [],
+  "downgrade_types": [],
+  "caution_reason": null,
+  "forecast_base": "12/06 20:00 발표",
+  "morning_min_temp": 13,
+  "night_min_temp": 13,
+  "last_rain_time": "12/07 05시",
+  "last_rain_ms": 1796619600000,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "live_metar_t": 16,
+  "live_ground_ts": null,
+  "grid9576": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 13,
+   "last_rain_time": "12/07 05시",
+   "mismatch": false,
+   "diff_summary": {
+    "compared_hours": 16,
+    "max_temp_diff": 0,
+    "avg_temp_diff": 0,
+    "rain_hour_diff_count": 0
+   }
+  },
+  "shadow_metar": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 13,
+   "last_rain_time": "12/07 05시",
+   "mismatch": false
+  }
  }
 ]
