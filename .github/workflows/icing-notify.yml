@@ -6,13 +6,13 @@ name: 노면 결빙 예측 카카오톡 알림
 # ref: master로 그 코드를 그대로 받아와 실행한다.
 #
 # 실행은 외부 예약 서비스(구글 Apps Script의 dispatchIcing, 과거 cron-job.org와 같은 역할)가
-# KST 16:30~익일 04:30 매시 30분(13회, mode=judge 전체 판정)과 KST 05~15시 매시 정각(11회,
-# mode=collect METAR만 수집)에 GitHub API로 workflow_dispatch를 호출하는 방식이 기준이다
-# (GitHub의 schedule은 혼잡 시 9~13시간까지도 지연된 전례가 있어 실행 시각을 맡기지 않는다).
-# 아래 세 schedule은 Apps Script가 멈췄을 때의 보조 안전망으로만 남겨둔다 — 분을 실제
-# 트리거(정각·30분)와 겹치지 않는 값(17/20/50분)으로 둬서 거의 항상 "같은 시에 이미 실행된
-# 기록이 있어 건너뜀"으로 조용히 끝나게 한다(중복 실행 방지는 스크립트 스스로 함, 둘이 겹쳐
-# 돌아도 중복 발송·중복 수집 없음).
+# KST 16~익일 04시(mode=judge 전체 판정)와 KST 05~15시(mode=collect METAR만 수집) 매시간,
+# 정각이나 특정 분이 아니라 임의의 분에 GitHub API로 workflow_dispatch를 호출하고 실패하면
+# 최대 3회 재시도하는 방식이 기준이다(GitHub의 schedule은 혼잡 시 9~13시간까지도 지연된
+# 전례가 있어 실행 시각을 맡기지 않는다).
+# 아래 세 schedule은 Apps Script가 멈췄을 때의 보조 안전망으로만 남겨둔다 — Apps Script는
+# 분이 매번 임의라 특정 분과 안 겹치게 피할 수 없지만, 중복 실행 방지는 스크립트 스스로 하므로
+# (같은 시에 이미 실행된 기록이 있으면 건너뜀) 겹쳐 돌아도 중복 발송·중복 수집은 없다.
 on:
   schedule:
     - cron: '17 * * * *'  # 매시 17분 — mode=collect(METAR 수집) 보조
