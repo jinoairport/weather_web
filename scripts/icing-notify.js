@@ -382,6 +382,15 @@ function metarWxToPty(wxText) {
   return rain && snow ? 2 : snow ? 3 : rain ? 1 : 0;
 }
 
+/* 참고자료(METAR·IEM·북부산 ASOS·사상 AWS) 조회 전용 — 요청당 15초 제한. 운영 판정(js/api.js의
+   kmaFetch)은 Node 아닌 웹뷰에서도 돌아 AbortSignal.timeout을 안 쓰지만, 이 파일은 Node(GitHub
+   Actions, Node 24)에서만 실행되므로 AbortSignal.timeout을 그대로 쓴다. 느린 서버(504 등) 때문에
+   collectLiveObs 전체가 길게 멈춰 judge 모드의 판정·발송이 늦어지거나 timeout-minutes를 넘기는
+   사고(2026-12-07 사상 AWS 504 사례)를 막는 것이 목적 — 판정 로직과는 무관하다. */
+async function fetchRef(url) {
+  return fetch(url, { signal: AbortSignal.timeout(15000) });
+}
+
 /* Magnus 역산(T·Td → RH) — icingDewpoint(T,RH→Td)와 같은 상수(a=17.62, b=243.12)를 거꾸로 푼 것.
    backtest.py에는 대응하는 함수가 없다(IEM 데이터는 RH를 직접 제공) — 위 설명 참고. */
 function metarRhFromTd(t, td) {
@@ -420,7 +429,7 @@ function parseMetarIwxxm(metarMsg) {
 
 async function fetchRkpkMetarApiHub(apiHubKey) {
   const url = `https://apihub.kma.go.kr/api/typ02/openApi/AmmIwxxmService/getMetar?pageNo=1&numOfRows=1&dataType=JSON&icao=RKPK&authKey=${apiHubKey}`;
-  const res = await fetch(url);
+  const res = await fetchRef(url);
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`API허브 METAR HTTP ${res.status}`);
   const item = json && json.response && json.response.body && json.response.body.items && json.response.body.items.item && json.response.body.items.item[0];
@@ -437,7 +446,7 @@ async function fetchRkpkMetarApiHub(apiHubKey) {
    읽어 그 한계를 없앴다). */
 async function fetchRkpkMetarIem() {
   const url = 'https://mesonet.agron.iastate.edu/json/current.py?station=RKPK&network=KR__ASOS';
-  const res = await fetch(url);
+  const res = await fetchRef(url);
   if (!res.ok) throw new Error(`IEM METAR HTTP ${res.status}`);
   const json = await res.json();
   const ob = json && json.last_ob;
@@ -462,15 +471,29 @@ async function fetchRkpkMetarIem() {
   };
 }
 
-/* API허브 ASOS/AWS 결측 표시(-9/-99/-999) → null. 응답이 "-99"뿐 아니라 "-99.0"처럼 소수점이
-   붙어 오는 경우도 있어(2026-12-06 21:00 사상 AWS 풍속 WS:-99가 그대로 저장된 사고로 확인됨),
-   문자열을 먼저 그대로 비교하지 않고 숫자로 바꾼 뒤 결측값과 같은지 비교한다. */
-function kmaMissingToNull(v) {
+/* API허브 ASOS/AWS 결측 표시 → null로 바꾸는 두 함수. "-99"뿐 아니라 "-99.0"처럼 소수점이
+   붙어 오는 경우도 있어(2026-12-06 21:00 사상 AWS 풍속 WS:-99가 그대로 저장된 사고로 확인됨)
+   문자열을 그대로 비교하지 않고 숫자로 바꾼 뒤 판단한다.
+   기온(TA)·지면온도(TS)는 -9℃ 근방이 실제로 있을 수 있어 "-9"를 결측으로 보면 안 된다
+   (처음 올린 버전의 kmaMissingToNull이 이 구분 없이 -9/-99/-999를 전부 지워 실제 -9℃가
+   사라지는 문제가 있었음 — 아래 두 함수로 나눠 바로잡음).
+   - kmaTempOrNull: 기온류 전용. 결측은 -50℃ 이하로만 판단(기상청 AWS/ASOS 관례상 실제
+     관측 기온이 -50℃ 이하로 내려가는 일은 없어 -99/-999는 걸러내고, -9℃ 같은 정상값은
+     그대로 둔다).
+   - kmaNonNegOrNull: 풍속(WS)·습도(HM)·강수량(RN_HR1)처럼 음수가 될 수 없는 값 전용.
+     결측은 0 미만이면 전부(= -9/-99/-999 포함) null로 본다. */
+function kmaTempOrNull(v) {
   if (v === undefined || v === null || v === '') return null;
   const f = parseFloat(v);
   if (!Number.isFinite(f)) return null;
-  if (f === -9 || f === -99 || f === -999) return null;
-  return f;
+  return f <= -50 ? null : f;
+}
+
+function kmaNonNegOrNull(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const f = parseFloat(v);
+  if (!Number.isFinite(f)) return null;
+  return f < 0 ? null : f;
 }
 
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
@@ -480,13 +503,13 @@ async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
   const pad2 = n => String(n).padStart(2, '0');
   const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
   const url = `https://apihub.kma.go.kr/api/typ01/url/kma_sfctm2.php?tm=${tm}&stn=296&disp=1&authKey=${apiHubKey}`;
-  const res = await fetch(url);
+  const res = await fetchRef(url);
   if (!res.ok) throw new Error(`API허브 ASOS HTTP ${res.status}`);
   const arr = await res.json().catch(() => null);
   const row = Array.isArray(arr) ? arr[0] : null;
   if (!row) throw new Error('API허브 ASOS 응답 비어있음');
   return {
-    TS: kmaMissingToNull(row.TS), TA: kmaMissingToNull(row.TA),
+    TS: kmaTempOrNull(row.TS), TA: kmaTempOrNull(row.TA),
     obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00`,
   };
 }
@@ -497,26 +520,38 @@ async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
    양쪽에 재사용한다. */
 async function fetchAwsHourly(apiHubKey, stn, tm) {
   const url = `https://apihub.kma.go.kr/api/typ01/url/awsh.php?tm=${tm}&stn=${stn}&authKey=${apiHubKey}`;
-  const res = await fetch(url);
+  const res = await fetchRef(url);
   if (!res.ok) throw new Error(`API허브 AWS HTTP ${res.status}`);
   const text = await res.text();
   const line = text.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#')).pop();
   if (!line) throw new Error('API허브 AWS 응답 비어있음');
   const p = line.split(/\s+/);
   return {
-    TA: kmaMissingToNull(p[2]), WS: kmaMissingToNull(p[4]),
-    RN_HR1: kmaMissingToNull(p[6]), HM: kmaMissingToNull(p[7]),
+    TA: kmaTempOrNull(p[2]), WS: kmaNonNegOrNull(p[4]),
+    RN_HR1: kmaNonNegOrNull(p[6]), HM: kmaNonNegOrNull(p[7]),
   };
 }
 
 /* 판정과 완전히 분리된 참고자료 수집 — 여기서 어떤 예외가 나도 호출부(main)에는 전파하지 않는다
    (바깥에서 await하되 실패해도 그냥 흘려보냄). 공개 로그에는 authKey·요청 URL을 절대 남기지 않는다. */
+/* 사상 AWS 5xx나 시간초과처럼 "지금 서버가 느리거나 죽어있다"로 볼 수 있는 실패인지 —
+   이런 경우엔 같은 실행에서 과거 재조회를 더 시도해도 또 같은 방식으로 느리게 실패할
+   뿐이므로(2026-12-07 504 사례), 과거 재조회 자체를 건너뛰고 다음 실행으로 넘긴다. */
+function isTransientFetchFailure(e) {
+  if (!e) return false;
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
+  return /HTTP 5\d\d/.test(e.message || '');
+}
+
 async function collectLiveObs(nowMs, icing) {
   const apiHubKey = cleanSecret(process.env.KMA_APIHUB_KEY);
   if (!apiHubKey) {
     console.log('실측 수집: KMA_APIHUB_KEY 없음 — 건너뜀');
     return;
   }
+  const startedAt = Date.now();
+  const BUDGET_MS = 60000; // 판정(judge 모드에선 collectLiveObs가 판정·발송보다 먼저 실행됨)이
+  // 늦어지거나 timeout-minutes(15분)를 넘기지 않도록, 과거 결측 재조회는 이 시간 안에서만 한다.
   const hourMs = Math.floor(nowMs / 3600000) * 3600000;
   const obs = loadLiveObs();
   const entry = obs[String(hourMs)] || {};
@@ -546,10 +581,12 @@ async function collectLiveObs(nowMs, icing) {
     return Object.assign({ obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` }, aws);
   }
 
+  let aws904RealtimeTransientFail = false;
   try {
     entry.aws904 = await fetchAws904For(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
   } catch (e4) {
     console.log(`실측 수집: 사상 AWS 실패(${e4.message})`);
+    aws904RealtimeTransientFail = isTransientFetchFailure(e4);
   }
 
   // 사상 AWS는 공항 METAR보다 발표가 늦어("1시간 전" 조회 시점에 아직 집계 전인 경우가 많음)
@@ -557,26 +594,40 @@ async function collectLiveObs(nowMs, icing) {
   // 그대로 조회할 수 있으므로, 이미 기록은 됐지만(= 그 시간에 실행은 했지만) 사상 AWS만 못
   // 받았던 지난 시간을 이번 실행에서 몇 건 더 재시도해 메운다(API 호출 과다 방지로 최대
   // 6건/실행, 과거 12시간까지만 — 더 지난 시간은 다음 실행에서 계속 재시도됨).
+  // 단, 방금 실시간 조회가 5xx·시간초과로 실패했으면(서버 자체가 느린 상황) 과거 재조회도
+  // 같은 이유로 또 느리게 실패할 뿐이므로 아예 건너뛴다.
   const H = 3600000;
   let backfilled = 0;
-  for (let h = 1; h <= 12 && backfilled < 6; h++) {
-    const pastMs = hourMs - h * H;
-    const pastEntry = obs[String(pastMs)];
-    if (!pastEntry || (pastEntry.aws904 && pastEntry.aws904.TA !== null)) continue;
-    try {
-      const aws904 = await fetchAws904For(pastMs);
-      if (aws904.TA === null) continue; // 아직도 결측 — 다음 실행에서 다시 시도
-      pastEntry.aws904 = aws904;
-      backfilled += 1;
-    } catch (e5) {
-      // 다음 실행에서 다시 시도
+  if (aws904RealtimeTransientFail) {
+    console.log('실측 수집: 사상 AWS 실시간 조회가 5xx·시간초과로 실패 — 이번 실행은 과거 재조회를 하지 않음');
+  } else {
+    for (let h = 1; h <= 12 && backfilled < 6; h++) {
+      if (Date.now() - startedAt > BUDGET_MS) {
+        console.log('실측 수집: 시간 예산(60초) 초과 — 남은 사상 AWS 과거 재조회는 다음 실행으로 넘김');
+        break;
+      }
+      const pastMs = hourMs - h * H;
+      const pastEntry = obs[String(pastMs)];
+      if (!pastEntry || (pastEntry.aws904 && pastEntry.aws904.TA !== null)) continue;
+      try {
+        const aws904 = await fetchAws904For(pastMs);
+        if (aws904.TA === null) continue; // 아직도 결측 — 다음 실행에서 다시 시도
+        pastEntry.aws904 = aws904;
+        backfilled += 1;
+      } catch (e5) {
+        if (isTransientFetchFailure(e5)) {
+          console.log(`실측 수집: 과거 재조회 중에도 5xx·시간초과(${e5.message}) — 나머지는 건너뜀`);
+          break;
+        }
+        // 그 외 실패(해당 시각 자료 자체가 없음 등)는 다음 실행에서 계속 재시도
+      }
     }
   }
   if (backfilled) console.log(`실측 수집: 사상 AWS 과거 결측 ${backfilled}시간 메움`);
 
   obs[String(hourMs)] = entry;
   saveLiveObs(pruneLiveObs(obs, nowMs));
-  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}, 사상AWS ${entry.aws904 ? 'OK' : '실패'}`);
+  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}, 사상AWS ${entry.aws904 ? 'OK' : '실패'} (${((Date.now() - startedAt) / 1000).toFixed(1)}초)`);
 }
 
 /* ===================== [A] rkpk.json(격자 96,76 실황 캐시) 빈칸을 사상 AWS로 메우기 =====================
@@ -1552,6 +1603,49 @@ async function checkKeyExpiry(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken
   if (changed) saveKeyExpiryState(state);
 }
 
+/* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
+   판정 — 전부 운영 판정(icingRunJudge)·카톡 발송과 완전히 분리된 참고용 계산으로, 판정
+   로직(checks/level)에는 전혀 반영되지 않는다. res·nowMs만으로 계산 결과가 정해지므로
+   main()에서 이 함수를 "나에게" 발송 전/후 어디서 불러도 기록되는 값은 같다 — 다만 외부
+   서버가 느릴 때(2026-12-07 사상 AWS 504로 수집만 2분 45초 걸린 사례) 알림이 늦어지지
+   않도록, 메시지를 보낼 실행에서는 "나에게" 발송이 끝난 뒤에 부른다(아래 main() 참고). */
+/* 공항 METAR·북부산 지면온도·사상 AWS 수집 + 6시간 연속 실패 이상 알림. 예보 조회 자체가
+   실패해(res가 없어) 판정을 못 하고 끝내는 실행에서도 이 수집만큼은 반드시 돌아야
+   live_obs.json의 매시간 METAR 누적이 끊기지 않는다(그림자 판정(shadow_metar)이 지나간
+   시간을 메우는 자료원). liveObsFailureNote는 "이번 실행이 방금 수집한 뒤" 상태를 봐야
+   정확하므로, 반드시 collectLiveObs 바로 다음에 판단한다. */
+async function collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken) {
+  try {
+    await collectLiveObs(nowMs, icing);
+  } catch (e) {
+    console.log(`실측 수집: 예기치 않은 오류(${e && e.message ? e.message : e}) — 건너뜀`);
+  }
+  const liveObsFail = liveObsFailureNote(nowMs);
+  if (liveObsFail) {
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, liveObsFail, nowDisplay);
+  }
+}
+
+async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken) {
+  await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+
+  let grid9576 = null;
+  try {
+    grid9576 = await runGrid9576Test(icing, target, res);
+  } catch (e) {
+    console.log(`(95,76) 시험 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
+  let shadowMetar = null;
+  try {
+    shadowMetar = await runShadowMetarTest(icing, target, res, nowMs);
+  } catch (e) {
+    console.log(`공항 METAR 그림자 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
+  return { grid9576, shadowMetar };
+}
+
 /* ===================== 메인 =====================
    더 이상 16:30/21:00 슬롯이 없다 — cron-job.org가 매시간(16:30~04:30, 13회)
    workflow_dispatch를 호출하고(GitHub schedule은 보조), 매 실행이 스스로
@@ -1644,18 +1738,6 @@ async function main() {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, gapReason, nowDisplay);
   }
 
-  // 2-1) 공항 실측(METAR)·북부산 지면온도 수집 — 판정과 완전히 별개(참고 표시·기록용).
-  //      여기서 뭐가 실패해도 판정·알림 흐름에는 전혀 영향을 주지 않는다(최선 노력).
-  try {
-    await collectLiveObs(nowMs, icing);
-  } catch (e) {
-    console.log(`실측 수집: 예기치 않은 오류(${e && e.message ? e.message : e}) — 건너뜀`);
-  }
-  const liveObsFail = liveObsFailureNote(nowMs);
-  if (liveObsFail) {
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, liveObsFail, nowDisplay);
-  }
-
   // 3) 실황 캐시 파일 → 인메모리 localStorage 시드(매시간 실행 간 기상청 재조회를 "새로 지난 시간"만으로 줄임)
   //    시드하기 전에 빈 시간이 있으면 사상 AWS(904)로 먼저 메운다(icingCollectHours·icingJudge는 안 건드림).
   let obsCacheForSeed = loadObsCacheFile();
@@ -1678,6 +1760,9 @@ async function main() {
     try {
       saveObsCacheFile(pruneObsCache(JSON.parse(icing.__store.icing_obs_cache || '{}'), nowMs));
     } catch (e2) { /* 캐시 저장 실패는 치명적이지 않음 */ }
+    // 판정을 못 해도(res가 없어 그림자 판정 등 참고 계산은 할 수 없지만) 공항 METAR 누적은
+    // 끊기면 안 되므로 끝내기 전에 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
+    await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     fail('기상청 자료 조회 실패');
     return;
   }
@@ -1696,6 +1781,9 @@ async function main() {
     console.log(`판정 단계: (기상청 조회 실패 — ${reason})`);
     appendFetchFailureLog(targetIso, reason, nowDisplay);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', nowDisplay);
+    // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
+    // 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
+    await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     fail(`기상청 조회 실패 — ${reason}`);
     return;
   }
@@ -1704,20 +1792,6 @@ async function main() {
     saveForecastHourlySnapshot(res, nowMs, icing);
   } catch (e) {
     console.log(`예보값 저장 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
-  }
-
-  let grid9576 = null;
-  try {
-    grid9576 = await runGrid9576Test(icing, target, res);
-  } catch (e) {
-    console.log(`(95,76) 시험 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
-  }
-
-  let shadowMetar = null;
-  try {
-    shadowMetar = await runShadowMetarTest(icing, target, res, nowMs);
-  } catch (e) {
-    console.log(`공항 METAR 그림자 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
   }
 
   console.log(`판정 단계: ${res.level_name}`);
@@ -1743,7 +1817,8 @@ async function main() {
 
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
-    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576, shadowMetar);
+    const ref0 = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar);
     return;
   }
 
@@ -1772,8 +1847,12 @@ async function main() {
     }
   } catch (e) {
     // "나에게" 발송(기존 운영 경로)이 실패하면 지금까지와 똑같이 치명적 실패로 처리한다.
-    appendIcingLog(res, isManual, kind, false, nowDisplay, grid9576, shadowMetar);
+    // 다른 실패 경로(조회 실패 등)와 같은 순서로 — 이상 알림을 가장 먼저 보내고(sendAnomalyAlert는
+    // 내부에서 실패를 삼키는 최선 노력 함수라 이게 실패해도 아래 수집·기록은 그대로 진행됨),
+    // 그 다음 수집 → 6시간 확인(collectReferenceData 안에서) → 시험판정 → 기록 순.
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `카카오 발송 실패: ${e.message}`, nowDisplay);
+    const refF = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
     return;
   }
@@ -1805,6 +1884,13 @@ async function main() {
     }
   }
 
+  // 참고 자료 수집(METAR 실측 등)·(95,76) 시험 판정·공항 METAR 그림자 판정은 운영 판정·카톡
+  // 발송(나에게·친구 모두)과 완전히 분리된 참고용 계산이라, 외부 서버가 느려도(2026-12-07
+  // 사상 AWS 504 사례) 알림이 늦어지지 않도록 모든 발송이 끝난 뒤로 미뤄둔다 — 같은 입력
+  // (res·nowMs)으로 계산하므로 기록값 자체는 호출 시점과 무관하게 그대로다.
+  const ref = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+  const grid9576 = ref.grid9576, shadowMetar = ref.shadowMetar;
+
   appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576, shadowMetar);
 }
 
@@ -1826,4 +1912,5 @@ module.exports = {
   loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,
   runGrid9576Test, runShadowMetarTest, buildShadowMetarHours,
   metarCloudToSky, metarWxToPty, metarRhFromTd, metarWsdFromKt,
+  kmaTempOrNull, kmaNonNegOrNull, isTransientFetchFailure, collectReferenceData,
 };
