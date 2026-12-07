@@ -114,31 +114,31 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .flake-wrap.flake-near{color:var(--lv0)}
 .flake-wrap.flake-watch{color:#9aa7b0}
 
-.verdict{display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:28px;align-items:stretch}
-.hstrip-section{grid-column:1/-1} /* 기본값: 두 칸 아래로 풀폭 — 820~1023px 구간은 지금처럼 유지 */
+.verdict{display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:28px;align-items:start}
 @media (min-width:1024px){
-  .verdict{grid-template-columns:minmax(380px,1fr) 2fr;grid-template-rows:auto 1fr}
-  .level{grid-row:1/3}
-  .hstrip-section{grid-column:2;grid-row:1;margin-top:0}
-  .checks{grid-column:2;grid-row:2}
+  .verdict{grid-template-columns:minmax(380px,1fr) 2fr}
 }
 .level{border:1px solid var(--rule);border-left:4px solid var(--c);border-radius:10px;
-  padding:16px 20px;background:var(--panel)}
-.level .top{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+  padding:10px 14px;background:var(--panel)}
 .hud-title{font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:2px;color:var(--lv0);
   text-shadow:0 0 8px rgba(79,216,255,.4)}
-.level .when{color:var(--sub);font-size:14px;font-family:var(--mono);word-break:keep-all}
+.level .when{color:var(--sub);font-size:12.5px;font-family:var(--mono);word-break:keep-all}
 .when-day{white-space:nowrap}
-.level .name{font-size:52px;font-weight:800;line-height:1.05;color:var(--c);margin:4px 0;letter-spacing:1px;
-  font-family:var(--mono);text-shadow:0 0 16px color-mix(in srgb, var(--c) 55%, transparent)}
-.level .action{font-size:17px;font-weight:600;margin-bottom:10px}
-.level .facts{color:var(--sub);font-size:14px}
+/* 판정 카드 압축 레이아웃 — 레이더(56px, 눈송이 깜빡임·단계별 색이 보이는 크기 유지)를
+   단계 글자 왼쪽에 나란히 두고, 세로로 쌓던 조치·발표시각을 옆 줄로 합쳐서 예전 대비
+   카드 높이를 크게 줄인다(실측: 390px 정상 기준 약 200px 이하). */
+.top-compact{display:flex;align-items:center;gap:10px;margin-bottom:5px}
+.radar-sm{width:56px;height:56px}
+.headline{min-width:0}
+.name-sm{font-size:24px;font-weight:800;line-height:1.1;color:var(--c);letter-spacing:.5px;
+  font-family:var(--mono);text-shadow:0 0 10px color-mix(in srgb, var(--c) 55%, transparent)}
+.action-sm{font-size:13.5px;font-weight:600;color:var(--ink);margin-top:0}
+.level .facts-line{color:var(--sub);font-size:13px;margin-top:4px;line-height:1.4}
 .action-box{margin-top:10px;background:var(--panel2);border:1px solid var(--rule);border-radius:8px;
   padding:10px 12px;font-size:14px;color:var(--ink);border-left:3px solid var(--c)}
 .action-box b{color:var(--c)}
-.live-obs-line{font-size:13px;color:var(--sub);font-family:var(--mono);margin-top:8px}
-.live-obs-line .obs-stale{opacity:.55}
-.live-obs-line small{font-family:inherit;font-size:11.5px;opacity:.75;display:block;margin-top:2px}
+.facts-line .obs-stale{opacity:.55}
+.facts-line small{font-family:inherit;font-size:11.5px;opacity:.85}
 .cause-line{font-size:14px;color:var(--sub);margin:2px 0 10px}
 .checkin-top-line{font-size:13px;font-family:var(--mono);margin-top:6px}
 .checkin-top-line.ok{color:var(--sub)}
@@ -149,28 +149,12 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .variability-line{font-size:13px;font-family:var(--mono);margin-top:4px;color:var(--lv2);font-weight:700}
 .variability-mark{color:var(--lv2);font-weight:700}
 .ci-ice-note{font-size:12px;color:var(--sub);margin:8px 0 0}
-.hstrip-section{margin-top:16px}
-.hstrip-wrap{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 14px 14px;
-  display:flex;flex-direction:column}
-.hstrip-label{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-bottom:20px}
-.hstrip{display:flex;gap:2px;height:32px;position:relative}
-.hcell{flex:1;min-width:0;border-radius:3px;cursor:pointer;position:relative;background:#3a4550}
-.hcell-cold{background:var(--lv1)}
-.hcell-warn{background:var(--lv2)}
-.hcell-danger{background:var(--lv3)}
-.hcell-tick{position:absolute;top:0;bottom:0;left:50%;width:2px;background:var(--yellow);transform:translateX(-50%)}
-.hcell-tick-06{background:var(--ink)}
-.hcell-ticklabel{position:absolute;bottom:calc(100% + 3px);left:50%;transform:translateX(-50%);
-  white-space:nowrap;font-size:10.5px;color:var(--yellow);font-weight:700;font-family:var(--mono)}
-.hstrip-hours{display:flex;gap:2px;margin-top:4px}
-.hcell-hourlabel{flex:1;min-width:0;text-align:center;font-size:10.5px;color:var(--sub);font-family:var(--mono)}
-.hstrip-info{margin-top:8px;font-size:12.5px;color:var(--sub);font-family:var(--mono);min-height:1.4em}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
-.monitor-status{font-size:12.5px;margin-bottom:10px;font-family:var(--mono)}
+.monitor-status{font-size:12.5px;margin-bottom:6px;font-family:var(--mono)}
 .monitor-status.monitor-ok{color:var(--lv0)}
 .monitor-status.monitor-delay{color:var(--lv2);font-weight:700}
-.level .facts b{color:var(--ink);font-weight:600;font-family:var(--mono)}
+.level .facts-line b{color:var(--ink);font-weight:600;font-family:var(--mono)}
 .checks{display:flex;flex-direction:column;gap:12px}
 .check{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:13px 16px}
 .check.met{border-left:4px solid var(--c);box-shadow:0 0 14px -6px color-mix(in srgb, var(--c) 60%, transparent)}
@@ -207,9 +191,12 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .idline .en{font-size:11px;opacity:.8}
 section.timeline{margin-top:24px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:16px 18px 10px}
 section h2{font-size:14px;margin:0 0 4px;color:var(--sub);font-weight:600;letter-spacing:.3px}
-.chart-sub{font-size:13px;color:var(--sub);margin:0 0 8px}
-.legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--sub);font-size:12.5px;margin-bottom:6px}
+.chart-sub{font-size:13px;color:var(--sub);margin:8px 0}
+.legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--sub);font-size:12.5px;margin:8px 0 0}
 .legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+.legend i.legend-line{height:0;border-top:3px solid;vertical-align:middle}
+.legend i.legend-line.dashed{border-top-style:dashed}
+.chart-info{font-size:13px;font-family:var(--mono);color:var(--ink);min-height:1.4em;margin:0 0 6px}
 .chartwrap{overflow-x:auto}
 svg text{font-family:var(--mono)}
 /* 그래프 라벨(기온·이슬점·일출·결빙 예상·축 글자) 뒤로 세로선·격자선이 지나가면 글자가
@@ -238,14 +225,18 @@ tr.pr td{color:var(--rain);font-weight:600}
 .stale-dim{opacity:.45;filter:grayscale(.35)}
 .stale-badge{display:inline-block;background:var(--lv3);color:#06131c;font-size:11px;font-weight:700;
   padding:2px 9px;border-radius:999px;margin-left:8px;vertical-align:middle}
-@media (max-width:820px){.verdict{grid-template-columns:1fr;gap:14px}.level .name{font-size:44px}
+@media (max-width:820px){.verdict{grid-template-columns:1fr;gap:14px}
   header,main{padding-left:16px;padding-right:16px}
   .scroll-hint{display:block}}
-/* 예전엔 휴대폰(≤480px)에서 svg min-width를 0으로 없애 가로 스크롤 없이 폭에 꽉 맞게
-   줄였는데, 그러면 viewBox 비율 때문에 높이·글자 크기도 폭과 같은 비율로 같이 줄어버려
-   (실측: 390px 화면에서 그래프 높이 110px·축 글자 5px까지 작아짐) 390px 화면 기준
-   "그래프 높이 200px 이상·축 글자 10px 이상" 기준에 못 미쳤다. 데스크톱과 같은 min-width를
-   유지해 휴대폰에서도 시간별 표(.table-scroll)처럼 가로로 밀어서 보게 바꾼다. */
+/* 휴대폰(≤480px): 시간별 자료 표가 가로 스크롤 없이 한 화면에 들어오게 — 긴 열 이름은
+   render()에서 이미 짧게 줄였고(예: "습도차"), 여기서는 셀 안쪽 여백·글자 크기만 줄인다.
+   숫자 글자는 12px 밑으로 내려가지 않게 유지(실측 기준). */
+@media (max-width:480px){
+  table{font-size:12px}
+  th,td{padding:4px 3px;white-space:normal;word-break:keep-all}
+  th{font-size:11.5px;line-height:1.25}
+  .table-scroll table{width:100%;min-width:0}
+}
 /* [5] 하단 메뉴를 가리는 휴대폰 브라우저/기기 자체의 플로팅 버튼(앱 내 오버레이 등 — 이
    사이트 코드에는 없는 외부 UI)을 피하려고, 하단 메뉴에 여유 공간과 세이프에어리어를 둔다 */
 .site-nav{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
@@ -915,9 +906,9 @@ function liveObsSummaryHtml(liveObs, nowMs){
   if (ground && ground.TS != null) {
     const hm = (ground.obs_time||"").slice(11,16) || "-";
     const old = (nowMs - ground.hourMs) > 3*3600000;
-    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${obsAgeSuffix(nowMs-ground.hourMs)}<small>(흙·잔디 표면, 노면 아님)</small></span>`);
+    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${obsAgeSuffix(nowMs-ground.hourMs)}<small>(흙·잔디)</small></span>`);
   }
-  return parts.length ? `<div class="live-obs-line">${parts.join(" · ")}</div>` : "";
+  return parts.length ? " · " + parts.join(" · ") : "";
 }
 
 /* METAR 현재날씨코드(WMO 코드표 4678 계열) — 화면에 쓸 만큼만 쉬운 말로. 모르는 코드는 그대로 보여준다. */
@@ -989,35 +980,10 @@ function buildHourStrip(j){
   return cells;
 }
 
-function hourStripHtml(j){
-  const cells = buildHourStrip(j);
-  const body = cells.map(c => {
-    const sunLabel = c.isSunrise ? `<span class="hcell-ticklabel">일출 ${j.sunrise}</span>` : "";
-    const ticks = (c.isSunrise ? `<span class="hcell-tick" title="일출 ${j.sunrise}"></span>${sunLabel}` : "")
-      + (c.is0600 ? '<span class="hcell-tick hcell-tick-06" title="06시(보행 시작)"></span>' : "");
-    return `<div class="hcell hcell-${c.cls}" data-hm="${c.hm}" data-t="${c.T==null?"":c.T}" data-td="${c.Td==null?"":c.Td}" data-pcp="${c.pcpText}" title="${c.hm}">${ticks}</div>`;
-  }).join("");
-  // 3시간마다(18·21·00·03·06·09) 칸 아래에 시각 글자 — 16칸 중 인덱스가 3의 배수인 칸만 채운다
-  const hourLabels = cells.map((c,i) => `<div class="hcell-hourlabel">${i%3===0 ? c.hm.slice(0,2)+"시" : ""}</div>`).join("");
-  return `<section class="hstrip-section"><div class="hstrip-wrap">
-    <div class="hstrip-label"><span>전날 18시</span><span>09시</span></div>
-    <div class="hstrip" id="hstrip">${body}</div>
-    <div class="hstrip-hours">${hourLabels}</div>
-    <div class="hstrip-info" id="hstrip-info">칸을 누르면 그 시간 값을 볼 수 있습니다.</div>
-  </div></section>`;
-}
-
-function setupHourStrip(){
-  const strip = document.getElementById("hstrip");
-  const info = document.getElementById("hstrip-info");
-  if (!strip || !info) return;
-  strip.addEventListener("click", e => {
-    const cell = e.target.closest(".hcell");
-    if (!cell) return;
-    const t = cell.dataset.t, td = cell.dataset.td;
-    info.textContent = `${cell.dataset.hm} 기온 ${t===""?"-":t+"℃"} · 이슬점 ${td===""?"-":td+"℃"} · ${cell.dataset.pcp}`;
-  });
-}
+/* 예전엔 이 시간 칸 띠를 그래프 위에 별도 섹션으로 그렸는데, 이제 같은 정보(시간대 색 구분)를
+   그래프 배경 음영으로, 칸을 눌렀을 때 보여주던 수치를 그래프 클릭/호버 정보줄로 합쳤다
+   (chart()의 배경 음영·setupChartInteraction 참고). buildHourStrip()은 causeDurationText()가
+   "지속 시간" 문구를 만드는 데 계속 쓰므로 그대로 둔다. */
 
 /* "MM/DD HH시" -> "HH시" (j.last_rain_time/precip_start_time 같은 기존 표시 필드에서 시각만 뽑음) */
 function causeHourFromMdH(mdH){
@@ -1275,55 +1241,62 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     const levelLabel = (j.level === 0 && nearCases.length > 0)
       ? `${j.level_name} <span class="near-count">· 근접 ${nearCases.length}건</span>`
       : j.level_name;
+    const factsLine = facts.join(" · ");
     verdictHtml = `<div class="verdict">
       <div class="level" style="--c:${c}">
         ${kakaoTimeDiffBanner(j.now)}
         <div id="monitor-status-wrap">${monitorStatusHtml(log)}</div>
-        <div class="top">
-          <div class="radar">${radarSnowflakesHtml(j, nearCases.length)}</div>
-          <div>
+        <div class="top-compact">
+          <div class="radar radar-sm">${radarSnowflakesHtml(j, nearCases.length)}</div>
+          <div class="headline">
             <div class="hud-title">RKPK ICE WATCH</div>
+            <div class="name-sm">${levelLabel}</div>
+            <div class="action-sm">${j.action}</div>
             <div class="when">${j.base} · <span class="when-day">${kdate(j.target)} 아침</span></div>
           </div>
         </div>
-        <div class="name">${levelLabel}</div>
         ${causeLineHtml(j)}
-        <div class="action">${j.action}</div>
-        <div class="facts">${facts.join("<br>")}</div>
-        <div id="live-obs-wrap">${liveObsSummaryHtml(liveObs, icingKstNowMs())}</div>
+        <div class="facts-line">${factsLine}<span id="live-obs-wrap">${liveObsSummaryHtml(liveObs, icingKstNowMs())}</span></div>
         <div id="obs-diff-wrap">${obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly)}</div>
         <div id="variability-wrap">${variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs())}</div>
         <div id="checkin-top-wrap">${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}</div>
         ${j.level >= 2 ? `<div class="action-box"><b>■ 조치</b><br>${icingActionText(j)}</div>` : ""}
       </div>
       <div class="checks">${metCards}${unmetHtml}${mitigation}</div>
-      ${hourStripHtml(j)}
     </div>`;
   }
   document.getElementById("main").innerHTML=`
     ${verdictHtml}
     <section class="timeline${dim}" id="timeline-section">
-      <h2>전날 12시 ~ 당일 12시${badge}</h2>
+      <div class="chart-info" id="chart-info">${stale ? "" : chartInfoText(j.hours, chartDefaultIndex(j.hours, j))}</div>
+      <div class="chartwrap">${stale ? '<p class="note">자료를 받으면 그래프가 표시됩니다.</p>' : chart(j, liveObs)}</div>
       ${stale ? "" : `
-      <p class="chart-sub">두 선이 가까울수록 공기가 습해 노면이 얼기 쉬움</p>
+      <p class="chart-sub"><span style="color:var(--ice)">기온선</span>과 <span style="color:var(--humid)">이슬점선</span>이 가까울수록 공기가 습해 노면이 얼기 쉬움</p>
       <p class="chart-sub"><b style="color:var(--humid)">이슬점</b>: 기온이 이 온도까지 내려가면 노면에 물기가 맺힘</p>
       <div class="legend">
-        <span><i style="background:var(--frost);height:10px"></i>기온 0℃ 이하 시간</span>
-        <span><i style="background:var(--rain);height:8px"></i>비</span>
+        <span><i class="legend-line" style="border-color:var(--ice)"></i>기온선</span>
+        <span><i class="legend-line dashed" style="border-color:var(--humid)"></i>이슬점선</span>
+        <span><i style="background:var(--lv1);height:10px"></i>기온 0℃ 이하</span>
+        <span><i style="background:var(--lv2);height:10px"></i>결빙 주의 시간대</span>
+        <span><i style="background:var(--lv3);height:10px"></i>결빙 위험 시간대</span>
+        <span><i style="background:var(--rain);height:8px"></i>비(막대: 시간당 강수량 mm)</span>
         <span><i style="background:var(--snow);height:8px"></i>눈</span>
         <span><i style="background:var(--mix);height:8px"></i>비/눈</span>
         <span><i style="background:var(--lv3);height:2px"></i>결빙 예상 시각</span>
         <span>빗금: 실황(지난 시간)</span>
       </div>`}
-      <div class="chartwrap">${stale ? '<p class="note">자료를 받으면 그래프가 표시됩니다.</p>' : chart(j, liveObs)}</div>
     </section>
     <details class="${dim.trim()}">
       <summary>시간별 자료 보기${badge}</summary>
       <div class="scroll-hint">→ 밀어서 보기</div>
-      <div class="table-scroll"><table><thead><tr><th>시각</th><th>기온℃</th><th>기온−이슬점(℃, 작을수록 습함)</th><th>습도%</th><th>강수</th><th>강수량mm</th><th>풍속m/s</th><th>하늘</th><th>자료</th></tr></thead>
-      <tbody>${j.hours.map(h=>`<tr class="${h.T<=0?"frz":""} ${(h.pty||h.pty_unknown)?"pr":""}">
-        <td>${h.dt.slice(5)}</td><td>${h.T}</td><td>${h.Td==null?"-":h.Td}</td><td>${h.RH==null?"-":h.RH}</td><td>${h.pty_unknown?("강수(형태 미상·사상AWS)"+(h.possible_snow?" · 눈 가능성":"")):(h.pty_name||"-")}</td>
-        <td>${h.pcp||"-"}</td><td>${h.wsd==null?"-":h.wsd.toFixed(1)}</td><td>${h.sky_name||"-"}</td><td>${h.src}</td></tr>`).join("")}</tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th>시각</th><th>기온℃</th><th>습도차</th><th>습도%</th><th>강수</th><th>풍속m/s</th><th>하늘</th><th>자료</th></tr></thead>
+      <tbody>${j.hours.map(h=>{
+        const precipText = h.pty_unknown ? ("강수형태 미상"+(h.possible_snow?"·눈 가능성":"")) : (h.pty_name||"-");
+        const precip = h.pty || h.pty_unknown ? `${precipText}${h.pcp?" "+h.pcp+"mm":""}` : "-";
+        return `<tr class="${h.T<=0?"frz":""} ${(h.pty||h.pty_unknown)?"pr":""}">
+        <td>${h.dt.slice(5)}</td><td>${h.T}</td><td>${h.Td==null?"-":h.Td}</td><td>${h.RH==null?"-":h.RH}</td><td>${precip}</td>
+        <td>${h.wsd==null?"-":h.wsd.toFixed(1)}</td><td>${h.sky_name||"-"}</td><td>${h.src}</td></tr>`;}).join("")}</tbody></table></div>
+      <p class="note">습도차 = 기온−이슬점(℃) — 작을수록 공기가 습함. 강수량(mm)은 "강수" 칸에 함께 표시.</p>
     </details>
     <details class="note-collapse">
       <summary>판정 기준 안내 ▸</summary>
@@ -1334,7 +1307,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
         북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
         김해공항은 AMOS(공항 자체 활주로 노면온도 관측)에 포함되지 않아, 실제 활주로 노면온도 자료는 아직 없습니다 — 공항 실측·지면온도는 모두 판정에 쓰이지 않는 참고·검증용입니다.</p>
     </details>`;
-  if (!stale) { setupRadarAnimation(j); setupHourStrip(); setupObsDiff(); }
+  if (!stale) { setupRadarAnimation(j); setupChartInteraction(j); setupObsDiff(); }
 }
 
 /* "YYYY-MM-DD" -> 동절기 라벨("2026-27") — scripts/icing-notify.js의 winterSeasonLabel()과 같은 규칙
@@ -1462,6 +1435,53 @@ async function showLog() {
   }
 }
 
+/* 시간 칸 띠(hstrip)가 하던 "결빙 근접/주의/위험 시간대" 색 구분을 그래프 배경 음영으로
+   옮긴 것 — buildHourStrip()의 분류 규칙과 같은 식(judge()의 level/last_rain_ms만 참조,
+   level/met 자체는 전혀 바꾸지 않는 표시 전용)을 24칸 전체(hs)에 그대로 적용한다. */
+function chartHourClass(h, hMs, j){
+  if (h.T == null) return "none";
+  let cls = h.T <= 0 ? "cold" : "none";
+  if (j.level >= 2 && h.T <= 0) {
+    const precipNow = (h.pty || 0) > 0 || (h.pcp || 0) > 0;
+    const afterRain = j.last_rain_ms != null && hMs > j.last_rain_ms;
+    if (precipNow || afterRain) cls = j.level === 3 ? "danger" : "warn";
+  }
+  return cls;
+}
+/* 그래프를 처음 열었을 때 기본으로 보여줄 시각 — 결빙 예상 시각이 있으면 그 시각,
+   없으면 대상일 새벽(00~09시) 중 기온이 가장 낮은 시각. judge()의 level/met에는
+   전혀 관여하지 않는 표시 전용 선택. */
+function chartDefaultIndex(hs, j){
+  if (!hs.length) return 0;
+  if (j.first_risk_time) {
+    const m = j.first_risk_time.match(/^(\d{2})\/(\d{2}) (\d{2})시$/);
+    if (m) {
+      const idx = hs.findIndex(h => h.dt.slice(5,7)===m[1] && h.dt.slice(8,10)===m[2] && h.dt.slice(11,13)===m[3]);
+      if (idx >= 0) return idx;
+    }
+  }
+  const tp = parseTargetStr(j.target);
+  const mm = icingPad2(tp.mo+1), dd = icingPad2(tp.d);
+  let best = -1, bestT = Infinity;
+  hs.forEach((h,i) => {
+    if (h.dt.slice(5,7) === mm && h.dt.slice(8,10) === dd) {
+      const hh = +h.dt.slice(11,13);
+      if (hh <= 9 && h.T != null && h.T < bestT) { bestT = h.T; best = i; }
+    }
+  });
+  return best >= 0 ? best : Math.floor(hs.length/2);
+}
+/* 그래프 위 정보줄("03시 · 기온 2℃ · 이슬점 1℃ · 비 1.5mm") — 클릭/호버 때마다 다시 부른다. */
+function chartInfoText(hs, i){
+  const h = hs[i];
+  if (!h) return "";
+  const parts = [`${h.dt.slice(11,13)}시`, `기온 ${h.T==null?"-":h.T}℃`, `이슬점 ${h.Td==null?"-":h.Td}℃`];
+  if ((h.pty||0) > 0 || (h.pcp||0) > 0 || h.pty_unknown) {
+    const label = h.pty_unknown ? ("강수 형태 미상" + (h.possible_snow?" · 눈 가능성":"")) : (h.pty_name || "비");
+    parts.push(`${label}${h.pcp?" "+h.pcp+"mm":""}`);
+  }
+  return parts.join(" · ");
+}
 function chart(j, liveObs){
   // 휴대폰(≤480px)은 가로 스크롤 없이 24시간 전체가 한 화면에 들어와야 해서, PC(1100×300,
   // min-width:760px로 가로 스크롤)와는 다른 "휴대폰 전용" viewBox 비율로 따로 그린다
@@ -1484,12 +1504,15 @@ function chart(j, liveObs){
   const vals=hs.flatMap(h=>[h.T,h.Td]).filter(v=>v!=null);
   let lo=Math.min(-3,...vals)-1, hi=Math.max(5,...vals)+1;
   const n=hs.length, x=i=>L+(W-L-R)*(i+0.5)/n, y=v=>T+(H-T-B)*(hi-v)/(hi-lo), bw=(W-L-R)/n;
+  const hMsOf = h => { const m=h.dt.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/); return m?icingKstMs(+m[1],+m[2]-1,+m[3],+m[4],+m[5]):null; };
   const svgStyle = isMobile ? "width:100%" : "width:100%;min-width:760px"; // 모바일은 가로 스크롤 없이 폭에 꽉 맞춤
-  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="${svgStyle}" role="img" aria-label="시간별 기온과 강수">`;
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="${svgStyle}" data-l="${L}" data-r="${R}" data-w="${W}" data-t="${T}" data-b="${B}" data-n="${n}" role="img" aria-label="시간별 기온과 강수(눌러서 시각별 값 보기)">`;
   s+=`<rect x="0" y="0" width="${W}" height="${H}" fill="var(--panel)"/>`;
   s+=`<defs><pattern id="obs" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.35)" stroke-width="2"/></pattern></defs>`;
-  hs.forEach((h,i)=>{ if(h.T<=0) s+=`<rect x="${x(i)-bw/2}" y="${T}" width="${bw}" height="${H-T-B}" fill="var(--frost)"/>`;
+  // 배경 음영 — 예전 시간 칸 띠(hstrip)의 색 구분(결빙 근접·주의·위험)을 그대로 옮김
+  const bandFill = { cold:"var(--frost)", warn:"color-mix(in srgb, var(--lv2) 20%, transparent)", danger:"color-mix(in srgb, var(--lv3) 20%, transparent)" };
+  hs.forEach((h,i)=>{ const cls = chartHourClass(h, hMsOf(h), j); if(cls!=="none") s+=`<rect x="${x(i)-bw/2}" y="${T}" width="${bw}" height="${H-T-B}" fill="${bandFill[cls]}"/>`;
                       if(h.src==="실황") s+=`<rect x="${x(i)-bw/2}" y="${H-B+30}" width="${bw}" height="6" fill="url(#obs)"/>`;});
   for(let v=Math.ceil(lo);v<=hi;v++){ if(v%tempTickStep) continue;
     const isZero = v===0;
@@ -1498,7 +1521,12 @@ function chart(j, liveObs){
   const col={1:"var(--rain)",2:"var(--mix)",3:"var(--snow)",4:"var(--rain)"};
   hs.forEach((h,i)=>{ const ptyEff=h.pty||(h.pty_unknown?1:0); if(ptyEff){ const ph=Math.min(40,10+(h.pcp||0)*8);
     const label=h.pty_unknown?("강수(형태 미상·사상AWS)"+(h.possible_snow?" · 눈 가능성":"")):h.pty_name;
-    s+=`<rect x="${x(i)-bw*0.35}" y="${H-B-ph}" width="${bw*0.7}" height="${ph}" fill="${col[ptyEff]}" opacity="${h.pty_unknown?.5:.85}"><title>${h.dt.slice(5)} ${label} ${h.pcp||""}</title></rect>`;}});
+    s+=`<rect x="${x(i)-bw*0.35}" y="${H-B-ph}" width="${bw*0.7}" height="${ph}" fill="${col[ptyEff]}" opacity="${h.pty_unknown?.5:.85}"><title>${h.dt.slice(5)} ${label} ${h.pcp||""}</title></rect>`;
+    // 막대 위 강수량 숫자 — 칸이 좁은 휴대폰에서는 겹쳐 보여 생략(1번 정보줄에서 대신 확인).
+    if(!isMobile && h.pcp) s+=`<text x="${x(i)}" y="${H-B-ph-4}" font-size="9.5" text-anchor="middle" fill="var(--ink)">${h.pcp}</text>`;
+  }});
+  // 매시간 작은 눈금(짧은 선) — 3시간마다의 큰 숫자 라벨과 별개로, 축에 시간 간격 감을 준다.
+  hs.forEach((h,i)=>{ s+=`<line x1="${x(i)}" x2="${x(i)}" y1="${H-B}" y2="${H-B+4}" stroke="var(--sub)" stroke-width="1" opacity=".6"/>`; });
   const path=k=>hs.map((h,i)=>h[k]==null?null:`${x(i)},${y(h[k])}`).filter(Boolean).join(" L");
   s+=`<path d="M${path("Td")}" fill="none" stroke="var(--humid)" stroke-width="2" stroke-dasharray="3 3"/>`;
   s+=`<path d="M${path("T")}" fill="none" stroke="var(--ice)" stroke-width="3"/>`;
@@ -1507,22 +1535,11 @@ function chart(j, liveObs){
     // 날짜 라벨("12/08")이 "21시" 같은 시각 라벨보다 글자가 많아, 휴대폰의 좁은 칸 간격에서
     // 바로 옆 라벨과 닿는 경우가 있어(실측으로 확인) 날짜 라벨만 살짝 작게 그린다.
     if(hr%hourStep===0) s+=`<text x="${x(i)}" y="${H-B+18}" font-size="${hr===0&&isMobile?axisFs-3:axisFs}" text-anchor="middle" fill="${hr===0?"var(--ink)":"var(--sub)"}" font-weight="${hr===0?700:400}">${hr===0?h.dt.slice(5,10).replace("-","/"):hr+"시"}</text>`;});
-  // 끝 이름표(기온·이슬점·지면)와 일출·결빙 예상 세로선 라벨을 한 군(endLabels)에 모아
-  // 전부 같은 규칙으로 겹침을 없앤다(아래 placeLabelsNoOverlap). 전엔 일출·결빙 예상
-  // 라벨이 이 겹침 방지에서 빠져 있어서, 끝 라벨과 자리가 겹치면(예: 일출이 마지막 시간
-  // 근처일 때) 글자가 서로 겹쳐 보이는 문제가 있었다.
+  // 끝 이름표(지면)와 일출·06시·결빙 예상 세로선 라벨을 한 군(endLabels)에 모아
+  // 전부 같은 규칙으로 겹침을 없앤다(아래). 기온·이슬점 끝 이름표는 선을 가리는 문제가
+  // 있어 없애고 범례로 대신한다(render()의 legend 참고).
   const endLabels = [];
-  const lastTIdx = hs.map(h=>h.T).reduce((li,v,i)=>v!=null?i:li,-1);
-  const lastTdIdx = hs.map(h=>h.Td).reduce((li,v,i)=>v!=null?i:li,-1);
   const endFs = axisFs + 0.5;
-  if(lastTIdx>=0){ const near = lastTIdx > n*0.82;
-    endLabels.push({x:x(lastTIdx)+(near?-6:8), y:y(hs[lastTIdx].T)-6, anchor:near?"end":"start", weight:700, fill:"var(--ice)", text:`기온 ${hs[lastTIdx].T}℃`, fontSize:endFs});}
-  if(lastTdIdx>=0){ const near = lastTdIdx > n*0.82;
-    // 선과 겹치지 않게: 바로 앞 구간 기울기를 보고, 선이 끝에서 올라가는 중이면 점 아래쪽에,
-    // 내려가는 중이면 위쪽에 이름표를 둬 선이 지나가는 방향의 반대편에 놓이게 한다.
-    const prevTd = lastTdIdx > 0 ? hs[lastTdIdx-1].Td : null;
-    const risingIntoEnd = prevTd != null && hs[lastTdIdx].Td > prevTd;
-    endLabels.push({x:x(lastTdIdx)+(near?-6:8), y:y(hs[lastTdIdx].Td)+(risingIntoEnd?-10:20), anchor:near?"end":"start", weight:400, fill:"var(--humid)", text:"이슬점", fontSize:endFs});}
   // [3] 공항 실측(METAR) 흰 점 + 북부산 지면(노면)온도 주황 점선 — 판정선(예보)과는 다른 출처임을
   // 색으로 구분해 겹쳐 보여준다. liveObs가 없거나(실패) 그 시각 값이 없으면 조용히 생략된다.
   if (liveObs) {
@@ -1562,6 +1579,16 @@ function chart(j, liveObs){
         endLabels.push({x:fx+(fNear?-4:4), y:H-B-6, anchor:fNear?"end":"start", weight:400, fill:"var(--lv3)", text:`결빙 예상 ${m[3]}:${m[4]}`, fontSize:riskFs});}
     }
   }
+  // 06시(보행 시작) — 일출(노랑)·결빙 예상(빨강)과 색을 구분해 흰색 실선으로
+  {
+    const tp = parseTargetStr(j.target);
+    const mm06 = icingPad2(tp.mo+1), dd06 = icingPad2(tp.d);
+    const i06 = hs.findIndex(h=>h.dt.slice(5,7)===mm06&&h.dt.slice(8,10)===dd06&&h.dt.slice(11,13)==="06");
+    if(i06>=0){ const x06=x(i06)-bw/2;
+      const near06 = i06 > n*0.82;
+      s+=`<line x1="${x06}" x2="${x06}" y1="${T}" y2="${H-B}" stroke="#fff" stroke-width="1.5"/>`;
+      endLabels.push({x:x06+(near06?-4:4), y:T+13, anchor:near06?"end":"start", weight:400, fill:"#fff", text:"06 보행 시작", fontSize:sunriseFs});}
+  }
   // 라벨 겹침 방지 — 가로로 겹치는 범위(글자폭 추정)일 때만 세로로 최소 간격만큼 밀어낸다
   // (가로로 떨어져 있으면 그대로 둠 — 모든 라벨을 무조건 한 줄씩 쌓지 않음).
   const placed = [];
@@ -1583,7 +1610,34 @@ function chart(j, liveObs){
   endLabels.forEach(lb=>{
     s += `<text x="${lb.x}" y="${lb.y}" font-size="${lb.fontSize}" font-weight="${lb.weight}" text-anchor="${lb.anchor}" fill="${lb.fill}">${lb.text}</text>`;
   });
+  // 클릭(휴대폰)·호버(PC) 때 그 시각을 가리키는 세로 표시선 — 처음엔 chartDefaultIndex()
+  // 위치에 둔다. 칸마다 투명 히트 영역(chart-hit)을 깔아 setupChartInteraction()이 어느
+  // 칸을 눌렀는지 읽는다(judge() 결과를 전혀 바꾸지 않는 순수 표시용 상호작용).
+  const defaultIdx = chartDefaultIndex(hs, j);
+  s += `<line id="chart-cursor" x1="${x(defaultIdx)}" x2="${x(defaultIdx)}" y1="${T}" y2="${H-B}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="3 2" opacity=".85"/>`;
+  hs.forEach((h,i)=>{ s += `<rect class="chart-hit" data-i="${i}" x="${x(i)-bw/2}" y="${T}" width="${bw}" height="${H-T-B}" fill="transparent" style="cursor:pointer"/>`; });
   return s+"</svg>";
+}
+function setupChartInteraction(j){
+  const svg = document.querySelector(".chartwrap svg");
+  const info = document.getElementById("chart-info");
+  if (!svg || !info) return;
+  const hs = j.hours || [];
+  const W = +svg.dataset.w, L = +svg.dataset.l, R = +svg.dataset.r, n = +svg.dataset.n;
+  const cursor = svg.querySelector("#chart-cursor");
+  function indexFromEvent(e){
+    const rect = svg.getBoundingClientRect();
+    const scale = rect.width / W;
+    const relX = (e.clientX - rect.left) / scale;
+    const frac = (relX - L) / (W - L - R);
+    return Math.min(n-1, Math.max(0, Math.floor(frac*n)));
+  }
+  function select(i){
+    if (cursor) { const cx = L + (W-L-R)*(i+0.5)/n; cursor.setAttribute("x1", cx); cursor.setAttribute("x2", cx); }
+    info.textContent = chartInfoText(hs, i);
+  }
+  svg.addEventListener("click", e => { if (e.target.classList.contains("chart-hit")) select(indexFromEvent(e)); });
+  svg.addEventListener("mousemove", e => { if (e.target.classList.contains("chart-hit")) select(indexFromEvent(e)); });
 }
 
 /* ===================== [점검 결과 입력] — 구글 Apps Script 웹 앱에 저장(판정 로직과 무관) =====================
