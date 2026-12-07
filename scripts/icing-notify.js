@@ -641,6 +641,9 @@ async function collectLiveObs(nowMs, icing) {
    "전" 단계에서 원본 캐시 객체(obs-cache 파일 형식 그대로)를 보강할 뿐이다. */
 async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey) {
   if (!apiHubKey) return cache;
+  const startedAt = Date.now();
+  const BUDGET_MS = 30000; // 판정(icingRunJudge)보다 먼저 실행되므로, collectLiveObs와 같은
+  // 이유로 전체 시간 예산을 둬 느린 서버 때문에 판정·발송이 늦어지지 않게 한다.
   const H = 3600000;
   const d0 = icing.icingTargetToMs(target);
   const winStart = d0 - 48 * H;
@@ -648,9 +651,15 @@ async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey
   const MAX_FILL = 10; // 비정상적으로 캐시가 많이 비어도 실행당 과도한 조회를 막는 안전장치
   const pad2 = n => String(n).padStart(2, '0');
   let filled = 0;
+  let stoppedEarly = false;
   for (let ms = Math.ceil(winStart / H) * H; ms < winEnd && filled < MAX_FILL; ms += H) {
     const key = String(ms);
     if (cache[key]) continue;
+    if (Date.now() - startedAt > BUDGET_MS) {
+      console.log('실황 캐시 보강: 시간 예산(30초) 초과 — 남은 보강은 다음 실행으로 넘김');
+      stoppedEarly = true;
+      break;
+    }
     try {
       const p = icing.icingKstDateParts(ms);
       const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
@@ -665,10 +674,16 @@ async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey
       };
       filled += 1;
     } catch (e) {
-      // 이 시각은 결측으로 남겨둔다 — icingCollectHours가 기존처럼 기상청(96,76)으로 재조회 시도
+      if (isTransientFetchFailure(e)) {
+        console.log(`실황 캐시 보강: 5xx·시간초과(${e.message}) — 이번 실행 나머지는 건너뜀`);
+        stoppedEarly = true;
+        break;
+      }
+      // 그 외 실패(해당 시각 자료 자체가 없음 등)는 결측으로 남겨둔다 — icingCollectHours가
+      // 기존처럼 기상청(96,76)으로 재조회 시도
     }
   }
-  if (filled) console.log(`실황 캐시 보강: 사상 AWS로 ${filled}시간 메움`);
+  console.log(`실황 캐시 보강: 사상 AWS로 ${filled}시간 메움 (${((Date.now() - startedAt) / 1000).toFixed(1)}초)${stoppedEarly ? ' — 중단됨' : ''}`);
   return cache;
 }
 
@@ -702,7 +717,7 @@ async function runPreflightTests(kakaoRestKey, kakaoClientSecret, kakaoRefreshTo
       console.log(`사전 검증(${label}): 통과`);
     } catch (e) {
       console.log(`사전 검증(${label}): 실패`);
-      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `${label} 실패`, nowDisplay);
+      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '사전검증 실패', `${label} 실패`, nowDisplay);
       fail(`${label} 실패 — 발송하지 않고 종료합니다.`);
     }
   }
@@ -1104,10 +1119,13 @@ function loadSeasonLog(targetIso) {
   }
 }
 
-/* 같은 시(hour)에 이미 실행된 기록이 있으면 중복 실행 — nowDisplay: "YYYY-MM-DD HH:MM" */
+/* 같은 시(hour)에 이미 실행된 기록이 있으면 중복 실행 — nowDisplay: "YYYY-MM-DD HH:MM".
+   수동(is_manual) 기록과 조회 실패 기록(level null, appendFetchFailureLog)은 세지 않는다 —
+   그래야 수동 시험이 그 시의 정기 판정을 막지 않고, 조회 실패 뒤 같은 시 보조 실행이
+   재시도할 수 있다. */
 function alreadyRanThisHour(log, nowDisplay) {
   const hourKey = nowDisplay.slice(0, 13); // "YYYY-MM-DD HH"
-  return log.some(e => (e.executed_at || '').slice(0, 13) === hourKey);
+  return log.some(e => !e.is_manual && e.level != null && (e.executed_at || '').slice(0, 13) === hourKey);
 }
 
 /* 오늘(대상일) 실제로 알림을 보낸 기록 중 최고 단계 — 수동 테스트 발송은 집계에서 뺀다(통계 오염 방지) */
@@ -1455,21 +1473,25 @@ function anomalyLogFile(todayIso) {
   return path.join(LOG_DIR, `${winterSeasonLabel(todayIso)}.json`);
 }
 
-function anomalyAlreadySentToday(todayIso) {
+/* 하루 1통 제한을 "사유 종류별 하루 1통"으로 나눈다 — category는 아래 고정 7종 중 하나
+   ('기상청 조회 실패' | '카카오 발송 실패' | '친구 발송 일부 실패' | '실행 공백' |
+   '실측 수집 연속 실패' | '사전검증 실패' | '기록 push 실패'). 종류가 다르면 서로를 막지
+   않는다 — 특히 '기상청 조회 실패'는 같은 날 다른 종류가 이미 나갔어도 반드시 나가야 한다. */
+function anomalyAlreadySentToday(todayIso, category) {
   try {
     const log = JSON.parse(fs.readFileSync(anomalyLogFile(todayIso), 'utf8'));
-    return log.some(e => e.anomaly && (e.executed_at || '').slice(0, 10) === todayIso);
+    return log.some(e => e.anomaly && e.anomaly_category === category && (e.executed_at || '').slice(0, 10) === todayIso);
   } catch (e) {
     return false;
   }
 }
 
-function appendAnomalyMark(todayIso, reason, nowDisplay) {
+function appendAnomalyMark(todayIso, category, reason, nowDisplay) {
   const file = anomalyLogFile(todayIso);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
   try { log = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log = []; }
-  log.push({ executed_at: nowDisplay, anomaly: true, reason, sent: true });
+  log.push({ executed_at: nowDisplay, anomaly: true, anomaly_category: category, reason, sent: true });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
 
@@ -1478,7 +1500,10 @@ function appendAnomalyMark(todayIso, reason, nowDisplay) {
 function detectExecutionGap(log, nowMs, kstHour) {
   const inWindow = kstHour >= 16 || kstHour < 5;
   if (!inWindow || !log.length) return null;
-  const last = log[log.length - 1];
+  // 수동(is_manual) 기록은 빼고 판단 — 수동 시험 실행이 "정기 실행이 있었다"로 잘못 보이면 안 됨.
+  const autoLog = log.filter(e => !e.is_manual);
+  if (!autoLog.length) return null;
+  const last = autoLog[autoLog.length - 1];
   const m = (last.executed_at || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
   if (!m) return null;
   const lastHour = Number(m[4]);
@@ -1492,18 +1517,18 @@ function detectExecutionGap(log, nowMs, kstHour) {
   return null;
 }
 
-async function sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, reason, nowDisplay) {
+async function sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, category, reason, nowDisplay) {
   const todayIso = nowDisplay.slice(0, 10);
-  if (anomalyAlreadySentToday(todayIso)) {
-    console.log(`이상 알림: 오늘 이미 보냄 — 생략(${reason})`);
+  if (anomalyAlreadySentToday(todayIso, category)) {
+    console.log(`이상 알림: 오늘 이미 보냄(${category}) — 생략(${reason})`);
     return;
   }
   const text = `[결빙알림] 자동 판정 지연·오류 발생(${reason}), 결빙예측 페이지에서 직접 확인 필요`;
   try {
     const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     await sendKakaoMemo(accessToken, text, '결빙예측 페이지');
-    appendAnomalyMark(todayIso, reason, nowDisplay);
-    console.log(`이상 알림 발송: 성공(${reason})`);
+    appendAnomalyMark(todayIso, category, reason, nowDisplay);
+    console.log(`이상 알림 발송: 성공(${category}: ${reason})`);
   } catch (e) {
     console.log(`이상 알림 발송 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
   }
@@ -1525,7 +1550,9 @@ async function sendAnomalyAlertCli(reason) {
     console.log('이상 알림(CLI): 카카오 시크릿 없음 — 생략');
     return;
   }
-  await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, reason, kstNowDisplay());
+  // 이 진입점은 지금 워크플로에서 reason='기록 push 실패' 한 가지로만 불리므로,
+  // category(사유 종류별 하루 1통 구분 키)도 그 값을 그대로 쓴다.
+  await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, reason, reason, kstNowDisplay());
 }
 
 /* ===================== 9-2. API 키 만료 사전 알림 — 과장님에게만 =====================
@@ -1622,7 +1649,7 @@ async function collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRes
   }
   const liveObsFail = liveObsFailureNote(nowMs);
   if (liveObsFail) {
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, liveObsFail, nowDisplay);
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '실측 수집 연속 실패', liveObsFail, nowDisplay);
   }
 }
 
@@ -1735,7 +1762,7 @@ async function main() {
   // 2) 실행 공백 감지 — 감시 시간대(16:30~04:30) 안에서 직전 실행과 2시간 넘게 비면 이상 알림
   const gapReason = detectExecutionGap(seasonLog, nowMs, kstHour);
   if (gapReason) {
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, gapReason, nowDisplay);
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '실행 공백', gapReason, nowDisplay);
   }
 
   // 3) 실황 캐시 파일 → 인메모리 localStorage 시드(매시간 실행 간 기상청 재조회를 "새로 지난 시간"만으로 줄임)
@@ -1756,7 +1783,7 @@ async function main() {
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', nowDisplay);
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
     try {
       saveObsCacheFile(pruneObsCache(JSON.parse(icing.__store.icing_obs_cache || '{}'), nowMs));
     } catch (e2) { /* 캐시 저장 실패는 치명적이지 않음 */ }
@@ -1780,7 +1807,7 @@ async function main() {
       : `핵심 구간 ${criticalMissing}시간 누락`;
     console.log(`판정 단계: (기상청 조회 실패 — ${reason})`);
     appendFetchFailureLog(targetIso, reason, nowDisplay);
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', nowDisplay);
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
     // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
     // 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
     await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
@@ -1799,9 +1826,13 @@ async function main() {
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
   const prior = lastAlertEntry(seasonLog, targetIso);
 
+  // 관심(1)은 자동 실행에서 발송 대상이 아니다 — initial·escalate 둘 다 level>=2를 요구한다.
+  // (이전 코드는 else if(res.level > maxAlerted)를 level>=2 조건 없이 걸어둬서, 관심(1)·
+  // maxAlerted=0일 때도 "상향(escalate)"으로 걸려 "[정상]→[관심] 상향 / 조치: 해제"처럼
+  // 모순된 메시지가 나갔다.)
   let kind = null;
-  if (res.level >= 2 && maxAlerted === 0) kind = 'initial';
-  else if (res.level > maxAlerted) kind = 'escalate';
+  if (res.level >= 2 && maxAlerted < 2) kind = 'initial';
+  else if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) kind = 'escalate';
   else if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted) kind = 'cleanup';
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
@@ -1850,7 +1881,7 @@ async function main() {
     // 다른 실패 경로(조회 실패 등)와 같은 순서로 — 이상 알림을 가장 먼저 보내고(sendAnomalyAlert는
     // 내부에서 실패를 삼키는 최선 노력 함수라 이게 실패해도 아래 수집·기록은 그대로 진행됨),
     // 그 다음 수집 → 6시간 확인(collectReferenceData 안에서) → 시험판정 → 기록 순.
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, `카카오 발송 실패: ${e.message}`, nowDisplay);
+    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 발송 실패: ${e.message}`, nowDisplay);
     const refF = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
@@ -1878,7 +1909,7 @@ async function main() {
     if (totals.failCount > 0) {
       const codes = Array.from(new Set(totals.failCodes)).join(', ');
       await sendAnomalyAlert(
-        kakaoRestKey, kakaoClientSecret, kakaoRefreshToken,
+        kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '친구 발송 일부 실패',
         `친구 발송 일부 실패(${totals.failCount}명, 코드 ${codes})`, nowDisplay,
       );
     }
