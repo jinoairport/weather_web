@@ -47,6 +47,11 @@ async function refreshData() {
     const src = APP_DATA.isReal ? '✓ 기상청' : '⚠ 목업';
     const mockWarnEl = document.getElementById('mock-warning');
     if (mockWarnEl) mockWarnEl.style.display = APP_DATA.isReal ? 'none' : 'block';
+    // 예시(목업) 자료 상태에서는 PDF 출력이 실제 예보가 아닌 화면을 그대로 찍어내므로 막는다.
+    document.querySelectorAll('[onclick="printDoc()"]').forEach(btn => {
+      btn.disabled = !APP_DATA.isReal;
+      btn.title = APP_DATA.isReal ? '' : '예시 자료 상태에서는 출력할 수 없습니다';
+    });
 
     // 초단기예보 실황 정보 상태바 표시
     let ncstStr = '';
@@ -567,17 +572,10 @@ function saveSettings() {
   if (key) CONFIG.API_KEY = key;
   CONFIG.SHOW_DAM = (dam === 'show');
 
-  // localStorage 저장
+  // localStorage 저장 — 이 사이트는 GitHub Pages 정적 호스팅만으로 서비스되고 /config를
+  // 받을 백엔드 서버가 없어서, 항상 404로 끝나던 /config POST(옛 로컬 서버 연동 시도)를 없앴다.
   if (key) localStorage.setItem('kma_api_key', key);
   localStorage.setItem('show_dam', dam);
-
-  // 서버에 저장: saved_config.json + apikey.js 파일 자체 업데이트
-  const payload = JSON.stringify({ api_key: key || CONFIG.API_KEY, show_dam: dam !== 'hide' });
-  fetch('/config', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: payload,
-  }).catch(() => {});
 
   toggleSettings();
   refreshData();

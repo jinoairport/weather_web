@@ -226,9 +226,11 @@ tr.pr td{color:var(--rain);font-weight:600}
 @media (max-width:820px){.verdict{grid-template-columns:1fr;gap:14px}.level .name{font-size:44px}
   header,main{padding-left:16px;padding-right:16px}
   .scroll-hint{display:block}}
-@media (max-width:480px){
-  .chartwrap svg{min-width:0 !important;width:100%}
-}
+/* 예전엔 휴대폰(≤480px)에서 svg min-width를 0으로 없애 가로 스크롤 없이 폭에 꽉 맞게
+   줄였는데, 그러면 viewBox 비율 때문에 높이·글자 크기도 폭과 같은 비율로 같이 줄어버려
+   (실측: 390px 화면에서 그래프 높이 110px·축 글자 5px까지 작아짐) 390px 화면 기준
+   "그래프 높이 200px 이상·축 글자 10px 이상" 기준에 못 미쳤다. 데스크톱과 같은 min-width를
+   유지해 휴대폰에서도 시간별 표(.table-scroll)처럼 가로로 밀어서 보게 바꾼다. */
 /* [5] 하단 메뉴를 가리는 휴대폰 브라우저/기기 자체의 플로팅 버튼(앱 내 오버레이 등 — 이
    사이트 코드에는 없는 외부 UI)을 피하려고, 하단 메뉴에 여유 공간과 세이프에어리어를 둔다 */
 .site-nav{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
@@ -718,7 +720,7 @@ async function computeDayStrip(){
     // eslint-disable-next-line no-await-in-loop
     const hours = await icingCollectHours(t, data.hourlyRows || []);
     const res = icingJudge(hours, t);
-    out.push({ offset: off, target: res.target, level: res.level, level_name: res.level_name });
+    out.push({ offset: off, target: res.target, level: res.level, level_name: res.level_name, is_real: !!data.isReal });
   }
   return out;
 }
@@ -729,11 +731,17 @@ function renderDayStrip(days){
   days.forEach(d => {
     const btn = document.querySelector(`#ctrl button[data-off="${d.offset}"]`);
     if (!btn) return;
-    const c = LV_COLOR[d.level];
     let badge = btn.querySelector(".tab-badge");
     if (!badge) { badge = document.createElement("span"); badge.className = "tab-badge"; btn.appendChild(badge); }
-    badge.style.color = c;
-    badge.textContent = d.level_name;
+    // 기상청 조회 실패(목업)로 계산된 단계는 "정상"처럼 보이면 안 됨 — 색은 회색, 글자는
+    // "확인 불가"로 바꿔 실제 판정이 아님을 분명히 한다(판정 로직 자체는 그대로 둠).
+    if (!d.is_real) {
+      badge.style.color = "var(--sub)";
+      badge.textContent = "확인 불가";
+    } else {
+      badge.style.color = LV_COLOR[d.level];
+      badge.textContent = d.level_name;
+    }
   });
 }
 
@@ -1258,7 +1266,8 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
         <span><i style="background:var(--lv3);height:2px"></i>결빙 예상 시각</span>
         <span>빗금: 실황(지난 시간)</span>
       </div>
-      <div class="chartwrap">${chart(j, liveObs)}</div>
+      ${stale ? "" : '<div class="scroll-hint">→ 밀어서 보기</div>'}
+      <div class="chartwrap">${stale ? '<p class="note">자료를 받으면 그래프가 표시됩니다.</p>' : chart(j, liveObs)}</div>
     </section>
     <details class="${dim.trim()}">
       <summary>시간별 자료 보기${badge}</summary>
@@ -1277,7 +1286,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
         북부산 ASOS 지면온도는 흙·잔디 표면 온도로, 포장 노면 온도와 다를 수 있습니다.
         김해공항은 AMOS(공항 자체 활주로 노면온도 관측)에 포함되지 않아, 실제 활주로 노면온도 자료는 아직 없습니다 — 공항 실측·지면온도는 모두 판정에 쓰이지 않는 참고·검증용입니다.</p>
     </details>`;
-  if (!stale) { setupRadarAnimation(j); setupHourStrip(); setupObsDiff(); }
+  if (!stale) { setupRadarAnimation(j); setupHourStrip(); setupObsDiff(); scrollChartToRisk(j); }
 }
 
 /* "YYYY-MM-DD" -> 동절기 라벨("2026-27") — scripts/icing-notify.js의 winterSeasonLabel()과 같은 규칙
@@ -1405,12 +1414,52 @@ async function showLog() {
   }
 }
 
+/* 휴대폰(가로 스크롤 그래프)에서 열자마자 왼쪽 끝(전날 12시)이 아니라 새벽 구간이 보이게
+   하는 자동 스크롤 — judge()의 level/checks에는 전혀 관여하지 않는 순수 표시용. j.hours는
+   항상 "전날 12시~당일 12시"(24칸)이므로, 칸의 "YYYY-MM-DD HH:MM" 문자열에서 월/일/시만
+   비교해 찾는다(연도를 안 보는 건 causeHourFromMdH와 같은 이유 — 이 24시간 창 안에서는
+   월/일/시만으로 칸이 유일하게 정해짐). */
+function chartScrollCenterIndex(j){
+  const hs = j.hours || [];
+  if (!hs.length) return null;
+  const findHour = (mm, dd, hh) => hs.findIndex(h => h.dt.slice(5,7)===mm && h.dt.slice(8,10)===dd && h.dt.slice(11,13)===hh);
+  if (j.first_risk_time) {
+    const m = j.first_risk_time.match(/^(\d{2})\/(\d{2}) (\d{2})시$/);
+    if (m) {
+      const idx = findHour(m[1], m[2], m[3]);
+      if (idx >= 0) return idx;
+    }
+  }
+  // 결빙 예상 시각이 없으면(정상·관심 등) 당일 03~06시 구간 가운데를 기본으로 보여준다.
+  const tp = parseTargetStr(j.target);
+  const mm = icingPad2(tp.mo+1), dd = icingPad2(tp.d);
+  const idx03 = findHour(mm, dd, "03"), idx06 = findHour(mm, dd, "06");
+  if (idx03 >= 0 && idx06 >= 0) return (idx03 + idx06) / 2;
+  return idx03 >= 0 ? idx03 : (idx06 >= 0 ? idx06 : null);
+}
+function scrollChartToRisk(j){
+  if (window.innerWidth > 480) return; // 데스크톱(가로 스크롤 없음)은 그대로 둠
+  const wrap = document.querySelector(".chartwrap");
+  const svg = wrap && wrap.querySelector("svg");
+  if (!wrap || !svg) return;
+  const idx = chartScrollCenterIndex(j);
+  const n = (j.hours || []).length;
+  if (idx == null || !n) return;
+  const W = 1100, L = 44, R = 14; // chart()의 W/L/R과 반드시 같은 값(칸 위치 계산식 공유)
+  const xViewBox = L + (W - L - R) * (idx + 0.5) / n;
+  const svgWidth = svg.getBoundingClientRect().width;
+  const xPx = xViewBox * (svgWidth / W);
+  wrap.scrollLeft = Math.max(0, xPx - wrap.clientWidth / 2);
+}
+
 function chart(j, liveObs){
   // 휴대폰(≤480px)에서는 높이·여백·글자를 키우고 시간축 눈금 수를 줄인다(겹침 방지) —
   // 세로가 길어진 만큼 가로 스크롤(.chartwrap)로 보는 건 그대로다.
   const isMobile = window.innerWidth <= 480;
+  const isNarrowPhone = window.innerWidth <= 430; // 휴대폰 폭(≤430px) — 기온 눈금 간격을 더 넓게
   const W=1100, H=isMobile?380:300, L=44, R=14, T=16, B=isMobile?66:58, hs=j.hours;
-  const axisFs = isMobile?13.5:12, hourStep = isMobile?6:3;
+  const axisFs = isMobile?16:12, hourStep = isMobile?6:3; // 모바일은 min-width 유지로 화면 글자도 함께 줄어, 10px 이상 남게 더 키움
+  const tempTickStep = isNarrowPhone ? 5 : 2; // 기온 눈금 간격(℃) — 휴대폰은 4~5℃, 그 외엔 기존 2℃
   if(!hs.length) return "<p>표시할 자료가 없습니다.</p>";
   const vals=hs.flatMap(h=>[h.T,h.Td]).filter(v=>v!=null);
   let lo=Math.min(-3,...vals)-1, hi=Math.max(5,...vals)+1;
@@ -1421,7 +1470,7 @@ function chart(j, liveObs){
       <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,.35)" stroke-width="2"/></pattern></defs>`;
   hs.forEach((h,i)=>{ if(h.T<=0) s+=`<rect x="${x(i)-bw/2}" y="${T}" width="${bw}" height="${H-T-B}" fill="var(--frost)"/>`;
                       if(h.src==="실황") s+=`<rect x="${x(i)-bw/2}" y="${H-B+30}" width="${bw}" height="6" fill="url(#obs)"/>`;});
-  for(let v=Math.ceil(lo);v<=hi;v++){ if(v%2) continue;
+  for(let v=Math.ceil(lo);v<=hi;v++){ if(v%tempTickStep) continue;
     const isZero = v===0;
     s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${isZero?"#fff":"rgba(255,255,255,.10)"}" stroke-width="${isZero?1.5:1}" ${isZero?'stroke-dasharray="7 5"':""}/>
         <text x="${L-6}" y="${y(v)+4}" font-size="${axisFs}" text-anchor="end" fill="${isZero?"#fff":"var(--sub)"}">${v}℃</text>`;}
