@@ -73,13 +73,13 @@ jobs:
       # 안전장치 — 이 값 하나로 코드가 맞고 틀리고가 갈리면 안 되므로 실제 수정은 코드 쪽에 있다.
       TZ: Asia/Seoul
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: 수동/자동·수집모드 판별 (schedule·Apps Script 호출 = 자동, 사람이 Run workflow = 수동 테스트)
         id: ctx
