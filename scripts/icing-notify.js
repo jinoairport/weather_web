@@ -462,6 +462,17 @@ async function fetchRkpkMetarIem() {
   };
 }
 
+/* API허브 ASOS/AWS 결측 표시(-9/-99/-999) → null. 응답이 "-99"뿐 아니라 "-99.0"처럼 소수점이
+   붙어 오는 경우도 있어(2026-12-06 21:00 사상 AWS 풍속 WS:-99가 그대로 저장된 사고로 확인됨),
+   문자열을 먼저 그대로 비교하지 않고 숫자로 바꾼 뒤 결측값과 같은지 비교한다. */
+function kmaMissingToNull(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const f = parseFloat(v);
+  if (!Number.isFinite(f)) return null;
+  if (f === -9 || f === -99 || f === -999) return null;
+  return f;
+}
+
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
    icing은 loadIcingModule()이 돌려주는 js/icing.js 모듈 — KST 시각 계산을 그대로 재사용. */
 async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
@@ -474,8 +485,10 @@ async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
   const arr = await res.json().catch(() => null);
   const row = Array.isArray(arr) ? arr[0] : null;
   if (!row) throw new Error('API허브 ASOS 응답 비어있음');
-  const num = v => (v === undefined || v === null || v === '-9' || v === '-99') ? null : parseFloat(v);
-  return { TS: num(row.TS), TA: num(row.TA), obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` };
+  return {
+    TS: kmaMissingToNull(row.TS), TA: kmaMissingToNull(row.TA),
+    obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00`,
+  };
 }
 
 /* 사상(904) AWS 시간자료(API허브 awsh.php) — 컬럼: YYMMDDHHMI STN TA WD WS RN_DAY RN_HR1 HM PA PS
@@ -490,8 +503,10 @@ async function fetchAwsHourly(apiHubKey, stn, tm) {
   const line = text.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#')).pop();
   if (!line) throw new Error('API허브 AWS 응답 비어있음');
   const p = line.split(/\s+/);
-  const num = v => (v === undefined || v === '-9' || v === '-99' || v === '-999') ? null : parseFloat(v);
-  return { TA: num(p[2]), WS: num(p[4]), RN_HR1: num(p[6]), HM: num(p[7]) };
+  return {
+    TA: kmaMissingToNull(p[2]), WS: kmaMissingToNull(p[4]),
+    RN_HR1: kmaMissingToNull(p[6]), HM: kmaMissingToNull(p[7]),
+  };
 }
 
 /* 판정과 완전히 분리된 참고자료 수집 — 여기서 어떤 예외가 나도 호출부(main)에는 전파하지 않는다
@@ -523,15 +538,41 @@ async function collectLiveObs(nowMs, icing) {
     console.log(`실측 수집: 북부산 지면온도 실패(${e3.message})`);
   }
 
-  try {
-    const p = icing.icingKstDateParts(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
-    const pad2 = n => String(n).padStart(2, '0');
+  const pad2 = n => String(n).padStart(2, '0');
+  async function fetchAws904For(ms) {
+    const p = icing.icingKstDateParts(ms);
     const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
     const aws = await fetchAwsHourly(apiHubKey, '904', tm);
-    entry.aws904 = Object.assign({ obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` }, aws);
+    return Object.assign({ obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00` }, aws);
+  }
+
+  try {
+    entry.aws904 = await fetchAws904For(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
   } catch (e4) {
     console.log(`실측 수집: 사상 AWS 실패(${e4.message})`);
   }
+
+  // 사상 AWS는 공항 METAR보다 발표가 늦어("1시간 전" 조회 시점에 아직 집계 전인 경우가 많음)
+  // 바로 위 조회가 그 시각 자체에는 거의 매번 비어서 돌아온다. awsh.php는 과거 특정 시각을
+  // 그대로 조회할 수 있으므로, 이미 기록은 됐지만(= 그 시간에 실행은 했지만) 사상 AWS만 못
+  // 받았던 지난 시간을 이번 실행에서 몇 건 더 재시도해 메운다(API 호출 과다 방지로 최대
+  // 6건/실행, 과거 12시간까지만 — 더 지난 시간은 다음 실행에서 계속 재시도됨).
+  const H = 3600000;
+  let backfilled = 0;
+  for (let h = 1; h <= 12 && backfilled < 6; h++) {
+    const pastMs = hourMs - h * H;
+    const pastEntry = obs[String(pastMs)];
+    if (!pastEntry || (pastEntry.aws904 && pastEntry.aws904.TA !== null)) continue;
+    try {
+      const aws904 = await fetchAws904For(pastMs);
+      if (aws904.TA === null) continue; // 아직도 결측 — 다음 실행에서 다시 시도
+      pastEntry.aws904 = aws904;
+      backfilled += 1;
+    } catch (e5) {
+      // 다음 실행에서 다시 시도
+    }
+  }
+  if (backfilled) console.log(`실측 수집: 사상 AWS 과거 결측 ${backfilled}시간 메움`);
 
   obs[String(hourMs)] = entry;
   saveLiveObs(pruneLiveObs(obs, nowMs));

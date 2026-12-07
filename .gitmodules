@@ -1,0 +1,4 @@
+[submodule "dist"]
+	path = dist
+	url = https://github.com/jinoairport/weather_web.git
+	branch = main
