@@ -12,8 +12,10 @@
    판정 단계, 발송 성공/실패 정도만 남기고, 토큰·API 응답 본문·
    좌표·메시지 본문 등 상세값은 어떤 레벨로도 출력하지 않는다.
 
-   더 이상 16:30/21:00 고정 슬롯이 없다 — cron-job.org가 매시간(16:30~04:30, 13회)
-   workflow_dispatch를 부르고(GitHub schedule은 보조), 대상일별 알림 이력은
+   더 이상 16:30/21:00 고정 슬롯이 없다 — 구글 Apps Script가 매시간(16~04시는
+   mode=judge 전체 판정, 05~15시는 mode=collect로 METAR만 수집) 정각이 아닌 임의의
+   분에 workflow_dispatch를 부르고 실패하면 최대 3회 재시도한다(GitHub 자체
+   schedule은 Apps Script가 멈췄을 때의 보조 안전망). 대상일별 알림 이력은
    data/icing-log/{동절기}.json에서, 매시간 실행 간 기상청 실황 재조회를 줄이는
    캐시는 data/obs-cache/rkpk.json에서 이어 쓴다.
 
@@ -1555,8 +1557,9 @@ function appendAnomalyMark(todayIso, category, reason, nowDisplay) {
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
 
-/* 감시 시간대(16:30~04:30) 안에서 직전 실행과 2시간 넘게 공백이 있었는지 — 감시 시간대 밖에서
-   시작하는 하루 첫 실행(예: 04:30 다음 16:30)의 정상적인 ~12시간 공백은 대상에서 제외한다. */
+/* 감시 시간대(16~04시) 안에서 직전 실행과 2시간 넘게 공백이 있었는지 — 감시 시간대 밖에서
+   시작하는 하루 첫 실행(예: 04시대 마지막 실행 다음 16시대 첫 실행)의 정상적인 ~12시간
+   공백은 대상에서 제외한다. */
 function detectExecutionGap(log, nowMs, kstHour) {
   const inWindow = kstHour >= 16 || kstHour < 5;
   if (!inWindow || !log.length) return null;
@@ -1734,8 +1737,9 @@ async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakao
 }
 
 /* ===================== 메인 =====================
-   더 이상 16:30/21:00 슬롯이 없다 — cron-job.org가 매시간(16:30~04:30, 13회)
-   workflow_dispatch를 호출하고(GitHub schedule은 보조), 매 실행이 스스로
+   더 이상 16:30/21:00 슬롯이 없다 — 구글 Apps Script가 매시간(16~04시, 정각이 아닌
+   임의의 분·실패 시 최대 3회 재시도) workflow_dispatch(mode=judge)를 호출하고
+   (GitHub 자체 schedule은 Apps Script가 멈췄을 때의 보조 안전망), 매 실행이 스스로
    "오늘 대상일에 대해 지금 무엇을 보낼지"(초기/상향/정리(21:30)/반복-무발송)를 정한다. */
 async function main() {
   const kmaKey = cleanSecret(process.env.KMA_SERVICE_KEY);
@@ -1795,7 +1799,7 @@ async function main() {
     }
   }
 
-  // 0) 감시 시간대(KST 16:00~05:00) 밖의 자동 실행(schedule·cron-job.org)은 판정·발송·기록 없이 바로 종료.
+  // 0) 감시 시간대(KST 16:00~05:00) 밖의 자동 실행(GitHub schedule 보조 포함)은 판정·발송·기록 없이 바로 종료.
   //    수동 실행(Run workflow)만 시간과 관계없이 동작한다.
   const inMonitorWindow = kstHour >= 16 || kstHour < 5;
   if (!isManual && !inMonitorWindow) {
@@ -1819,7 +1823,7 @@ async function main() {
 
   setStepOutput('ran', 'true');
 
-  // 2) 실행 공백 감지 — 감시 시간대(16:30~04:30) 안에서 직전 실행과 2시간 넘게 비면 이상 알림
+  // 2) 실행 공백 감지 — 감시 시간대(16~04시) 안에서 직전 실행과 2시간 넘게 비면 이상 알림
   const gapReason = detectExecutionGap(seasonLog, nowMs, kstHour);
   if (gapReason) {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '실행 공백', gapReason, nowDisplay);
