@@ -497,9 +497,11 @@ function kmaNonNegOrNull(v) {
 }
 
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
-   icing은 loadIcingModule()이 돌려주는 js/icing.js 모듈 — KST 시각 계산을 그대로 재사용. */
-async function fetchBukbusanGround(apiHubKey, nowMs, icing) {
-  const p = icing.icingKstDateParts(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
+   icing은 loadIcingModule()이 돌려주는 js/icing.js 모듈 — KST 시각 계산을 그대로 재사용.
+   targetMs를 직접 받아(아래 aws904 fetchAws904For와 같은 모양) "지금 기준 1시간 전"(실시간
+   수집)과 "과거 특정 시각"(지난 12시간 빈칸 재조회) 양쪽에 재사용한다. */
+async function fetchBukbusanGround(apiHubKey, targetMs, icing) {
+  const p = icing.icingKstDateParts(targetMs);
   const pad2 = n => String(n).padStart(2, '0');
   const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
   const url = `https://apihub.kma.go.kr/api/typ01/url/kma_sfctm2.php?tm=${tm}&stn=296&disp=1&authKey=${apiHubKey}`;
@@ -552,9 +554,11 @@ async function collectLiveObs(nowMs, icing) {
   const startedAt = Date.now();
   const BUDGET_MS = 60000; // 판정(judge 모드에선 collectLiveObs가 판정·발송보다 먼저 실행됨)이
   // 늦어지거나 timeout-minutes(15분)를 넘기지 않도록, 과거 결측 재조회는 이 시간 안에서만 한다.
-  const hourMs = Math.floor(nowMs / 3600000) * 3600000;
+  const H = 3600000;
+  const hourMs = Math.floor(nowMs / H) * H;
   const obs = loadLiveObs();
-  const entry = obs[String(hourMs)] || {};
+  const entry = obs[String(hourMs)] || {}; // 공항 METAR 전용 — obs_time이 늘 이 칸(수집 실행 시각)과
+  // 실제로 일치해(발표가 빠름) 그대로 둔다.
 
   try {
     entry.metar = await fetchRkpkMetarApiHub(apiHubKey);
@@ -567,10 +571,21 @@ async function collectLiveObs(nowMs, icing) {
     }
   }
 
+  // 북부산 지면온도·사상 AWS 실시간 조회는 둘 다 "1시간 전 정시"(obs_time)를 묻는다 — METAR와
+  // 같은 칸(hourMs)에 저장하면 그 칸의 obs_time이 자료마다 서로 다른 시각을 가리키는 문제가
+  // 생긴다(2026-12-07 조사: 사상 AWS가 실시간 조회(hourMs칸)와 과거 재조회(자기 시각칸) 양쪽에
+  // 겹쳐 저장돼 12/06 21·22시, 12/07 02·03시가 중복됨). 그래서 이 두 자료는 obs_time 그대로인
+  // hourMs - 1시간 칸에 저장한다 — 과거 재조회(아래)가 이미 그렇게(자기 시각 칸에) 쓰고 있으므로
+  // 같은 규칙으로 맞추는 것뿐이다.
+  const groundAwsHourMs = hourMs - H;
+  const groundAwsEntry = obs[String(groundAwsHourMs)] || {};
+
+  let groundRealtimeTransientFail = false;
   try {
-    entry.ground = await fetchBukbusanGround(apiHubKey, nowMs, icing);
+    groundAwsEntry.ground = await fetchBukbusanGround(apiHubKey, nowMs - H, icing); // 발표 지연을 감안해 1시간 전 정시를 조회
   } catch (e3) {
     console.log(`실측 수집: 북부산 지면온도 실패(${e3.message})`);
+    groundRealtimeTransientFail = isTransientFetchFailure(e3);
   }
 
   const pad2 = n => String(n).padStart(2, '0');
@@ -583,7 +598,7 @@ async function collectLiveObs(nowMs, icing) {
 
   let aws904RealtimeTransientFail = false;
   try {
-    entry.aws904 = await fetchAws904For(nowMs - 3600000); // 발표 지연을 감안해 1시간 전 정시를 조회
+    groundAwsEntry.aws904 = await fetchAws904For(nowMs - H); // 발표 지연을 감안해 1시간 전 정시를 조회
   } catch (e4) {
     console.log(`실측 수집: 사상 AWS 실패(${e4.message})`);
     aws904RealtimeTransientFail = isTransientFetchFailure(e4);
@@ -596,7 +611,6 @@ async function collectLiveObs(nowMs, icing) {
   // 6건/실행, 과거 12시간까지만 — 더 지난 시간은 다음 실행에서 계속 재시도됨).
   // 단, 방금 실시간 조회가 5xx·시간초과로 실패했으면(서버 자체가 느린 상황) 과거 재조회도
   // 같은 이유로 또 느리게 실패할 뿐이므로 아예 건너뛴다.
-  const H = 3600000;
   let backfilled = 0;
   if (aws904RealtimeTransientFail) {
     console.log('실측 수집: 사상 AWS 실시간 조회가 5xx·시간초과로 실패 — 이번 실행은 과거 재조회를 하지 않음');
@@ -625,9 +639,42 @@ async function collectLiveObs(nowMs, icing) {
   }
   if (backfilled) console.log(`실측 수집: 사상 AWS 과거 결측 ${backfilled}시간 메움`);
 
+  // 북부산 지면온도(TS)도 사상 AWS와 같은 이유(발표 지연)로 "1시간 전" 실시간 조회가 그 시각에는
+  // 자주 비어 있다 — 과거 12시간 중 최대 6건을 같은 시간 예산 안에서 재조회해 메운다. 같은
+  // BUDGET_MS·startedAt을 공유해 사상 AWS 재조회까지 합쳐 60초를 넘기지 않는다. 방금 실시간
+  // 조회가 5xx·시간초과로 실패했으면(서버가 느린 상황) 역시 과거 재조회를 건너뛴다.
+  let groundBackfilled = 0;
+  if (groundRealtimeTransientFail) {
+    console.log('실측 수집: 북부산 지면온도 실시간 조회가 5xx·시간초과로 실패 — 이번 실행은 과거 재조회를 하지 않음');
+  } else {
+    for (let h = 1; h <= 12 && groundBackfilled < 6; h++) {
+      if (Date.now() - startedAt > BUDGET_MS) {
+        console.log('실측 수집: 시간 예산(60초) 초과 — 남은 북부산 지면온도 과거 재조회는 다음 실행으로 넘김');
+        break;
+      }
+      const pastMs = hourMs - h * H;
+      const pastEntry = obs[String(pastMs)];
+      if (!pastEntry || (pastEntry.ground && pastEntry.ground.TS !== null)) continue;
+      try {
+        const ground = await fetchBukbusanGround(apiHubKey, pastMs, icing);
+        if (ground.TS === null) continue; // 아직도 결측 — 다음 실행에서 다시 시도
+        pastEntry.ground = ground;
+        groundBackfilled += 1;
+      } catch (e6) {
+        if (isTransientFetchFailure(e6)) {
+          console.log(`실측 수집: 북부산 지면온도 과거 재조회 중에도 5xx·시간초과(${e6.message}) — 나머지는 건너뜀`);
+          break;
+        }
+        // 그 외 실패(해당 시각 자료 자체가 없음 등)는 다음 실행에서 계속 재시도
+      }
+    }
+  }
+  if (groundBackfilled) console.log(`실측 수집: 북부산 지면온도 과거 결측 ${groundBackfilled}시간 메움`);
+
   obs[String(hourMs)] = entry;
+  obs[String(groundAwsHourMs)] = groundAwsEntry;
   saveLiveObs(pruneLiveObs(obs, nowMs));
-  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${entry.ground ? 'OK' : '실패'}, 사상AWS ${entry.aws904 ? 'OK' : '실패'} (${((Date.now() - startedAt) / 1000).toFixed(1)}초)`);
+  console.log(`실측 수집: 공항 ${entry.metar ? 'OK' : '실패'}, 지면 ${groundAwsEntry.ground ? 'OK' : '실패'}, 사상AWS ${groundAwsEntry.aws904 ? 'OK' : '실패'} (${((Date.now() - startedAt) / 1000).toFixed(1)}초)`);
 }
 
 /* ===================== [A] rkpk.json(격자 96,76 실황 캐시) 빈칸을 사상 AWS로 메우기 =====================
@@ -688,14 +735,18 @@ async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey
 }
 
 /* 최근 6시간 연속으로 METAR·지면온도 전부 못 받았으면 사유 문자열을, 아니면 null을 반환 —
-   이상 감지 알림(하루 1회)에만 덧붙이는 용도. */
+   이상 감지 알림(하루 1회)에만 덧붙이는 용도. METAR는 수집 실행 시각(hourMs) 칸에, 지면온도는
+   그보다 1시간 이른(obs_time 그대로인) 칸에 저장되므로(collectLiveObs 참고) 두 칸을 같이 본다 —
+   "그 시각에 실행된 수집이 성공했는지"를 판단하는 기준은 그대로 수집 실행 시각(h) 기준이다. */
 function liveObsFailureNote(nowMs) {
   const obs = loadLiveObs();
-  const hourMs = Math.floor(nowMs / 3600000) * 3600000;
+  const H = 3600000;
+  const hourMs = Math.floor(nowMs / H) * H;
   let consecutiveFail = 0;
-  for (let h = hourMs; h > hourMs - 6 * 3600000; h -= 3600000) {
-    const e = obs[String(h)];
-    if (e && (e.metar || e.ground)) break;
+  for (let h = hourMs; h > hourMs - 6 * H; h -= H) {
+    const metarEntry = obs[String(h)];
+    const groundEntry = obs[String(h - H)];
+    if ((metarEntry && metarEntry.metar) || (groundEntry && groundEntry.ground)) break;
     consecutiveFail += 1;
   }
   return consecutiveFail >= 6 ? `공항 실측·지면온도 수집 ${consecutiveFail}시간 연속 실패` : null;
@@ -1161,9 +1212,18 @@ function cautionReasonTag(res) {
 function liveObsForDisplay(nowDisplay) {
   const m = String(nowDisplay).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):/);
   if (!m) return null;
+  const H = 3600000;
   const hourMs = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], 0, 0);
   const obs = loadLiveObs();
-  return obs[String(hourMs)] || null;
+  // METAR는 이 실행 시각(hourMs) 칸에, 지면온도·사상AWS는 obs_time 그대로인 1시간 이른 칸에
+  // 저장된다(collectLiveObs 참고) — "이번 실행이 방금 수집한 값"을 보여주려면 두 칸을 합쳐야 한다.
+  const metarEntry = obs[String(hourMs)];
+  const groundEntry = obs[String(hourMs - H)];
+  if (!metarEntry && !groundEntry) return null;
+  return {
+    metar: metarEntry ? metarEntry.metar : null,
+    ground: groundEntry ? groundEntry.ground : null,
+  };
 }
 
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar) {
