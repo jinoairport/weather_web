@@ -29,6 +29,7 @@ body {
   padding: 5px 18px; border: none; background: transparent; color: #9ab;
   cursor: pointer; border-radius: 4px; font-size: 13px; font-family: inherit; font-weight: 600;
   transition: background .2s, color .2s;
+  white-space: nowrap;
 }
 .mode-btn.active { background: #2667cc; color: #fff; }
 
@@ -43,6 +44,10 @@ body {
 .act-btn.primary { background: #2667cc; border-color: #2667cc; color: #fff; }
 .act-btn.primary:hover { background: #1a55b8; }
 .act-btn.small { padding: 3px 9px; font-size: 11px; color: #445; border-color: #aab; }
+.act-btn:disabled, .mb-print:disabled {
+  opacity: .45; cursor: not-allowed; pointer-events: auto;
+}
+.act-btn.primary:disabled { background: #2667cc; }
 
 /* ===================== 설정 패널 ===================== */
 .settings-panel {
@@ -168,6 +173,11 @@ body {
 /* ===================== 날짜별 10일 예보 ===================== */
 .daily-wrap { overflow-x: auto; }
 .scroll-x   { overflow-x: auto; }
+/* 시간별 표(.htbl)는 colgroup에서 칸마다 실제 px 폭을 지정해두는데, .wtbl의 width:100%가
+   그 폭을 좁은 화면 너비에 맞춰 억지로 줄여 글자가 잘리게 만들었다(가로 스크롤이 아니라
+   내용이 눌려 잘림). width를 colgroup 폭 그대로 쓰게 풀어 .scroll-x가 실제로 가로 스크롤되게 한다. */
+.htbl { width: auto; min-width: 100%; }
+.scroll-hint { font-size: 11px; color: #789; text-align: right; margin: 4px 2px 0; display: none; }
 
 .dtbl-date {
   background: #b0c8d8; font-size: 10px; font-weight: 700; color: #1e2e3e;
@@ -394,6 +404,7 @@ body {
   .fcst-box { margin: 10px 0; }
   .scroll-x { -webkit-overflow-scrolling: touch; overflow-x: auto; }
   .wtbl     { font-size: 10px; }
+  .scroll-hint { display: block; }
 
   /* ── 날짜 탭 ── */
   .dtab { padding: 6px 12px; font-size: 11px; min-height: 34px; }
@@ -476,6 +487,15 @@ body {
   .apt-grid { grid-template-columns: repeat(4, 1fr); gap: 5px; max-width: none; }
   .apt-btn  { padding: 8px 2px; }
   .apt-name { font-size: 12px; }
+}
+
+/* ── 휴대폰(≤430px): 하단 고정 바가 6개 버튼(새로고침·공항선택·일반/강우·지도·결빙·출력)을
+   전부 담기엔 좁아 오른쪽(출력)이 화면 밖으로 잘렸다 — 버튼을 더 촘촘하게 줄여 전부 들어오게 한다. */
+@media (max-width: 430px) {
+  .mobile-bar { padding: 6px 6px; gap: 4px; }
+  .mb-refresh, .mb-airport { padding: 8px 8px; font-size: 14px; }
+  .mobile-bar .mode-btn { padding: 8px 6px; font-size: 12px; }
+  .mb-print { min-width: 0; padding: 8px 8px; font-size: 11px; }
 }
 
 /* ===================== 인쇄 스타일 ===================== */
