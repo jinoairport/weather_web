@@ -1220,11 +1220,18 @@ function liveObsForDisplay(nowDisplay) {
   // METAR는 이 실행 시각(hourMs) 칸에, 지면온도·사상AWS는 obs_time 그대로인 1시간 이른 칸에
   // 저장된다(collectLiveObs 참고) — "이번 실행이 방금 수집한 값"을 보여주려면 두 칸을 합쳐야 한다.
   const metarEntry = obs[String(hourMs)];
-  const groundEntry = obs[String(hourMs - H)];
-  if (!metarEntry && !groundEntry) return null;
+  // [수정] 북부산 지면온도는 관측소 쪽 지연으로 1시간 전 칸이 아직 비어 있는 실행이 있었다
+  // (최근 기록 13건 중 5건) — 1시간 전 칸만 보지 않고 2시간 전까지 범위를 넓혀 그중 가장
+  // 최근 값을 쓴다(2시간 넘으면 비움). judge()의 level/met에는 전혀 영향 없는 표시·기록 전용.
+  let ground = null;
+  for (let back = 1; back <= 2; back++) {
+    const e = obs[String(hourMs - back * H)];
+    if (e && e.ground) { ground = e.ground; break; }
+  }
+  if (!metarEntry && !ground) return null;
   return {
     metar: metarEntry ? metarEntry.metar : null,
-    ground: groundEntry ? groundEntry.ground : null,
+    ground,
   };
 }
 
@@ -1253,6 +1260,8 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     // 검증용 참고자료(판정에는 전혀 안 쓰임) — 그 시각 공항 실측 기온, 북부산 지면온도
     live_metar_t: liveObs && liveObs.metar ? liveObs.metar.T : null,
     live_ground_ts: liveObs && liveObs.ground ? liveObs.ground.TS : null,
+    // 2시간 전까지 넓혀 채운 값일 수 있어, 실제 관측 시각을 같이 남긴다(ground.obs_time을 그대로)
+    live_ground_obs_time: liveObs && liveObs.ground ? liveObs.ground.obs_time : null,
     // [시험] 공항이 속한 격자(95,76)로 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
     grid9576: grid9576 || null,
     // [시험] 지나간 시간을 공항 METAR 기준으로 바꿔 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
@@ -2001,7 +2010,7 @@ module.exports = {
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
-  collectLiveObs, loadLiveObs, liveObsFailureNote, parseMetarIwxxm,
+  collectLiveObs, loadLiveObs, liveObsFailureNote, liveObsForDisplay, parseMetarIwxxm,
   fetchRkpkMetarApiHub, fetchRkpkMetarIem, fetchBukbusanGround, fetchAwsHourly, fillObsCacheGapsWithAws904,
   checkKeyExpiry, daysUntilDate, loadKeyExpiryConfig, loadKeyExpiryState,
   loadForecastHourly, saveForecastHourly, saveForecastHourlySnapshot,

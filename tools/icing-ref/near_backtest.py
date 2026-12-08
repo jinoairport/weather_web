@@ -11,6 +11,10 @@ from backtest import load, labeled, DEFAULT_ARCHIVE
 from icing_rules import judge
 
 TOL = {"℃": 1, "시간": 1, "mm": 3}
+# [1-3 안전장치] icing.html의 FREEZE_ITEM_BY_TYPE과 같은 맵 — 습한 정도만으로 근접처럼
+# 보이지 않게, 이 케이스의 영하 항목이 미충족이면 그 항목도 반드시 unmet에 있어야 한다
+# (항상 그렇긴 하지만, 의도를 코드로 명시).
+FREEZE_ITEM_BY_TYPE = {"결빙형": "새벽 영하", "강수형": "밤사이 노면 냉각", "재결빙": "새벽 영하"}
 
 
 def is_near(ck):
@@ -21,6 +25,11 @@ def is_near(ck):
         # 화면 항목은 전부 충족인데 met=False인 경우(예: 노면영하는 기온 조건 1개만 보이고
         # 전날 비·마지막 강수 시각 등 안 보이는 조건도 같이 걸려 있음) — 알 수 없으니 근접 아님
         return False
+    freeze_name = FREEZE_ITEM_BY_TYPE.get(ck["type"])
+    if freeze_name:
+        freeze_item = next((it for it in ck["items"] if it[0] == freeze_name), None)
+        if freeze_item and freeze_item[1] is False and freeze_name not in [n for (n,) in unmet]:
+            return False  # 있을 수 없는 상태에 대한 방어적 거부(동작엔 영향 없음)
     for (name,) in unmet:
         m = ck["metrics"].get(name)
         if not m or m.get("cur") is None or m.get("thr") is None:

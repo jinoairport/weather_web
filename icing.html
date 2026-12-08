@@ -124,21 +124,29 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
   text-shadow:0 0 8px rgba(79,216,255,.4)}
 .level .when{color:var(--sub);font-size:12.5px;font-family:var(--mono);word-break:keep-all}
 .when-day{white-space:nowrap}
-/* 판정 카드 압축 레이아웃 — 레이더(56px, 눈송이 깜빡임·단계별 색이 보이는 크기 유지)를
-   단계 글자 왼쪽에 나란히 두고, 세로로 쌓던 조치·발표시각을 옆 줄로 합쳐서 예전 대비
-   카드 높이를 크게 줄인다(실측: 390px 정상 기준 약 200px 이하). */
-.top-compact{display:flex;align-items:center;gap:10px;margin-bottom:5px}
-.radar-sm{width:56px;height:56px}
+/* 판정 카드 레이아웃 — 맨 위 한 줄(RKPK ICE WATCH), 2단(왼쪽 단계 글자+요약, 오른쪽 레이더
+   세로 가운데 정렬), 그 아래 흐린 글씨(대상일·발표시각·일출)와 2열 상태 표(자동 감시·공항
+   기온·지면 온도)를 카드 안에 둬서 예전 대비 카드 높이를 크게 줄인다
+   (실측: 390px 정상 기준 약 200px 이하). */
+.hud-title{margin-bottom:4px}
+.card-main-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.radar-sm{width:56px;height:56px;flex:0 0 auto}
 .headline{min-width:0}
 .name-sm{font-size:24px;font-weight:800;line-height:1.1;color:var(--c);letter-spacing:.5px;
   font-family:var(--mono);text-shadow:0 0 10px color-mix(in srgb, var(--c) 55%, transparent)}
 .action-sm{font-size:13.5px;font-weight:600;color:var(--ink);margin-top:0}
-.level .facts-line{color:var(--sub);font-size:13px;margin-top:4px;line-height:1.4}
+.action-sm.sub{font-size:12.5px;font-weight:400;color:var(--sub);margin-top:1px}
+.card-dim{color:var(--sub);font-size:12.5px;font-family:var(--mono);line-height:1.5;margin-bottom:4px}
 .action-box{margin-top:10px;background:var(--panel2);border:1px solid var(--rule);border-radius:8px;
   padding:10px 12px;font-size:14px;color:var(--ink);border-left:3px solid var(--c)}
 .action-box b{color:var(--c)}
-.facts-line .obs-stale{opacity:.55}
-.facts-line small{font-family:inherit;font-size:11.5px;opacity:.85}
+/* [2] 상단 2열 상태 표 — 왼쪽 이름(흐린 색·고정 폭), 오른쪽 값(monospace 숫자), 한 항목 한 줄 */
+.status-table{margin-top:2px}
+.status-row{display:flex;gap:8px;align-items:baseline;font-size:12.5px;white-space:nowrap;overflow:hidden}
+.status-label{flex:0 0 62px;color:var(--sub)}
+.status-value{font-family:var(--mono);color:var(--ink);text-overflow:ellipsis;overflow:hidden}
+.status-value.status-warn{color:var(--lv2);font-weight:700}
+.status-value.status-stale{opacity:.6}
 .cause-line{font-size:14px;color:var(--sub);margin:2px 0 10px}
 .checkin-top-line{font-size:13px;font-family:var(--mono);margin-top:6px}
 .checkin-top-line.ok{color:var(--sub)}
@@ -151,10 +159,6 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .ci-ice-note{font-size:12px;color:var(--sub);margin:8px 0 0}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
-.monitor-status{font-size:12.5px;margin-bottom:6px;font-family:var(--mono)}
-.monitor-status.monitor-ok{color:var(--lv0)}
-.monitor-status.monitor-delay{color:var(--lv2);font-weight:700}
-.level .facts-line b{color:var(--ink);font-weight:600;font-family:var(--mono)}
 .checks{display:flex;flex-direction:column;gap:12px}
 .check{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:13px 16px}
 .check.met{border-left:4px solid var(--c);box-shadow:0 0 14px -6px color-mix(in srgb, var(--c) 60%, transparent)}
@@ -170,11 +174,11 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .check li:first-child{border-top:0}
 .check li .line{display:grid;grid-template-columns:18px 1fr;gap:6px;align-items:baseline}
 .mark{font-weight:800}
-.mark.y{color:var(--c)} .mark.n{color:#5b6b78}
+.mark.y{color:var(--c)} .mark.n{color:#5b6b78} .mark.neutral{color:var(--sub)}
 .check li small{display:block;color:var(--sub);margin-top:2px;font-family:var(--mono);font-size:14px}
 .bar{height:5px;border-radius:3px;background:var(--panel2);margin-top:4px;position:relative;overflow:hidden}
 .bar-fill{height:100%;border-radius:3px}
-.bar-fill.y{background:var(--c)} .bar-fill.n{background:#4a5866}
+.bar-fill.y{background:var(--c)} .bar-fill.n{background:#4a5866} .bar-fill.neutral{background:#4a5866}
 .bar-mark{position:absolute;top:-2px;width:2px;height:9px;background:var(--ink);opacity:.7}
 .unmet-wrap{border:1px solid var(--rule);border-radius:8px;overflow:hidden}
 .unmet-wrap > summary{padding:10px 16px;color:var(--sub);font-size:14px;list-style:none}
@@ -388,12 +392,25 @@ function fmtNum(n){
   return (Object.is(r, -0) ? 0 : r).toString();
 }
 
+/* [1-2] "습한 정도"(기온-이슬점 차)는 기온이 영하권일 때만 결빙 위험 요소다 — 같은 케이스의
+   영하 항목이 아직 충족되지 않았으면, 습한 정도 항목은 ok여도 단계 색(앰버·레드)을 쓰지 않고
+   중립색으로, 문구 끝에 "(영하일 때만 해당)"을 붙인다. judge()의 met/level은 전혀 바꾸지
+   않는, 순수 표시 전용 처리(met 케이스는 영하 항목도 항상 ok라 이 중립화가 적용되지 않음). */
+const HUMID_ITEM_NAMES = ['결빙 시점 습함', '강수 중 습함', '녹을 만큼 습함'];
+const FREEZE_ITEM_BY_TYPE = { '결빙형':'새벽 영하', '강수형':'밤사이 노면 냉각', '재결빙':'새벽 영하' };
+
 /* 항목 하나(✓/✗ + 수치 + 막대 + "기준까지 n 부족")의 HTML — ck.metrics(판정 결과가 그대로
    들고 있는 구조화 수치)가 있으면 그걸 쓰고, 없으면 문자열 파싱으로 대체한다(막대만 못 그릴 뿐
    항상 글자는 그대로 보인다 — 파싱 실패해도 오류 없음). */
 function itemLineHtml(ck, item){
   const n = item[0], ok = item[1], v = item[2];
-  const hv = humanizeItemText(v);
+  let hv = humanizeItemText(v);
+  const freezeName = FREEZE_ITEM_BY_TYPE[ck.type];
+  const freezeItem = freezeName ? ck.items.find(([nm]) => nm === freezeName) : null;
+  const freezeOk = freezeItem ? !!freezeItem[1] : true;
+  const neutralize = HUMID_ITEM_NAMES.includes(n) && !freezeOk;
+  if (neutralize) hv += ' (영하일 때만 해당)';
+  const cls = neutralize ? "neutral" : (ok?"y":"n");
   const m = (ck.metrics && ck.metrics[n]) || parseBarNums(hv);
   let extra = "";
   if (m && m.cur != null && m.thr != null && !isNaN(m.cur) && !isNaN(m.thr)) {
@@ -401,7 +418,7 @@ function itemLineHtml(ck, item){
     const thrPct = Math.max(0, Math.min(97, Math.round((Math.abs(m.thr) / span) * 100)));
     let curPct = Math.max(3, Math.min(100, Math.round((Math.abs(m.cur) / span) * 100)));
     if (ok) curPct = Math.max(curPct, Math.min(100, thrPct + 4));
-    extra = `<div class="bar"><div class="bar-fill ${ok?"y":"n"}" style="width:${curPct}%"></div>`
+    extra = `<div class="bar"><div class="bar-fill ${cls}" style="width:${curPct}%"></div>`
       + `<div class="bar-mark" style="left:${thrPct}%"></div></div>`;
     if (!ok && m.dir) {
       const gap = m.dir === "gte" ? (m.thr - m.cur) : (m.cur - m.thr);
@@ -409,7 +426,7 @@ function itemLineHtml(ck, item){
     }
   }
   return `<li>
-    <div class="line"><span class="mark ${ok?"y":"n"}">${ok?"✓":"✗"}</span><span>${n}</span></div>
+    <div class="line"><span class="mark ${cls}">${ok?"✓":"✗"}</span><span>${n}</span></div>
     <small>${hv}</small>${extra}
   </li>`;
 }
@@ -432,6 +449,17 @@ function isCheckNear(ck){
   // 섣불리 말하지 않는다(미충족 항목이 하나도 없으면 무조건 false).
   const unmetItems = ck.items.filter(([, ok]) => !ok);
   if (!unmetItems.length) return false;
+  // [1-3 안전장치] 습한 정도(이슬점 차)는 영하일 때만 결빙 위험 요소라, 습한 정도만 근접하다고
+  // "근접" 배지를 달면 안 된다 — 이 케이스에 영하 항목이 정의돼 있고 그 항목이 미충족이면,
+  // 그 항목도 반드시 아래 "전부 기준 근처"에 포함돼야 한다. 영하 항목은 항상 unmetItems에
+  // 이미 들어있어(미충족이므로) 동작은 바뀌지 않는다 — 의도를 코드로 명시해두는 것뿐이다.
+  const freezeName = FREEZE_ITEM_BY_TYPE[ck.type];
+  if (freezeName) {
+    const freezeItem = ck.items.find(([nm]) => nm === freezeName);
+    if (freezeItem && freezeItem[1] === false && !unmetItems.some(([nm]) => nm === freezeName)) {
+      return false; // 영하 항목이 미충족인데 unmetItems에 없다면(있을 수 없는 상태) 방어적으로 거부
+    }
+  }
   return unmetItems.every(([n]) => {
     const m = ck.metrics[n];
     if (!m || m.cur == null || m.thr == null || !m.dir) return false;
@@ -661,9 +689,10 @@ async function fetchSeasonLogSafe(dateIso){
 }
 
 /* 1-8: 자동 감시 상태 — 기록에 남은 가장 최근 실행 시각을 보고, 감시 시간대(16~05시)인데
-   2시간 넘게 비면 "지연"으로 표시한다(판정에는 영향 없음, 표시 전용). */
-function monitorStatusHtml(log){
-  if (!log || !log.length) return "";
+   2시간 넘게 비면 "지연"으로 표시한다(판정에는 영향 없음, 표시 전용). 상단 상태 표의
+   "자동 감시" 행에 쓰도록 {delayed, text}만 반환한다(HTML은 statusTableHtml이 만듦). */
+function monitorStatusInfo(log){
+  if (!log || !log.length) return null;
   let lastMs = null, lastDisplay = null;
   log.forEach(e => {
     const m = String(e.executed_at || "").match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
@@ -671,15 +700,13 @@ function monitorStatusHtml(log){
     const ms = icingKstMs(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
     if (lastMs === null || ms > lastMs) { lastMs = ms; lastDisplay = `${m[4]}:${m[5]}`; }
   });
-  if (lastMs === null) return "";
+  if (lastMs === null) return null;
   const nowMs = icingKstNowMs();
   const p = icingKstDateParts(nowMs);
   const inWindow = p.h >= 16 || p.h < 5;
   const gapH = (nowMs - lastMs) / 3600000;
-  if (inWindow && gapH > 2) {
-    return `<div class="monitor-status monitor-delay">⚠ 자동 감시 지연 · 최근 판정 ${lastDisplay}</div>`;
-  }
-  return `<div class="monitor-status monitor-ok">자동 감시 정상 · 최근 판정 ${lastDisplay}</div>`;
+  const delayed = inWindow && gapH > 2;
+  return { delayed, text: `${delayed ? "⚠ 지연" : "정상"} · ${lastDisplay} 판정` };
 }
 
 /* 1-7: 기상청 조회가 실패했을 때, 저장소 기록(알림 스크립트가 15:30 등 실행마다 남긴 것)에서
@@ -886,29 +913,41 @@ function latestLiveObsEntry(liveObs, field){
   });
   return best;
 }
-/* 1시간 넘게 오래된 실측에 "(n시간 전)"을 붙인다 — 3시간 넘으면 기존처럼 "지연"도 같이 표시 */
-function obsAgeSuffix(ageMs){
-  const h = Math.floor(ageMs/3600000);
-  if (h < 1) return "";
-  return ageMs > 3*3600000 ? ` (${h}시간 전, 지연)` : ` (${h}시간 전)`;
+/* [2] 상단 상태 표(자동 감시·공항 기온·지면 온도) — 2열(이름|값), 한 항목 한 줄.
+   직전 시각 값이 없으면(관측소 지연) 최근 2시간 안에서 가장 최근 값을 쓰고(1시간 넘으면
+   "(지연)" 흐리게), 2시간 넘으면(또는 자료 자체가 없으면) 그 줄을 아예 숨긴다. 자동 감시가
+   지연 상태면 그 줄만 앰버로 강조. judge()의 level/met에는 전혀 관여하지 않는 표시 전용. */
+function statusRowHtml(label, valueHtml, warnClass){
+  return `<div class="status-row"><span class="status-label">${label}</span><span class="status-value${warnClass?" "+warnClass:""}">${valueHtml}</span></div>`;
 }
-
-function liveObsSummaryHtml(liveObs, nowMs){
-  if (!liveObs) return "";
+function statusTableHtml(log, liveObs, nowMs){
+  const rows = [];
+  const mon = monitorStatusInfo(log);
+  if (mon) rows.push(statusRowHtml("자동 감시", mon.text, mon.delayed ? "status-warn" : ""));
+  // 지연 기준을 자료별 실제 시차에 맞춘다 — METAR는 보통 정시 발표라 1시간 30분이면 충분히
+  // "정상" 범위지만, 북부산 지면온도는 정상일 때도 약 1시간 35분 늦게 들어오므로(관측소 쪽
+  // 처리 지연) 같은 기준을 쓰면 항상 "(지연)"으로 보여 의미가 없다. 그래서 자료별로 다른
+  // 기준(정상/지연/숨김 경계)을 둔다. 판정 기록(appendIcingLog)의 2시간 보강과는 별개 —
+  // 그쪽은 "실행 시각" 기준 재조회 범위고, 여기는 "지금 보는 사람" 기준 신선도 표시다.
   const metar = latestLiveObsEntry(liveObs, "metar");
-  const ground = latestLiveObsEntry(liveObs, "ground");
-  const parts = [];
   if (metar && metar.T != null) {
-    const hm = utcIsoToKstHHMM(metar.obs_time_utc) || "-";
-    const old = (nowMs - metar.hourMs) > 3*3600000;
-    parts.push(`<span class="${old?"obs-stale":""}">공항 실측 ${metar.T}℃(${hm})${obsAgeSuffix(nowMs-metar.hourMs)}</span>`);
+    const ageMs = nowMs - metar.hourMs;
+    if (ageMs <= 3*3600000) {
+      const hm = utcIsoToKstHHMM(metar.obs_time_utc) || "-";
+      const delayed = ageMs > 1.5*3600000;
+      rows.push(statusRowHtml("공항 기온", `${metar.T}℃ (${hm} 관측)${delayed?" (지연)":""}`, delayed?"status-stale":""));
+    }
   }
+  const ground = latestLiveObsEntry(liveObs, "ground");
   if (ground && ground.TS != null) {
-    const hm = (ground.obs_time||"").slice(11,16) || "-";
-    const old = (nowMs - ground.hourMs) > 3*3600000;
-    parts.push(`<span class="${old?"obs-stale":""}">북부산 지면 ${ground.TS}℃(${hm})${obsAgeSuffix(nowMs-ground.hourMs)}<small>(흙·잔디)</small></span>`);
+    const ageMs = nowMs - ground.hourMs;
+    if (ageMs <= 3.5*3600000) {
+      const hm = (ground.obs_time||"").slice(11,16) || "-";
+      const delayed = ageMs > 2.5*3600000;
+      rows.push(statusRowHtml("지면 온도", `${ground.TS}℃ (${hm} · 북부산, 흙 지면)${delayed?" (지연)":""}`, delayed?"status-stale":""));
+    }
   }
-  return parts.length ? " · " + parts.join(" · ") : "";
+  return rows.join("");
 }
 
 /* METAR 현재날씨코드(WMO 코드표 4678 계열) — 화면에 쓸 만큼만 쉬운 말로. 모르는 코드는 그대로 보여준다. */
@@ -1154,13 +1193,20 @@ function setupObsDiff(){
    대로 그 줄만 다시 채운다 — load()가 전부 동시에 요청을 시작해두고, 그 Promise들이 끝나는
    대로 아래 함수들을 불러 해당 wrap만 innerHTML로 교체한다(전체 재렌더 없음, judge() 결과는
    이미 그려진 그대로 — 판정에는 전혀 영향 없음). */
+// 자동 감시(log)·공항 실측(liveObs)이 서로 다른 시점에 도착하므로, 둘 다 여기 저장해뒀다가
+// 그때그때 알고 있는 것만으로 상태 표 전체를 다시 그린다(먼저 온 쪽만 비어 있다 채워짐).
+let _statusLog = null, _statusLiveObs = null;
+function renderStatusTable(){
+  const el = document.getElementById("status-table-wrap");
+  if (el) el.innerHTML = statusTableHtml(_statusLog, _statusLiveObs, icingKstNowMs());
+}
 function refreshMonitorStatusWrap(log){
-  const el = document.getElementById("monitor-status-wrap");
-  if (el) el.innerHTML = monitorStatusHtml(log);
+  _statusLog = log;
+  renderStatusTable();
 }
 function refreshLiveObsWrap(liveObs){
-  const el = document.getElementById("live-obs-wrap");
-  if (el) el.innerHTML = liveObsSummaryHtml(liveObs, icingKstNowMs());
+  _statusLiveObs = liveObs;
+  renderStatusTable();
 }
 function refreshObsDiffWrap(j, liveObs, forecastHourly){
   const el = document.getElementById("obs-diff-wrap");
@@ -1200,6 +1246,7 @@ function variabilityLineHtml(varInfo, nowMs){
 
 function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
   currentJudge = j;
+  _statusLog = log; _statusLiveObs = liveObs; // renderStatusTable()이 나중에 쓸 기준값
   stopRadarAnimation();
   document.getElementById("meta").textContent=`판정 ${j.now}`;
   const stale = !j.is_real || String(j.base||"").startsWith("⚠");
@@ -1218,15 +1265,15 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     </div>`;
   } else {
     const c=LV_COLOR[j.level];
-    const facts=[];
-    if(j.first_risk_time) facts.push(`결빙 예상 <b>${j.first_risk_time}</b>`);
-    facts.push(`일출 <b>${j.sunrise}</b>`);
+    // 대상일·발표시각·일출 아래 흐린 글씨 줄 — 자료 결측·실제 비 그침처럼 가끔만 뜨는 참고
+    // 정보도 여기 같이 둔다(판정에는 안 쓰임, 표시 전용).
+    const dimExtra=[];
     if(j.missing_hours>0){
       const labels = (j.missing_hour_labels||[]).join("·");
-      facts.push(`기상청 자료 없는 시간: ${j.missing_hours}시간${labels?`(${labels})`:""} — 판정에 일부 반영 안 됨`);
+      dimExtra.push(`기상청 자료 없는 시간: ${j.missing_hours}시간${labels?`(${labels})`:""} — 판정에 일부 반영 안 됨`);
     }
     const rainEnd = findRainEndTime(liveObs, icingKstNowMs());
-    if (rainEnd) facts.push(`실제 비 그침 <b>${rainEnd}</b>(공항 관측)`);
+    if (rainEnd) dimExtra.push(`실제 비 그침 <b>${rainEnd}</b>(공항 관측)`);
     const met = j.checks.filter(ck=>ck.met);
     const unmet = j.checks.filter(ck=>ck.met===false);
     const metCards = met.map(ck=>checkCardHtml(ck, c)).join("");
@@ -1241,22 +1288,26 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     const levelLabel = (j.level === 0 && nearCases.length > 0)
       ? `${j.level_name} <span class="near-count">· 근접 ${nearCases.length}건</span>`
       : j.level_name;
-    const factsLine = facts.join(" · ");
+    const riskLine = j.first_risk_time ? `<div class="action-sm sub">결빙 예상 ${j.first_risk_time}</div>` : "";
     verdictHtml = `<div class="verdict">
       <div class="level" style="--c:${c}">
         ${kakaoTimeDiffBanner(j.now)}
-        <div id="monitor-status-wrap">${monitorStatusHtml(log)}</div>
-        <div class="top-compact">
-          <div class="radar radar-sm">${radarSnowflakesHtml(j, nearCases.length)}</div>
+        <div class="hud-title">RKPK ICE WATCH</div>
+        <div class="card-main-row">
           <div class="headline">
-            <div class="hud-title">RKPK ICE WATCH</div>
             <div class="name-sm">${levelLabel}</div>
             <div class="action-sm">${j.action}</div>
-            <div class="when">${j.base} · <span class="when-day">${kdate(j.target)} 아침</span></div>
+            ${riskLine}
+            ${causeLineHtml(j)}
           </div>
+          <div class="radar radar-sm">${radarSnowflakesHtml(j, nearCases.length)}</div>
         </div>
-        ${causeLineHtml(j)}
-        <div class="facts-line">${factsLine}<span id="live-obs-wrap">${liveObsSummaryHtml(liveObs, icingKstNowMs())}</span></div>
+        <div class="card-dim">
+          <div class="when">${j.base} · <span class="when-day">${kdate(j.target)} 아침</span></div>
+          <div>일출 <b>${j.sunrise}</b></div>
+          ${dimExtra.map(t=>`<div>${t}</div>`).join("")}
+        </div>
+        <div id="status-table-wrap" class="status-table">${statusTableHtml(log, liveObs, icingKstNowMs())}</div>
         <div id="obs-diff-wrap">${obsDiffHtml(j, liveObs, icingKstNowMs(), forecastHourly)}</div>
         <div id="variability-wrap">${variabilityLineHtml(forecastVariabilityInfo(log, j.target), icingKstNowMs())}</div>
         <div id="checkin-top-wrap">${checkinTopLineHtml(j, checkinRecords, checkinFailed, icingKstNowMs())}</div>
@@ -1271,7 +1322,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
       <div class="chart-info" id="chart-info">${stale ? "" : chartInfoText(j.hours, chartDefaultIndex(j.hours, j))}</div>
       <div class="chartwrap">${stale ? '<p class="note">자료를 받으면 그래프가 표시됩니다.</p>' : chart(j, liveObs)}</div>
       ${stale ? "" : `
-      <p class="chart-sub"><span style="color:var(--ice)">기온선</span>과 <span style="color:var(--humid)">이슬점선</span>이 가까울수록 공기가 습해 노면이 얼기 쉬움</p>
+      <p class="chart-sub"><span style="color:var(--ice)">기온선</span>이 0℃ 가까이 내려갔을 때 <span style="color:var(--humid)">이슬점선</span>과 가까우면 노면이 얼기 쉬움</p>
       <p class="chart-sub"><b style="color:var(--humid)">이슬점</b>: 기온이 이 온도까지 내려가면 노면에 물기가 맺힘</p>
       <div class="legend">
         <span><i class="legend-line" style="border-color:var(--ice)"></i>기온선</span>
