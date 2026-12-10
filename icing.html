@@ -334,7 +334,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/api.js?v=20261204"></script>
-<script src="js/icing.js?v=20261210a"></script>
+<script src="js/icing.js?v=20261210b"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -1380,13 +1380,24 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
   // 실제로 하나라도 있을 때만(있는 것만) 보여준다(judge() 결과를 그대로 참조만 하는 표시 전용).
   const bgFlags = stale ? null : chartBgFlags(j.hours, j);
   const hasPrecip = stale ? false : j.hours.some(h => h.pty || h.pty_unknown);
+  const hasAiPred = !stale && j.ice09 && j.ice09.hourly && Object.keys(j.ice09.hourly).length > 0;
+  const hasGroundObs = !stale && !!(liveObs && j.hours.some(h => {
+    const m = h.dt.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m) return false;
+    const e = liveObs[String(icingKstMs(+m[1], +m[2]-1, +m[3], +m[4], +m[5]))];
+    return !!(e && e.ground && e.ground.TS != null);
+  }));
   const legendHtml = stale ? "" : `
       <p class="chart-sub"><span style="color:var(--ice)">기온선</span>이 0℃ 가까이 내려갔을 때 <span style="color:var(--humid)">이슬점선</span>과 가까우면 노면이 얼기 쉬움</p>
       <p class="chart-sub"><b style="color:var(--humid)">이슬점</b>: 기온이 이 온도까지 내려가면 노면에 물기가 맺힘</p>
       <div class="legend-group"><span class="legend-head">선</span>
         <span><i class="legend-line" style="border-color:var(--ice)"></i>기온선</span>
         <span><i class="legend-line dashed" style="border-color:var(--humid)"></i>이슬점선</span>
+        ${hasAiPred ? `<span><i class="legend-line dashed" style="border-color:var(--ground)"></i>AI 예측 지면온도(시험 운영)</span>` : ""}
       </div>
+      ${hasGroundObs ? `<div class="legend-group"><span class="legend-head">점</span>
+        <span><i style="background:var(--ground);height:8px;width:8px;border-radius:50%;display:inline-block"></i>북부산 실측 지면온도</span>
+      </div>` : ""}
       ${hasPrecip ? `<div class="legend-group"><span class="legend-head">막대</span>
         <span><i style="background:var(--rain);height:8px"></i>비(시간당 mm)</span>
         <span><i style="background:var(--snow);height:8px"></i>눈</span>
@@ -1696,13 +1707,27 @@ function chart(j, liveObs){
       if (e && e.ground && e.ground.TS != null) groundPts.push({ i, v: e.ground.TS });
     });
     metarPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="3" fill="#fff" stroke="var(--ice)" stroke-width="1"><title>공항 실측 ${p.v}℃</title></circle>`; });
-    if (groundPts.length) {
-      const gpath = groundPts.map(p => `${x(p.i)},${y(p.v)}`).join(" L");
-      s += `<path d="M${gpath}" fill="none" stroke="var(--ground)" stroke-width="2" stroke-dasharray="4 3"/>`;
-      groundPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.6" fill="var(--ground)"><title>북부산 지면(흙·잔디) ${p.v}℃ — 노면 아님</title></circle>`; });
-      const lastG = groundPts[groundPts.length - 1];
-      const nearG = lastG.i > n * 0.82;
-      endLabels.push({x:x(lastG.i)+(nearG?-6:8), y:y(lastG.v)-8, anchor:nearG?"end":"start", weight:400, fill:"var(--ground)", text:"지면(흙·잔디)", fontSize:endFs});
+    // [ICE-09] 실측 지면온도는 "점"만(선으로 잇지 않음) — AI 예측(아래, 점선+끝 이름표)과
+    // 시각적으로 구분하기 위함. 색은 같은 --ground(주황)를 그대로 써서 "같은 지면온도" 계열임을 보여준다.
+    groundPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.6" fill="var(--ground)"><title>북부산 실측 지면(흙·잔디) ${p.v}℃ — 노면 아님</title></circle>`; });
+  }
+  // [ICE-09] AI 예측 지면온도 — 주황 점선 + 선 끝 이름표. j.ice09.hourly(판정에는 안 쓰임,
+  // 그래프 표시 전용)가 있을 때만 그린다(모델 못 읽었거나 입력 부족이면 조용히 생략).
+  if (j.ice09 && j.ice09.hourly) {
+    const predPts = [];
+    hs.forEach((h,i) => {
+      const m = h.dt.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+      if (!m) return;
+      const hourMs = icingKstMs(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
+      const v = j.ice09.hourly[hourMs];
+      if (v != null) predPts.push({ i, v });
+    });
+    if (predPts.length) {
+      const ppath = predPts.map(p => `${x(p.i)},${y(p.v)}`).join(" L");
+      s += `<path d="M${ppath}" fill="none" stroke="var(--ground)" stroke-width="2" stroke-dasharray="4 3"/>`;
+      const lastP = predPts[predPts.length - 1];
+      const nearP = lastP.i > n * 0.82;
+      endLabels.push({x:x(lastP.i)+(nearP?-6:8), y:y(lastP.v)-8, anchor:nearP?"end":"start", weight:400, fill:"var(--ground)", text:"AI 예측 지면온도", fontSize:endFs});
     }
   }
   // 일출(노란 실선)·06시 보행 시작(흰 점선)·결빙 예상(빨간 실선) — 선 굵기 2px 이상, 모양까지
