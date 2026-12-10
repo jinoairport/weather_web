@@ -1532,9 +1532,30 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
     return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td><td>${checkinText}</td><td>${g9576Text}</td><td>${smText}</td></tr>`;
   }).join("");
   const anomalyRows = anomalies.map(a => `<tr><td>${a.executed_at}</td><td>${a.reason}</td></tr>`).join("");
+  // [ICE-09 그림자 운영 성적] 같은 날 여러 번 기록돼도(매시간) 대표로 마지막 실행 값을 쓴다.
+  // 판정(level)에는 전혀 안 쓰이는 참고용 집계 — 비교 가능한 날이 없으면 줄 자체를 숨긴다.
+  const ice09ByTarget = {};
+  log.forEach(e => { if (e.target) ice09ByTarget[e.target] = e; });
+  const ice09Rows = Object.values(ice09ByTarget).filter(e =>
+    e.ice09_min_pred_temp != null && e.ice09_actual_ground_temp_min != null);
+  let ice09SummaryHtml = "";
+  if (ice09Rows.length) {
+    const errs = ice09Rows.map(e => e.ice09_min_pred_temp - e.ice09_actual_ground_temp_min);
+    const mae = errs.reduce((s, v) => s + Math.abs(v), 0) / errs.length;
+    const bias = errs.reduce((s, v) => s + v, 0) / errs.length;
+    let hit = 0, miss = 0, fa = 0;
+    ice09Rows.forEach(e => {
+      const pf = e.ice09_min_pred_temp <= 0, af = e.ice09_actual_ground_temp_min <= 0;
+      if (pf && af) hit++; else if (af && !pf) miss++; else if (pf && !af) fa++;
+    });
+    ice09SummaryHtml = `<p class="note">AI 시험 운영 성적(${ice09Rows.length}일 누적): `
+      + `MAE ${mae.toFixed(1)}℃, 편향 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}℃, `
+      + `영하 판별 적중 ${hit}/놓침 ${miss}/오경보 ${fa} — 스위치 꺼짐(시험 운영), 판정에는 미반영</p>`;
+  }
   document.getElementById("main").innerHTML = `
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
+      ${ice09SummaryHtml}
       <p class="note">공항 실측·지면온도·점검 결과·(95,76) 판정·공항 기준 판정 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과(또는 격자 95,76 판정, 공항 기준 판정)가 서로 다른 경우입니다.</p>
       <p class="note">판정 기준 안내: 지나간 시간은 초단기실황(사상 AWS 904)·앞으로의 시간은 단기예보(격자 96,76)를 쓰고, 기준값(결빙 여부 산정)은 김해공항 METAR를 참고로 삼습니다. 지면온도는 북부산 ASOS를 참고합니다.</p>
       <div class="scroll-hint">→ 밀어서 보기</div>
