@@ -522,6 +522,8 @@ function icingJudge(hours, target, aiModel, prevEveningTs) {
     model_variant: null, hours_below0: 0, wet: null,
     min_pred_temp: null, min_pred_time: null,
     wet_rain_hours: 0, wet_dep_min: null,
+    // 그래프 표시 전용(판정에는 안 쓰임) — {ms: 예측 지면온도} 00~08시 9칸
+    hourly: null,
   };
   if (aiModel) {
     let aiPreds = {}, variantName = null;
@@ -534,6 +536,7 @@ function icingJudge(hours, target, aiModel, prevEveningTs) {
       ice09.available = true;
       ice09.model_version = aiModel.version || null;
       ice09.model_variant = variantName;
+      ice09.hourly = aiPreds;
       const below0 = predEntries.filter(([, v]) => v <= c.ICE09_ground_freeze);
       ice09.hours_below0 = below0.length;
       let minEntry = predEntries[0];
