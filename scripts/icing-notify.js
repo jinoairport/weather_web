@@ -177,6 +177,35 @@ function saveLiveObs(obj) {
   fs.writeFileSync(LIVE_OBS_PATH, JSON.stringify(obj), 'utf8');
 }
 
+/* ===================== [ICE-09] AI 지면온도 예측 모델 로딩 =====================
+   data/ai-model/ground_temp_v1.json — 못 읽으면 null(icingJudge가 ICE-09를 "판정 불가"로
+   남기고 기존 판정은 그대로 진행한다. 경고 로그만 남기고 이상 알림 대상은 아니다). */
+const AI_MODEL_PATH = path.join(ROOT, 'data', 'ai-model', 'ground_temp_v1.json');
+
+function loadAiModel() {
+  try {
+    return JSON.parse(fs.readFileSync(AI_MODEL_PATH, 'utf8'));
+  } catch (e) {
+    console.log(`[ICE-09] AI 모델 파일을 읽지 못했습니다(그림자 계산 건너뜀, 치명적이지 않음): ${e.message}`);
+    return null;
+  }
+}
+
+/* target(대상일)의 전날 18시 북부산 실측 지면온도 — live_obs.json의 groundAwsEntry는
+   obs_time 그대로인 칸에 저장되므로(Phase B), 전날 18시 칸을 그대로 찾으면 된다.
+   없으면 null(icingAiPredictGroundTemps가 자동으로 without_prev_ts 변형을 쓴다). */
+function findPrevEveningGroundTs(targetIso, icing) {
+  const m = String(targetIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const H = 3600000;
+  const d0 = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], 0, 0);
+  const prevEvening18 = d0 - 6 * H;
+  const obs = loadLiveObs();
+  const entry = obs[String(prevEvening18)];
+  return (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined)
+    ? entry.ground.TS : null;
+}
+
 /* [A] icing.html의 "예보-실측 차이 경고"가 지난 시각에도 "그 시각 직전에 실제로 나왔던 단기예보"를
    찾을 수 있도록, 매 실행 시 받은 단기예보(res.forecast_hourly, icingRunJudge()가 표시용으로 덧붙인
    값 — judge() 판정 자체와는 무관)를 시각별로 저장해둔다. 판정·알림과 완전히 분리된 참고자료라
@@ -1022,6 +1051,17 @@ function build2Message(res) {
       { text: '→ 이른 결빙 가능, 저녁 운항·보행 시간대 주의' },
     ]);
   }
+  if (res.types.includes('AI지면동결')) {
+    const wetReason = res.ice09.wet_rain_hours >= 1
+      ? `비 ${res.ice09.wet_rain_hours}시간`
+      : `기온-이슬점 차 ${res.ice09.wet_dep_min}℃로 습함`;
+    return composeWithLimit([
+      { text: headerLine },
+      { text: `·AI 예측: 새벽 지면온도 ${res.ice09.min_pred_temp}℃(${hourOnlyKo(res.ice09.min_pred_time) || ''}경 영하)`, trimmable: true },
+      { text: `·노면: ${wetReason}` },
+      { text: '→ 젖은 노면이 얼 수 있음, 그늘·보도 점검 (시험 적용 중인 AI 예측 기반 판정)' },
+    ]);
+  }
   // 그 외(알 수 없는 사유) — 안전한 일반 문구로 폴백
   return composeWithLimit([
     { text: headerLine },
@@ -1235,11 +1275,39 @@ function liveObsForDisplay(nowDisplay) {
   };
 }
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar) {
+/* [ICE-09] 어제 이전 판정 기록 중 "실측 지면온도(다음날 채움)"가 아직 비어 있고, 그 대상일
+   00~08시 창이 이미 지난 기록을 live_obs.json의 실제 관측으로 채운다. 판정(level/met)에는
+   전혀 영향 없는 사후 비교용 — 운영 중 AI 예측 오차를 계속 집계하기 위함(실패해도 치명적이지 않음). */
+function backfillActualGroundTemp(log, icing) {
+  const H = 3600000;
+  const obs = loadLiveObs();
+  let changed = false;
+  log.forEach(e => {
+    if (!e.target || e.ice09_actual_ground_temp_min !== null && e.ice09_actual_ground_temp_min !== undefined) return;
+    const m = String(e.target).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return;
+    const d0 = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], 0, 0);
+    const vals = [];
+    for (let k = 0; k <= 8; k++) {
+      const entry = obs[String(d0 + k * H)];
+      if (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) vals.push(entry.ground.TS);
+    }
+    if (vals.length >= 2) {
+      e.ice09_actual_ground_temp_min = Math.min(...vals);
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
   try { log = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log = []; }
+  if (icing) {
+    try { backfillActualGroundTemp(log, icing); } catch (e) { /* 치명적이지 않음 */ }
+  }
   const liveObs = liveObsForDisplay(nowDisplay);
   log.push({
     executed_at: nowDisplay,
@@ -1266,6 +1334,17 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     grid9576: grid9576 || null,
     // [시험] 지나간 시간을 공항 METAR 기준으로 바꿔 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
     shadow_metar: shadowMetar || null,
+    // [ICE-09] AI 지면온도 예측 — 스위치(AI_RULE_ENABLED) 꺼짐이면 ice09_applied는 항상 false이고
+    // level에도 전혀 반영되지 않는다(그림자 운영 기록). ice09_actual_ground_temp_min은 다음날
+    // backfillActualGroundTemp()가 채운다.
+    ai_model_version: res.ice09 ? res.ice09.model_version : null,
+    ai_model_variant: res.ice09 ? res.ice09.model_variant : null,
+    ice09_available: res.ice09 ? res.ice09.available : false,
+    ice09_met: res.ice09 ? res.ice09.met : null,
+    ice09_applied: res.ice09 ? res.ice09.applied : false,
+    ice09_min_pred_temp: res.ice09 ? res.ice09.min_pred_temp : null,
+    ice09_min_pred_time: res.ice09 ? res.ice09.min_pred_time : null,
+    ice09_actual_ground_temp_min: null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -1850,9 +1929,14 @@ async function main() {
   }
   icing.__store.icing_obs_cache = JSON.stringify(obsCacheForSeed);
 
+  // [ICE-09] AI 지면온도 예측 — CONFIG.AI_RULE_ENABLED는 js/icing.js에서 기본 false(스위치 꺼짐).
+  // 모델이 없거나 입력이 부족해도 기존 판정 흐름에는 전혀 영향 없다(judge()가 '판정 불가'로 둠).
+  const aiModel = loadAiModel();
+  const prevEveningGroundTs = findPrevEveningGroundTs(targetIso, icing);
+
   let res;
   try {
-    res = await icing.icingRunJudge(target);
+    res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs);
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
@@ -1922,7 +2006,7 @@ async function main() {
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
     const ref0 = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing);
     return;
   }
 
@@ -1956,7 +2040,7 @@ async function main() {
     // 그 다음 수집 → 6시간 확인(collectReferenceData 안에서) → 시험판정 → 기록 순.
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 발송 실패: ${e.message}`, nowDisplay);
     const refF = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing);
     fail(`카카오 메시지 전송 실패: ${e.message}`);
     return;
   }
@@ -1995,7 +2079,7 @@ async function main() {
   const ref = await collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
   const grid9576 = ref.grid9576, shadowMetar = ref.shadowMetar;
 
-  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576, shadowMetar);
+  appendIcingLog(res, isManual, isManual ? null : kind, true, nowDisplay, grid9576, shadowMetar, icing);
 }
 
 if (require.main === module) {
@@ -2017,4 +2101,5 @@ module.exports = {
   runGrid9576Test, runShadowMetarTest, buildShadowMetarHours,
   metarCloudToSky, metarWxToPty, metarRhFromTd, metarWsdFromKt,
   kmaTempOrNull, kmaNonNegOrNull, isTransientFetchFailure, collectReferenceData,
+  loadAiModel, findPrevEveningGroundTs, backfillActualGroundTemp,
 };

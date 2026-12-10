@@ -192,6 +192,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .unmet-case .desc{padding:0 16px;margin:2px 0 6px}
 .unmet-case ul{padding:0 16px 10px}
 .badge.near{color:var(--lv2);border-color:var(--lv2);background:rgba(255,176,32,.15)}
+.badge.trial{color:#06b6d4;border-color:#06b6d4;background:rgba(6,182,212,.14)}
 .near-count{color:var(--lv0);font-size:.45em;font-family:var(--mono);vertical-align:middle;font-weight:700}
 .gap{color:var(--lv2);font-size:13px;margin-top:3px;font-weight:600}
 .check.mitigation{border-left:4px solid var(--lv2)}
@@ -333,7 +334,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/api.js?v=20261204"></script>
-<script src="js/icing.js?v=20261204d"></script>
+<script src="js/icing.js?v=20261210a"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -351,6 +352,7 @@ const ICE_META = {
   "물고임":   { code:"ICE-06", en:"PONDING FREEZE",     name:"고인 물 동결",              desc:"큰비 뒤 고인 물이 얾" },
   "노면영하": { code:"ICE-07", en:"COLD SURFACE",       name:"노면 선행 동결(그늘·교량)", desc:"기온은 영상이어도 그늘·교량이 먼저 얾" },
   "저녁결빙": { code:"ICE-08", en:"EVENING FREEZE",     name:"야간 조기 동결",            desc:"오늘 저녁부터 얼기 시작" },
+  "AI지면동결": { code:"ICE-09", en:"AI GROUND FREEZE", name:"AI 지면 동결 예측",         desc:"저녁 날씨로 예측한 새벽 지면온도가 영하, 젖은 노면이 얼 수 있음" },
 };
 const MITIGATION_META = { code:"MITIGATION", en:"MITIGATION", name:"해소 요인(조기 일사·강풍 건조)", desc:"해가 빨리 뜨거나 바람이 세 노면이 빨리 마름" };
 /* 근접 판정 공차 — judge()의 level/met에는 전혀 쓰지 않는, 화면 표시 전용 값.
@@ -483,6 +485,29 @@ function checkCardHtml(ck, levelColor){
     <h3>${meta.name}</h3>
     <div class="desc">${meta.desc}</div>
     <ul>${items}</ul>
+  </div>`;
+}
+
+/* [ICE-09] AI 지면온도 예측 — j.checks(8개 기존 유형)와는 별도로 j.ice09에 담겨 온다(추가
+   기능, 기존 유형 배열은 건드리지 않음). CONFIG.AI_RULE_ENABLED(ICING_CONFIG, js/icing.js)가
+   꺼져 있으면(기본값) "시험 운영" 배지를 달고, 이 판정이 위 단계에 반영되지 않았음을 알린다. */
+function ice09CardHtml(j, levelColor){
+  const ice09 = j.ice09;
+  if (!ice09 || !ice09.met) return "";
+  const meta = ICE_META["AI지면동결"];
+  const trial = !ICING_CONFIG.AI_RULE_ENABLED;
+  const wetReason = ice09.wet_rain_hours >= 1 ? `비 ${ice09.wet_rain_hours}시간` : `공기 습한 정도 ${ice09.wet_dep_min}℃`;
+  return `<div class="check met" style="--c:${levelColor}">
+    <div class="row1"><span class="idline">${meta.code} <span class="en">${meta.en}</span></span><span class="badge ${trial?'trial':'y'}">${trial?'시험 운영':'해당'}</span></div>
+    <h3>${meta.name}</h3>
+    <div class="desc">${meta.desc}</div>
+    <ul>
+      <li><div class="line"><span class="mark y">✓</span><span>새벽 지면온도 예측 영하</span></div>
+        <small>최저 ${ice09.min_pred_temp}℃(${ice09.min_pred_time||''}경), 영하 ${ice09.hours_below0}시간</small></li>
+      <li><div class="line"><span class="mark y">✓</span><span>노면 습윤</span></div>
+        <small>${wetReason}</small></li>
+    </ul>
+    ${trial?'<div class="desc" style="margin-top:6px">시험 운영 중인 판정입니다 — 위 결과(단계)에는 반영되지 않았습니다.</div>':''}
   </div>`;
 }
 
@@ -784,6 +809,35 @@ function renderDayStrip(days){
 
 /* [3] 공항 실측(METAR)·북부산 지면온도 — 알림 스크립트가 저장소에 남긴 참고자료를 저장소에서만
    읽는다(브라우저에서 API허브·IEM을 직접 부르지 않음 — 키가 브라우저에 노출되지 않게). */
+/* [ICE-09] AI 지면온도 예측 모델 — raw.githubusercontent.com에서 못 받으면 null(icingJudge가
+   ICE-09를 "판정 불가"로 두고 기존 판정은 그대로 진행한다. 판정 핵심 경로가 아니므로 실패해도
+   사이트 동작에 영향 없음). */
+async function fetchAiModelSafe(){
+  try{
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    let res;
+    try{ res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/ai-model/ground_temp_v1.json", { signal: controller.signal, cache: "no-store" }); }
+    finally{ clearTimeout(timer); }
+    if (!res.ok) return null;
+    const obj = await res.json();
+    return (obj && typeof obj === "object") ? obj : null;
+  }catch(e){ return null; }
+}
+
+/* 대상일 전날 18시 북부산 실측 지면온도 — live_obs.json(groundAwsEntry는 obs_time 그대로인
+   칸에 저장됨, scripts/icing-notify.js와 동일한 키 규칙)에서 찾는다. 없으면 null(모델이
+   자동으로 without_prev_ts 변형을 쓴다). */
+function findPrevEveningGroundTsFromLiveObs(liveObs, targetIso){
+  if (!liveObs || !targetIso) return null;
+  const m = String(targetIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const H = 3600000;
+  const d0 = icingKstMs(+m[1], +m[2]-1, +m[3], 0, 0);
+  const entry = liveObs[String(d0 - 6*H)];
+  return (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) ? entry.ground.TS : null;
+}
+
 async function fetchLiveObsSafe(){
   try{
     const controller = new AbortController();
@@ -841,11 +895,16 @@ async function load(t){
     const forecastHourlyP = fetchForecastHourlySafe();
     const checkinP = fetchCheckinRecords().then(records => ({ records, failed: false }))
       .catch(() => ({ records: null, failed: true }));
+    // [ICE-09] AI 지면온도 예측 — 모델·전날 18시 실측을 먼저 받아 icingRunJudge에 넘긴다(그래야
+    // judge()가 그 실행 한 번 안에서 ICE-09를 같이 계산해 res.ice09로 돌려준다). 둘 다 실패해도
+    // null로 넘어가 ICE-09만 "판정 불가"가 되고 기존 판정 흐름은 그대로 진행된다.
+    const [aiModel, liveObsForAi] = await Promise.all([fetchAiModelSafe(), liveObsP]);
+    const prevEveningGroundTs = findPrevEveningGroundTsFromLiveObs(liveObsForAi, targetIso);
 
     const j = await icingRunJudge(targetObj, (done, total) => {
       const loadingEl = main.querySelector(".loading");
       if (loadingEl && total > 0) loadingEl.textContent = `기상청 자료 받는 중 (${done}/${total})`;
-    });
+    }, aiModel, prevEveningGroundTs);
     target=j.target;
 
     // 판정 화면(단계·조건·그래프)을 기상청 자료만으로 먼저 그린다 — 부가 자료 줄은 아직
@@ -1280,7 +1339,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     if (rainEnd) dimExtra.push(`실제 비 그침 <b>${rainEnd}</b>(공항 관측)`);
     const met = j.checks.filter(ck=>ck.met);
     const unmet = j.checks.filter(ck=>ck.met===false);
-    const metCards = met.map(ck=>checkCardHtml(ck, c)).join("");
+    const metCards = met.map(ck=>checkCardHtml(ck, c)).join("") + ice09CardHtml(j, c);
     const nearCases = unmet.filter(isCheckNear);
     const unmetCases = unmet.map(ck=>unmetCaseHtml(ck)).join("");
     const unmetHtml = unmet.length ? `<details class="unmet-wrap"><summary>유형별 판정 보기 (${unmet.length}개 유형 해당 없음)</summary>${unmetCases}</details>` : "";
