@@ -991,7 +991,8 @@
   "precip_start_ms": null,
   "freeze_avg_wind": null,
   "alert_kind": null,
-  "sent": false
+  "sent": false,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 17:30",
@@ -1015,7 +1016,8 @@
   "alert_kind": null,
   "sent": true,
   "live_metar_t": 16,
-  "live_ground_ts": 12.9
+  "live_ground_ts": 12.9,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 18:30",
@@ -1039,7 +1041,8 @@
   "alert_kind": null,
   "sent": true,
   "live_metar_t": 16,
-  "live_ground_ts": 11.7
+  "live_ground_ts": 11.7,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 19:35",
@@ -1063,7 +1066,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 11
+  "live_ground_ts": 11,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 20:35",
@@ -1087,7 +1091,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 11
+  "live_ground_ts": 11,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 21:35",
@@ -1111,7 +1116,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": 10.7
+  "live_ground_ts": 10.7,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 22:35",
@@ -1135,7 +1141,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": 10.4
+  "live_ground_ts": 10.4,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-11-30 23:35",
@@ -1159,7 +1166,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 00:35",
@@ -1183,7 +1191,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": 10.9
+  "live_ground_ts": 10.9,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 01:35",
@@ -1207,7 +1216,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 02:35",
@@ -1231,7 +1241,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 10.3
+  "live_ground_ts": 10.3,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 03:35",
@@ -1255,7 +1266,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 9.6
+  "live_ground_ts": 9.6,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 04:35",
@@ -1279,7 +1291,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 9.5
+  "live_ground_ts": 9.5,
+  "ice09_actual_ground_temp_min": 9.5
  },
  {
   "executed_at": "2026-12-01 13:59",
@@ -1303,7 +1316,8 @@
   "alert_kind": null,
   "sent": true,
   "live_metar_t": 20,
-  "live_ground_ts": 16.8
+  "live_ground_ts": 16.8,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 15:27",
@@ -1327,7 +1341,8 @@
   "alert_kind": null,
   "sent": true,
   "live_metar_t": 19,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 16:35",
@@ -1351,7 +1366,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 19,
-  "live_ground_ts": 15.3
+  "live_ground_ts": 15.3,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 17:35",
@@ -1375,7 +1391,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 17,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 18:35",
@@ -1399,7 +1416,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 12.7
+  "live_ground_ts": 12.7,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 19:35",
@@ -1423,7 +1441,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 11.4
+  "live_ground_ts": 11.4,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 20:35",
@@ -1447,7 +1466,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 11,
-  "live_ground_ts": 10.5
+  "live_ground_ts": 10.5,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 21:35",
@@ -1471,7 +1491,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 12,
-  "live_ground_ts": 9.6
+  "live_ground_ts": 9.6,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 22:35",
@@ -1495,7 +1516,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 10,
-  "live_ground_ts": 8.9
+  "live_ground_ts": 8.9,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-01 23:35",
@@ -1519,7 +1541,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 10,
-  "live_ground_ts": 8.3
+  "live_ground_ts": 8.3,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-02 00:35",
@@ -1543,7 +1566,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 9,
-  "live_ground_ts": 7.7
+  "live_ground_ts": 7.7,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-02 01:35",
@@ -1567,7 +1591,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 7,
-  "live_ground_ts": 7.3
+  "live_ground_ts": 7.3,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-02 02:35",
@@ -1591,7 +1616,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 8,
-  "live_ground_ts": 6.8
+  "live_ground_ts": 6.8,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-02 04:35",
@@ -1615,7 +1641,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 5,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-02 16:35",
@@ -1639,7 +1666,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 18,
-  "live_ground_ts": 15.7
+  "live_ground_ts": 15.7,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 17:35",
@@ -1663,7 +1691,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": 14.4
+  "live_ground_ts": 14.4,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 18:31",
@@ -1687,7 +1716,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 12.9
+  "live_ground_ts": 12.9,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 19:35",
@@ -1711,7 +1741,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 11.6
+  "live_ground_ts": 11.6,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 20:35",
@@ -1735,7 +1766,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 11.6
+  "live_ground_ts": 11.6,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 21:35",
@@ -1759,7 +1791,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 11.4
+  "live_ground_ts": 11.4,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 22:35",
@@ -1783,7 +1816,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 11.6
+  "live_ground_ts": 11.6,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-02 23:35",
@@ -1807,7 +1841,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-03 00:35",
@@ -1831,7 +1866,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": 11.9
+  "live_ground_ts": 11.9,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-03 01:35",
@@ -1855,7 +1891,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 14,
-  "live_ground_ts": 12
+  "live_ground_ts": 12,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-03 03:35",
@@ -1885,7 +1922,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 13,
-  "live_ground_ts": 12.2
+  "live_ground_ts": 12.2,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-03 04:35",
@@ -1909,7 +1947,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 13,
-  "live_ground_ts": 12.3
+  "live_ground_ts": 12.3,
+  "ice09_actual_ground_temp_min": 12
  },
  {
   "executed_at": "2026-12-03 16:35",
@@ -1933,7 +1972,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 20,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 17:35",
@@ -1957,7 +1997,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 19,
-  "live_ground_ts": 16.2
+  "live_ground_ts": 16.2,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 18:05",
@@ -1981,7 +2022,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 16,
-  "live_ground_ts": 15.1
+  "live_ground_ts": 15.1,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 19:35",
@@ -2005,7 +2047,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 15,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 20:35",
@@ -2029,7 +2072,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 13,
-  "live_ground_ts": 11.9
+  "live_ground_ts": 11.9,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 21:35",
@@ -2053,7 +2097,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 13,
-  "live_ground_ts": 10.7
+  "live_ground_ts": 10.7,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 22:35",
@@ -2077,7 +2122,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 9,
-  "live_ground_ts": 9.7
+  "live_ground_ts": 9.7,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-03 23:35",
@@ -2101,7 +2147,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 10,
-  "live_ground_ts": null
+  "live_ground_ts": null,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 00:35",
@@ -2125,7 +2172,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 9,
-  "live_ground_ts": 9.3
+  "live_ground_ts": 9.3,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 01:35",
@@ -2149,7 +2197,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 9,
-  "live_ground_ts": 8.4
+  "live_ground_ts": 8.4,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 02:35",
@@ -2173,7 +2222,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 8,
-  "live_ground_ts": 7.8
+  "live_ground_ts": 7.8,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 03:35",
@@ -2197,7 +2247,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 8,
-  "live_ground_ts": 7.3
+  "live_ground_ts": 7.3,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 04:35",
@@ -2221,7 +2272,8 @@
   "alert_kind": null,
   "sent": false,
   "live_metar_t": 6,
-  "live_ground_ts": 6.8
+  "live_ground_ts": 6.8,
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 09:39",
@@ -2259,7 +2311,8 @@
     "avg_temp_diff": 0.8,
     "rain_hour_diff_count": 0
    }
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 09:43",
@@ -2297,7 +2350,8 @@
     "avg_temp_diff": 0.8,
     "rain_hour_diff_count": 0
    }
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-04 16:35",
@@ -2343,7 +2397,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 17:35",
@@ -2389,7 +2444,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 18:35",
@@ -2435,7 +2491,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 19:35",
@@ -2481,7 +2538,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 20:35",
@@ -2527,7 +2585,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 21:35",
@@ -2573,7 +2632,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 22:35",
@@ -2619,7 +2679,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 23:35",
@@ -2665,7 +2726,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 00:35",
@@ -2711,7 +2773,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 01:35",
@@ -2757,7 +2820,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 02:35",
@@ -2803,7 +2867,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 03:35",
@@ -2849,7 +2914,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 04:35",
@@ -2895,7 +2961,8 @@
    "morning_min_temp": 5,
    "last_rain_time": null,
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 16:35",
@@ -3539,7 +3606,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 17:35",
@@ -3585,7 +3653,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 18:35",
@@ -3631,7 +3700,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 19:35",
@@ -3677,7 +3747,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 20:35",
@@ -3723,7 +3794,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 21:35",
@@ -3769,7 +3841,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 22:35",
@@ -3815,7 +3888,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 23:35",
@@ -3861,7 +3935,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 00:35",
@@ -3907,7 +3982,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 01:24",
@@ -3953,7 +4029,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 02:35",
@@ -3999,7 +4076,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 03:35",
@@ -4045,7 +4123,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 04:31",
@@ -4091,7 +4170,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 16:35",
@@ -4137,7 +4217,8 @@
    "morning_min_temp": 14,
    "last_rain_time": "12/08 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 17:35",
@@ -4183,7 +4264,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 18:35",
@@ -4229,7 +4311,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 19:35",
@@ -4275,7 +4358,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 20:35",
@@ -4321,7 +4405,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 21:35",
@@ -4367,7 +4452,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 22:35",
@@ -4413,7 +4499,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 23시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 23:35",
@@ -4459,7 +4546,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 22시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 00:35",
@@ -4505,7 +4593,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 22시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 01:35",
@@ -4551,7 +4640,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 22시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 02:35",
@@ -4597,7 +4687,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/07 22시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 03:35",
@@ -4643,7 +4734,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/08 03시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 04:35",
@@ -4689,7 +4781,8 @@
    "morning_min_temp": 13,
    "last_rain_time": "12/08 04시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 16:35",
@@ -4736,7 +4829,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 17:35",
@@ -4783,7 +4877,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 18:35",
@@ -4830,7 +4925,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 19:35",
@@ -4877,7 +4973,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 20:35",
@@ -4924,7 +5021,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 21:35",
@@ -4971,7 +5069,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 22:35",
@@ -5018,7 +5117,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 23:35",
@@ -5065,7 +5165,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 00:35",
@@ -5112,7 +5213,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 01:35",
@@ -5159,7 +5261,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 02:35",
@@ -5206,7 +5309,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 03:35",
@@ -5253,7 +5357,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 04:33",
@@ -5300,7 +5405,8 @@
    "morning_min_temp": 10,
    "last_rain_time": "12/09 05시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 16:35",
@@ -5347,7 +5453,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 17:35",
@@ -5394,7 +5501,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 18:35",
@@ -5441,7 +5549,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 19:35",
@@ -5488,7 +5597,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 20:35",
@@ -5535,7 +5645,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 21:36",
@@ -5582,7 +5693,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 22:35",
@@ -5629,7 +5741,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 23:35",
@@ -5676,7 +5789,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 00:35",
@@ -5723,7 +5837,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 01:35",
@@ -5770,7 +5885,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 01시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 02:35",
@@ -5817,7 +5933,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 02시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 03:35",
@@ -5864,7 +5981,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 03시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 04:35",
@@ -5911,7 +6029,8 @@
    "morning_min_temp": 8,
    "last_rain_time": "12/10 04시",
    "mismatch": false
-  }
+  },
+  "ice09_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 16:35",
@@ -6006,5 +6125,60 @@
    "last_rain_time": "12/10 18시",
    "mismatch": false
   }
+ },
+ {
+  "executed_at": "2026-12-10 18:35",
+  "is_manual": false,
+  "target": "2026-12-11",
+  "level": 0,
+  "level_name": "정상",
+  "types": [],
+  "downgrade_types": [],
+  "caution_reason": null,
+  "forecast_base": "12/10 17:00 발표",
+  "morning_min_temp": 4,
+  "night_min_temp": 4,
+  "last_rain_time": "12/10 17시",
+  "last_rain_ms": 1796922000000,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "live_metar_t": 9,
+  "live_ground_ts": 10,
+  "live_ground_obs_time": "2026-12-10 17:00",
+  "grid9576": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 4,
+   "last_rain_time": "12/10 17시",
+   "mismatch": false,
+   "diff_summary": {
+    "compared_hours": 19,
+    "max_temp_diff": 1,
+    "avg_temp_diff": 0.1,
+    "rain_hour_diff_count": 0
+   }
+  },
+  "shadow_metar": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 4,
+   "last_rain_time": "12/10 17시",
+   "mismatch": false
+  },
+  "ai_model_version": "ground_temp_v1",
+  "ai_model_variant": "without_prev_ts",
+  "ice09_available": true,
+  "ice09_met": false,
+  "ice09_applied": false,
+  "ice09_min_pred_temp": 3,
+  "ice09_min_pred_time": "12/11 05시",
+  "ice09_actual_ground_temp_min": null
  }
 ]
