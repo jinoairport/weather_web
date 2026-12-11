@@ -7024,5 +7024,60 @@
   "ice09_min_pred_temp": 3.5,
   "ice09_min_pred_time": "12/12 04시",
   "ice09_actual_ground_temp_min": null
+ },
+ {
+  "executed_at": "2026-12-11 22:35",
+  "is_manual": false,
+  "target": "2026-12-12",
+  "level": 0,
+  "level_name": "정상",
+  "types": [],
+  "downgrade_types": [],
+  "caution_reason": null,
+  "forecast_base": "12/11 20:00 발표",
+  "morning_min_temp": 3,
+  "night_min_temp": 3,
+  "last_rain_time": null,
+  "last_rain_ms": null,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "live_metar_t": 7,
+  "live_ground_ts": 7.4,
+  "live_ground_obs_time": "2026-12-11 20:00",
+  "grid9576": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 3,
+   "last_rain_time": null,
+   "mismatch": false,
+   "diff_summary": {
+    "compared_hours": 16,
+    "max_temp_diff": 0,
+    "avg_temp_diff": 0,
+    "rain_hour_diff_count": 0
+   }
+  },
+  "shadow_metar": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 3,
+   "last_rain_time": null,
+   "mismatch": false
+  },
+  "ai_model_version": "ground_temp_v1",
+  "ai_model_variant": "with_prev_ts",
+  "ice09_available": true,
+  "ice09_met": false,
+  "ice09_applied": false,
+  "ice09_min_pred_temp": 3.5,
+  "ice09_min_pred_time": "12/12 04시",
+  "ice09_actual_ground_temp_min": null
  }
 ]
