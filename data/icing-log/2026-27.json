@@ -6842,5 +6842,22 @@
   "ice09_min_pred_temp": 1.8,
   "ice09_min_pred_time": "12/12 04시",
   "ice09_actual_ground_temp_min": null
+ },
+ {
+  "executed_at": "2026-12-11 18:35",
+  "is_manual": false,
+  "target": "2026-12-12",
+  "level": null,
+  "level_name": "조회 실패",
+  "reason": "목업·옛 예보 응답(base=⚠목업)",
+  "sent": false,
+  "alert_kind": null
+ },
+ {
+  "executed_at": "2026-12-11 18:35",
+  "anomaly": true,
+  "anomaly_category": "기상청 조회 실패",
+  "reason": "기상청 조회 실패",
+  "sent": true
  }
 ]
