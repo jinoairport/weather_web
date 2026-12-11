@@ -30,8 +30,9 @@ except ImportError:
     pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT_DIR = os.path.join(HERE, "..", "data", "stn296")
-STN = "296"
+# [296 vs 108 비교용] 세 번째 인자로 다른 지점(예: 108 서울)을 줄 수 있다 — 기본은 그대로 296.
+STN = sys.argv[3] if len(sys.argv) > 3 else "296"
+OUT_DIR = os.path.join(HERE, "..", "data", f"stn{STN}")
 
 # 기상청 결측 표기 — 항목별로 다르다(지시사항 그대로).
 TEMP_FIELDS = {"TA", "TD", "TS", "TE_005", "TE_01", "TE_02", "TE_03"}  # -50℃ 이하 결측
@@ -123,6 +124,7 @@ def main():
 
     by_year = {}
     total_new_hours = 0
+    failed_months = []
     for ym in months:
         year = ym[:4]
         if year not in by_year:
@@ -130,7 +132,15 @@ def main():
         if ym in by_year[year].get("_months_done", []):
             print(f"  {ym}: 이미 있음(건너뜀)")
             continue
-        rows = fetch_month(key, ym)
+        try:
+            rows = fetch_month(key, ym)
+        except RuntimeError as e:
+            # 한 달이 4회 재시도 끝에 실패해도 전체를 중단하지 않고 건너뛴다(재실행 시 다시 시도됨,
+            # _months_done에 안 넣으므로). 여기서 죽으면 이미 모은 다른 달까지 통째로 날아간다.
+            print(f"  {ym}: 수집 실패, 건너뜀({e})", file=sys.stderr)
+            failed_months.append(ym)
+            time.sleep(1.5)
+            continue
         kept = 0
         for row in rows:
             tm = row.get("TM")
@@ -142,6 +152,7 @@ def main():
         by_year[year].setdefault("_months_done", []).append(ym)
         total_new_hours += kept
         print(f"  {ym}: {kept}시간 수집")
+        save_year_file(year, by_year[year])  # 매 달마다 즉시 저장 — 도중에 죽어도 그때까지 분량은 보존
         time.sleep(1.5)  # 하루 한도를 넘지 않게 호출 간격을 둠
 
     for year, data in by_year.items():
@@ -149,6 +160,9 @@ def main():
         print(f"저장: {path} ({len(data.get('hours', {}))}시간 누적)")
 
     print(f"\n이번 실행 신규 수집: {total_new_hours}시간")
+    if failed_months:
+        print(f"수집 실패(건너뜀, 재실행하면 재시도): {len(failed_months)}개월 {failed_months}",
+              file=sys.stderr)
 
 
 if __name__ == "__main__":

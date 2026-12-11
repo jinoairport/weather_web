@@ -6,3 +6,4 @@ __pycache__/
 .icing-state/
 run_server.vbs
 server.log
+tools/data/stn108/
