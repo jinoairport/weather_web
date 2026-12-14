@@ -2398,7 +2398,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 17:35",
@@ -2445,7 +2446,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 18:35",
@@ -2492,7 +2494,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 19:35",
@@ -2539,7 +2542,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 20:35",
@@ -2586,7 +2590,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 21:35",
@@ -2633,7 +2638,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 22:35",
@@ -2680,7 +2686,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-04 23:35",
@@ -2727,7 +2734,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 00:35",
@@ -2774,7 +2782,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 01:35",
@@ -2821,7 +2830,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 02:35",
@@ -2868,7 +2878,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 03:35",
@@ -2915,7 +2926,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 04:35",
@@ -2962,7 +2974,8 @@
    "last_rain_time": null,
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 6.8
+  "ice09_actual_ground_temp_min": 6.8,
+  "ai_actual_ground_temp_min": 6.8
  },
  {
   "executed_at": "2026-12-05 16:35",
@@ -3607,7 +3620,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 17:35",
@@ -3654,7 +3668,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 18:35",
@@ -3701,7 +3716,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 19:35",
@@ -3748,7 +3764,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 20:35",
@@ -3795,7 +3812,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 21:35",
@@ -3842,7 +3860,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 22:35",
@@ -3889,7 +3908,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-06 23:35",
@@ -3936,7 +3956,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 00:35",
@@ -3983,7 +4004,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 01:24",
@@ -4030,7 +4052,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 02:35",
@@ -4077,7 +4100,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 03:35",
@@ -4124,7 +4148,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 04:31",
@@ -4171,7 +4196,8 @@
    "last_rain_time": "12/07 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 16:35",
@@ -4218,7 +4244,8 @@
    "last_rain_time": "12/08 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 17:35",
@@ -4265,7 +4292,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 18:35",
@@ -4312,7 +4340,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 19:35",
@@ -4359,7 +4388,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 20:35",
@@ -4406,7 +4436,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 21:35",
@@ -4453,7 +4484,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 22:35",
@@ -4500,7 +4532,8 @@
    "last_rain_time": "12/07 23시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-07 23:35",
@@ -4547,7 +4580,8 @@
    "last_rain_time": "12/07 22시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 00:35",
@@ -4594,7 +4628,8 @@
    "last_rain_time": "12/07 22시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 01:35",
@@ -4641,7 +4676,8 @@
    "last_rain_time": "12/07 22시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 02:35",
@@ -4688,7 +4724,8 @@
    "last_rain_time": "12/07 22시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 03:35",
@@ -4735,7 +4772,8 @@
    "last_rain_time": "12/08 03시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 04:35",
@@ -4782,7 +4820,8 @@
    "last_rain_time": "12/08 04시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 13.3
+  "ice09_actual_ground_temp_min": 13.3,
+  "ai_actual_ground_temp_min": 13.3
  },
  {
   "executed_at": "2026-12-08 16:35",
@@ -4830,7 +4869,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 17:35",
@@ -4878,7 +4918,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 18:35",
@@ -4926,7 +4967,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 19:35",
@@ -4974,7 +5016,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 20:35",
@@ -5022,7 +5065,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 21:35",
@@ -5070,7 +5114,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 22:35",
@@ -5118,7 +5163,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-08 23:35",
@@ -5166,7 +5212,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 00:35",
@@ -5214,7 +5261,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 01:35",
@@ -5262,7 +5310,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 02:35",
@@ -5310,7 +5359,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 03:35",
@@ -5358,7 +5408,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 04:33",
@@ -5406,7 +5457,8 @@
    "last_rain_time": "12/09 05시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 10.3
+  "ice09_actual_ground_temp_min": 10.3,
+  "ai_actual_ground_temp_min": 10.3
  },
  {
   "executed_at": "2026-12-09 16:35",
@@ -5454,7 +5506,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 17:35",
@@ -5502,7 +5555,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 18:35",
@@ -5550,7 +5604,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 19:35",
@@ -5598,7 +5653,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 20:35",
@@ -5646,7 +5702,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 21:36",
@@ -5694,7 +5751,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 22:35",
@@ -5742,7 +5800,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-09 23:35",
@@ -5790,7 +5849,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 00:35",
@@ -5838,7 +5898,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 01:35",
@@ -5886,7 +5947,8 @@
    "last_rain_time": "12/10 01시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 02:35",
@@ -5934,7 +5996,8 @@
    "last_rain_time": "12/10 02시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 03:35",
@@ -5982,7 +6045,8 @@
    "last_rain_time": "12/10 03시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 04:35",
@@ -6030,7 +6094,8 @@
    "last_rain_time": "12/10 04시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 8.5
+  "ice09_actual_ground_temp_min": 8.5,
+  "ai_actual_ground_temp_min": 8.5
  },
  {
   "executed_at": "2026-12-10 16:35",
@@ -6078,7 +6143,8 @@
    "last_rain_time": "12/10 18시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 17:35",
@@ -6126,7 +6192,8 @@
    "last_rain_time": "12/10 18시",
    "mismatch": false
   },
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 18:35",
@@ -6181,7 +6248,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 19:35",
@@ -6236,7 +6304,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 20:35",
@@ -6291,7 +6360,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 21:37",
@@ -6346,7 +6416,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 22:35",
@@ -6401,7 +6472,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-10 23:35",
@@ -6456,7 +6528,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 00:35",
@@ -6511,7 +6584,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 01:35",
@@ -6566,7 +6640,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 7.2
+  "ice09_actual_ground_temp_min": 7.2,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 02:36",
@@ -6621,7 +6696,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 6.5
+  "ice09_actual_ground_temp_min": 6.5,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 03:35",
@@ -6676,7 +6752,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 5.8
+  "ice09_actual_ground_temp_min": 5.8,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 04:35",
@@ -6731,7 +6808,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.6,
   "ice09_min_pred_time": "12/11 05시",
-  "ice09_actual_ground_temp_min": 4
+  "ice09_actual_ground_temp_min": 4,
+  "ai_actual_ground_temp_min": 4
  },
  {
   "executed_at": "2026-12-11 16:35",
@@ -6786,7 +6864,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 1.2,
   "ice09_min_pred_time": "12/12 06시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 17:35",
@@ -6841,7 +6920,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 1.8,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 18:35",
@@ -6852,7 +6932,8 @@
   "reason": "목업·옛 예보 응답(base=⚠목업)",
   "sent": false,
   "alert_kind": null,
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 18:35",
@@ -6914,7 +6995,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 1.8,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 20:35",
@@ -6969,7 +7051,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.5,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 21:35",
@@ -7024,7 +7107,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.5,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 22:35",
@@ -7079,7 +7163,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.5,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-11 23:35",
@@ -7134,7 +7219,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.6,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 00:35",
@@ -7189,7 +7275,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.6,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 01:35",
@@ -7244,7 +7331,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.6,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 02:35",
@@ -7299,7 +7387,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.6,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.7
+  "ice09_actual_ground_temp_min": 4.7,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 03:35",
@@ -7354,7 +7443,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.6,
   "ice09_min_pred_time": "12/12 04시",
-  "ice09_actual_ground_temp_min": 4.3
+  "ice09_actual_ground_temp_min": 4.3,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 04:35",
@@ -7409,7 +7499,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 3.7,
   "ice09_min_pred_time": "12/12 05시",
-  "ice09_actual_ground_temp_min": 3.2
+  "ice09_actual_ground_temp_min": 3.2,
+  "ai_actual_ground_temp_min": 3.2
  },
  {
   "executed_at": "2026-12-12 16:35",
@@ -7464,7 +7555,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 2.7,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 17:35",
@@ -7519,7 +7611,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 2.7,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 18:35",
@@ -7574,7 +7667,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 2.7,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 19:35",
@@ -7629,7 +7723,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 2.7,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 20:35",
@@ -7684,7 +7779,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 21:35",
@@ -7739,7 +7835,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 22:35",
@@ -7794,7 +7891,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-12 23:35",
@@ -7849,7 +7947,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4.1,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 00:35",
@@ -7904,7 +8003,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4.3,
   "ice09_min_pred_time": "12/13 01시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 01:35",
@@ -7959,7 +8059,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4.4,
   "ice09_min_pred_time": "12/13 02시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 02:35",
@@ -8014,7 +8115,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 4.5,
   "ice09_min_pred_time": "12/13 03시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 03:35",
@@ -8069,7 +8171,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.5,
   "ice09_min_pred_time": "12/13 04시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 04:35",
@@ -8124,7 +8227,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 5.5,
   "ice09_min_pred_time": "12/13 00시",
-  "ice09_actual_ground_temp_min": 6.4
+  "ice09_actual_ground_temp_min": 6.4,
+  "ai_actual_ground_temp_min": 6.4
  },
  {
   "executed_at": "2026-12-13 16:35",
@@ -8179,7 +8283,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 6.7,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 17:35",
@@ -8234,7 +8339,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 7.2,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 18:35",
@@ -8289,7 +8395,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 7.2,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 19:35",
@@ -8344,7 +8451,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 7.1,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 20:35",
@@ -8399,7 +8507,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 9,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 21:35",
@@ -8454,7 +8563,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.9,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 22:35",
@@ -8509,7 +8619,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.9,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-13 23:35",
@@ -8564,7 +8675,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 9,
   "ice09_min_pred_time": "12/14 03시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 00:35",
@@ -8619,7 +8731,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 01:35",
@@ -8630,7 +8743,8 @@
   "reason": "목업·옛 예보 응답(base=⚠목업)",
   "sent": false,
   "alert_kind": null,
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 02:35",
@@ -8685,7 +8799,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 03:35",
@@ -8740,7 +8855,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 9
+  "ice09_actual_ground_temp_min": 9,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 04:35",
@@ -8795,7 +8911,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 8.3
+  "ice09_actual_ground_temp_min": 8.3,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 08:45",
@@ -8850,7 +8967,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 8.3
+  "ice09_actual_ground_temp_min": 8.3,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 08:46",
@@ -8905,7 +9023,8 @@
   "ice09_applied": false,
   "ice09_min_pred_temp": 8.5,
   "ice09_min_pred_time": "12/14 00시",
-  "ice09_actual_ground_temp_min": 8.3
+  "ice09_actual_ground_temp_min": 8.3,
+  "ai_actual_ground_temp_min": 8.3
  },
  {
   "executed_at": "2026-12-14 16:35",
@@ -9009,5 +9128,67 @@
   "ice09_min_pred_temp": 4.6,
   "ice09_min_pred_time": "12/15 05시",
   "ice09_actual_ground_temp_min": null
+ },
+ {
+  "executed_at": "2026-12-14 18:35",
+  "is_manual": false,
+  "target": "2026-12-15",
+  "level": 0,
+  "level_name": "정상",
+  "types": [],
+  "downgrade_types": [],
+  "caution_reason": null,
+  "forecast_base": "12/14 17:00 발표",
+  "morning_min_temp": 6,
+  "night_min_temp": 6,
+  "last_rain_time": "12/14 21시",
+  "last_rain_ms": 1797282000000,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "me_sent": null,
+  "friends_sent": null,
+  "live_metar_t": 8,
+  "live_ground_ts": 8.3,
+  "live_ground_obs_time": "2026-12-14 17:00",
+  "grid9576": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 6,
+   "last_rain_time": "12/14 21시",
+   "mismatch": false,
+   "diff_summary": {
+    "compared_hours": 19,
+    "max_temp_diff": 1,
+    "avg_temp_diff": 0.2,
+    "rain_hour_diff_count": 0
+   }
+  },
+  "shadow_metar": {
+   "level": 0,
+   "level_name": "정상",
+   "types": [],
+   "morning_min_temp": 6,
+   "last_rain_time": "12/14 21시",
+   "mismatch": false
+  },
+  "ai_model_version_v1": "ground_temp_v1",
+  "ai_model_version_v2": "ground_temp_v2",
+  "ai_theta": -0.3,
+  "ai_k_hours": 3,
+  "ai_available": true,
+  "ai_applied": false,
+  "ai_corrected_types": [],
+  "ai_min_pred_temp": 1.1,
+  "ai_min_pred_time": "12/14 23시",
+  "ai_actual_ground_temp_min": null,
+  "ai_recent_ground_ts_source": "real_delayed",
+  "ai_recent_ground_ts_value": 9.1,
+  "ai_recent_ground_ts_age_hours": 2.6
  }
 ]
