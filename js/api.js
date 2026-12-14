@@ -576,7 +576,12 @@ async function fetchWeatherData(mode, opts) {
       _lastGoodStale = true;
       return { ..._lastGoodData, baseTimeDisplay: display, errorKind };
     }
-    console.error('API키 설정 확인: ⚙ 설정 → 기상청 오픈API 서비스키 입력 (data.go.kr)');
+    // scripts/icing-notify.js(운영 스크립트, Node)에서 불린 경우는 이 웹 화면 전용 안내를
+    // 찍지 않는다 — 위 '[KMA API 오류]' 줄에 실제 원인이 이미 남는다. 사이트(icing.html)는
+    // __ICING_CLI__를 설정하지 않으므로 이 분기 자체가 없고 화면 동작은 그대로다.
+    if (typeof globalThis === 'undefined' || !globalThis.__ICING_CLI__) {
+      console.error('API키 설정 확인: ⚙ 설정 → 기상청 오픈API 서비스키 입력 (data.go.kr)');
+    }
     return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '⚠목업', weatherWarnings: [], errorKind };
   }
 }
