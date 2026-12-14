@@ -1061,6 +1061,26 @@ function build1Message(res, icing) {
   ]);
 }
 
+/* [AI 보정 전용 1통] — 기존 판정(기상청 예보 기준)은 정상·관심인데 AI 노면온도 보정만으로
+   '주의'가 된 경우(res.ai.applied===true) 전용 문구. AI_RULE_ENABLED가 켜진 뒤에만 실제로
+   쓰인다(스위치 꺼짐인 지금은 이 함수가 호출되는 경로 자체가 없음 — 구현·시험만 해둔다).
+   일반 build1Message와 다른 점: (1) 레벨 표시를 「주의·AI 예측(시범)」로 구분, (2) 근거에
+   AI 지면온도 예측값을 명시, (3) "■조치"를 기존 조치 문구가 아니라 시범 운영 한계를 명시한
+   "조기출근 없음 · 다음 날 점검 결과 입력"으로 바꿔 — 위험 조치(05시 조기출근)는 AI만으로는
+   절대 나가지 않는다는 원칙을 메시지 문구로도 드러낸다. */
+function buildAiCorrectedMessage(res) {
+  const header = fmtHeaderDate(res.target);
+  const ai = res.ai || {};
+  const predTime = hourOnlyKo(ai.min_pred_time) || '새벽';
+  const predTemp = ai.min_pred_temp != null ? `${ai.min_pred_temp}℃` : '영하권';
+  return composeWithLimit([
+    { text: `[김해공항 노면결빙 예보] ${header} 새벽 「주의·AI 예측(시범)」` },
+    { text: `■근거: AI 지면온도 예측: ${predTime} ${predTemp}(기온 예보보다 낮음)`, trimmable: true },
+    { text: '■조치: 조기출근 없음 · 다음 날 점검 결과(결빙 유무·위치) 입력' },
+    { text: '※시험 운영 — 실제 조치는 기존 기상청 예보 기준 판정을 따릅니다' },
+  ]);
+}
+
 /* 09시 기온 — early_recovery 하향 사유 문구("09시 5℃")에서 그대로 추출(판정 로직에 새 필드 추가 없이 재사용) */
 function extractRecoverTemp09(res) {
   const d = (res.downgrades || []).find(x => x.includes('조기 회복'));
@@ -2042,6 +2062,42 @@ async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakao
      (sixHourSnowOrFreezingRainUpgrade가 그 판단만 하고, 실제 level 반영은 main()이 한다). */
 const MONITOR_24H_ENABLED = false; // 운영 전환 시 true로 — 그 전까지는 아래 함수들이 호출되지 않음
 
+/* 그 target(targetIso)에 대해 이미 그 alert_kind로 실제 발송된 기록이 있는지(반복 발송 금지,
+   수동 테스트는 집계 제외) — maxAlertedLevel·lastAlertEntry와 같은 패턴. */
+function alertKindSentForTarget(log, targetIso, kind) {
+  return log.some(e => e.target === targetIso && e.sent && !e.is_manual && e.alert_kind === kind);
+}
+
+/* 05~11시 "결빙 지속/해소" 판단에 북부산 실측 지면온도(recentGroundTs, stage 3에서 연결)를
+   보조 근거로 쓴다 — buildRecentGroundTs()가 이미 적용한 신선도 기준(real ≤2.5h, real_delayed
+   2.5~3.5h, 그 외 fallback/none)을 그대로 재사용(새 기준 만들지 않음). 신뢰 못 할 값(fallback·
+   none)은 "여전히 언 상태"의 근거로 쓰지 않는다(과다 지속 방지 — METAR 기반 res.level만 본다). */
+function morningGroundStillFreezing(recentGroundTs) {
+  if (!recentGroundTs) return false;
+  if (recentGroundTs.source !== 'real' && recentGroundTs.source !== 'real_delayed') return false;
+  return typeof recentGroundTs.value === 'number' && recentGroundTs.value <= 0;
+}
+
+/* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
+   인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, monitor24hEnabled, snowHit }) {
+  const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
+  if (monitor24hEnabled && snowHit && snowHit.trigger
+    && !alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow')) {
+    return 'daytime_snow';
+  }
+  if (inMorningWindow && maxAlerted >= 2) {
+    const stillIcy = res.level >= 2 || morningGroundStillFreezing(recentGroundTs);
+    if (stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_persist')) return 'morning_persist';
+    if (!stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) return 'morning_resolved';
+    return null;
+  }
+  if (res.level >= 2 && maxAlerted < 2) return 'initial';
+  if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
+  if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted) return 'cleanup';
+  return null;
+}
+
 /* 지금부터 6시간 안에 눈 계열(PTY 2=비/눈, 3=눈, 6=빗방울눈날림, 7=눈날림) 또는 1℃ 이하에서
    내리는 비(PTY 1, T<=1)가 예보에 있으면 '주의' 이상으로 올릴 근거를 돌려준다.
    forecastHourly: res.forecast_hourly(icingRunJudge가 덧붙인 {dt,T,REH,PTY,PCP} 배열). */
@@ -2322,6 +2378,23 @@ async function main() {
 
   console.log(`판정 단계: ${res.level_name}`);
 
+  // [24시간 감시 확대 — 전 시간대] 6시간 내 눈·진눈깨비/영하권 비 예보가 있으면 '주의' 이상으로
+  // 올린다(판단은 sixHourSnowOrFreezingRainUpgrade, level 반영은 여기서). MONITOR_24H_ENABLED가
+  // 꺼져 있으면(기본) 전혀 호출되지 않아 기존 동작과 100% 동일하다.
+  let snowHit = { trigger: false };
+  if (MONITOR_24H_ENABLED) {
+    try {
+      snowHit = sixHourSnowOrFreezingRainUpgrade(res.forecast_hourly, nowMs, icing);
+    } catch (e) {
+      console.log(`6시간 강설 판단 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+    }
+    if (snowHit.trigger && res.level < 2) {
+      res.level = 2;
+      res.level_name = '주의';
+      console.log(`판정 단계: 6시간 내 강설·영하권 비 예보로 '주의' 상향(${snowHit.reason})`);
+    }
+  }
+
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
   const prior = lastAlertEntry(seasonLog, targetIso);
 
@@ -2329,10 +2402,13 @@ async function main() {
   // (이전 코드는 else if(res.level > maxAlerted)를 level>=2 조건 없이 걸어둬서, 관심(1)·
   // maxAlerted=0일 때도 "상향(escalate)"으로 걸려 "[정상]→[관심] 상향 / 조치: 해제"처럼
   // 모순된 메시지가 나갔다.)
-  let kind = null;
-  if (res.level >= 2 && maxAlerted < 2) kind = 'initial';
-  else if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) kind = 'escalate';
-  else if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted) kind = 'cleanup';
+  // [24시간 감시 확대 — 05~11시] 간밤에 이미 주의 이상으로 알린 날이면, 지금도 여전히
+  // 주의 이상이거나(METAR 기준) 북부산 실측 지면온도가 아직 영하면(신뢰 가능한 신선도일 때만)
+  // "결빙 지속", 아니면 "결빙 해소" — 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs,
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit,
+  });
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
   if (isManual) {
@@ -2340,9 +2416,21 @@ async function main() {
       ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]]
       : [[buildCalmMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'initial') {
-    messages = [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]];
+    // AI_RULE_ENABLED가 꺼진 지금은 res.ai.applied가 항상 false라 이 분기는 절대 타지 않는다
+    // (기존 build1Message+build2Message 2통 그대로) — 스위치가 켜진 뒤에야, 기존 판정이 아니라
+    // AI 보정만으로 '주의'가 된 경우 1통(buildAiCorrectedMessage)으로 대체된다.
+    const aiOnlyUpgrade = !!(res.ai && res.ai.applied);
+    messages = aiOnlyUpgrade
+      ? [[buildAiCorrectedMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]]
+      : [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]];
   } else if (kind === 'escalate' || kind === 'cleanup') {
     messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+  } else if (kind === 'daytime_snow') {
+    messages = [[buildDaytimeSnowMessage(snowHit, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+  } else if (kind === 'morning_persist') {
+    messages = [[buildMorningPersistMessage(res, nowHHMM, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+  } else if (kind === 'morning_resolved') {
+    messages = [[buildResolvedMessage(res, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
 
   // 참고자료 수집(95,76 시험 판정·공항 METAR 그림자 판정 등)은 운영 판정·발송과 분리된
@@ -2505,4 +2593,7 @@ module.exports = {
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
+  sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
+  buildDaytimeSnowMessage, alertKindSentForTarget, morningGroundStillFreezing, decideAlertKind,
+  buildAiCorrectedMessage,
 };

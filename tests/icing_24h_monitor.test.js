@@ -1,0 +1,139 @@
+/* ===================================================
+   [24시간 감시 확대] scripts/icing-notify.js의 decideAlertKind·sixHourSnowOrFreezingRainUpgrade·
+   메시지 빌더(buildMorningPersistMessage/buildResolvedMessage/buildDaytimeSnowMessage)를
+   MONITOR_24H_ENABLED 실제 플래그는 건드리지 않고(인자로만 monitor24hEnabled:true를 넘겨)
+   검증한다 — 운영 중인 실제 동작(플래그 꺼짐)에는 전혀 영향 없음.
+   실행: node tests/icing_24h_monitor.test.js
+   =================================================== */
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const mod = require(path.join(ROOT, 'scripts', 'icing-notify.js'));
+const {
+  loadIcingModule, loadFixtureRes, decideAlertKind, sixHourSnowOrFreezingRainUpgrade,
+  buildMorningPersistMessage, buildResolvedMessage, buildDaytimeSnowMessage,
+  buildAiCorrectedMessage,
+} = mod;
+
+const icing = loadIcingModule('dummy-key-for-test');
+
+let allPass = true;
+function check(name, cond, detail) {
+  const ok = !!cond;
+  if (!ok) allPass = false;
+  console.log(`${ok ? 'OK' : 'FAIL'}: ${name}${detail ? ` -> ${detail}` : ''}`);
+}
+
+// ---- 1) 아침 결빙 지속(morning-persist): 간밤 주의 이상 알렸고, 지금(METAR 기준)도 여전히 주의 이상
+{
+  const res = loadFixtureRes(icing, '2026-02-11'); // 주의·증발냉각 fixture
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 7, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('1. morning-persist', kind === 'morning_persist', `kind=${kind}`);
+  if (kind === 'morning_persist') {
+    const msg = buildMorningPersistMessage(res, '07:12', icing);
+    check('1b. 지속 메시지에 "결빙 지속" 포함', msg.includes('결빙 지속'));
+  }
+}
+
+// ---- 2) 결빙 해소(morning-resolved): 간밤 주의 이상 알렸는데, 지금은 정상(level<2)이고
+//        실측 지면온도도 real 신선도로 영상 — 해소로 판단
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  res.level = 0; res.level_name = '정상'; // 지금은 해소된 상태를 시뮬레이션
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const recentGroundTs = { source: 'real', value: 1.5, ageHours: 1.0 };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('2. morning-resolved', kind === 'morning_resolved', `kind=${kind}`);
+  if (kind === 'morning_resolved') {
+    const msg = buildResolvedMessage(res, '08:05');
+    check('2b. 해소 메시지에 "결빙 해소" 포함', msg.includes('결빙 해소'));
+  }
+}
+
+// ---- 3) 주간 강설 시작(daytime-snow-start): 전 시간대 공통, 6시간 내 눈 예보 최초 포착
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = []; // 아직 아무것도 안 보낸 날
+  const nowMs = icing.icingKstMs(2025, 11, 14, 13, 0);
+  const forecastHourly = [
+    { dt: '2025-12-14 14:00', T: -1, REH: 90, PTY: 3, PCP: 0 }, // 눈
+    { dt: '2025-12-14 15:00', T: -1, REH: 90, PTY: 3, PCP: 0 },
+  ];
+  const snowHit = sixHourSnowOrFreezingRainUpgrade(forecastHourly, nowMs, icing);
+  check('3. 6시간 내 눈 예보 trigger=true', snowHit.trigger === true, JSON.stringify(snowHit));
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 13, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit,
+  });
+  check('3b. daytime-snow kind', kind === 'daytime_snow', `kind=${kind}`);
+  if (kind === 'daytime_snow') {
+    const msg = buildDaytimeSnowMessage(snowHit, '13:00');
+    check('3c. 강설 메시지에 시작~종료 시각 포함', msg.includes('14:00') && msg.includes('15:00'));
+  }
+}
+
+// ---- 4) 같은 상태 반복(same-state-repeat): 이미 morning_persist를 보낸 날 — 다시 보내면 안 됨
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_persist' },
+  ];
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4. 같은 상태 반복 -> 발송 안 함(kind=null)', kind === null, `kind=${kind}`);
+}
+
+// ---- 5) 실측 지면온도 자료 없음(no-observation-available): recentGroundTs가 없어도
+//         METAR 기준 res.level>=2이면 그것만으로 지속 판단(오류 없이 동작)
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const recentGroundTs = { byHour: {}, source: 'none', value: null, ageHours: null };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 6, maxAlerted: 2, recentGroundTs,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('5. 실측 없음(METAR만으로 판단) -> morning_persist', kind === 'morning_persist', `kind=${kind}`);
+}
+
+// ---- 회귀: MONITOR_24H_ENABLED=false(실제 운영값)과 동등한 monitor24hEnabled:false를 주면
+//      05~11시 분기·강설 상향 모두 비활성 — 기존 initial/escalate/cleanup 동작만 남는다.
+{
+  const res = loadFixtureRes(icing, '2025-01-06'); // 위험 fixture
+  const targetIso = icing.icingTargetIso(res.target);
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 7, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: false, snowHit: { trigger: true }, // 꺼져 있으면 snowHit도 무시돼야 함
+  });
+  check('회귀: monitor24hEnabled=false -> 기존 initial 로직만(위험=initial)', kind === 'initial', `kind=${kind}`);
+}
+
+// ---- 7) [B] AI 보정 전용 메시지(스위치 꺼짐과 무관하게 함수 자체만 검증 — 실제로는
+//        AI_RULE_ENABLED가 켜진 뒤 res.ai.applied===true일 때만 호출되는 문구)
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  res.ai = { applied: true, min_pred_temp: -1.2, min_pred_time: '02/11 03시', corrected_types: ['서리'] };
+  const msg = buildAiCorrectedMessage(res);
+  check('7. AI 보정 메시지 레벨 표시', msg.includes('「주의·AI 예측(시범)」'));
+  check('7b. AI 보정 메시지 근거에 예측값 포함', msg.includes('-1.2℃') && msg.includes('기온 예보보다 낮음'));
+  check('7c. AI 보정 메시지 조치 문구(조기출근 없음)', msg.includes('조기출근 없음') && msg.includes('다음 날 점검 결과'));
+  check('7d. 200자 제한 준수', msg.length <= 200, `len=${msg.length}`);
+}
+
+console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
+process.exit(allPass ? 0 : 1);
