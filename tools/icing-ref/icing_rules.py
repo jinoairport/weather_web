@@ -57,12 +57,12 @@ CONFIG = {
     "EVE_max_dep": 2.5,
     # 관심 단계(근접 조건)
     "watch_temp": 2.0,
-    # [ICE-09] AI 지면온도 예측 결합(추가 기능) — 기본은 그림자 운영(판정엔 미반영, 기록만)
+    # [AI 노면온도 보정 — 결빙형~저녁결빙(①~⑧) 결합, 기본은 그림자 운영(판정엔 미반영, 기록만)]
+    # 과거의 별도 ICE-09(⑨) 유형은 폐지하고, 아래 θ·k를 각 기존 유형의 온도 조건에 결합한다.
+    # θ·k는 동절기 단위 중첩 leave-one-out(오경보 0 목표)으로 선정한 값(근거: ai_theta_k_selection.md).
     "AI_RULE_ENABLED": False,
-    "ICE09_ground_freeze": 0.0,     # AI 예측 지면온도가 이 값 이하인 시간이
-    "ICE09_min_hours": 2,           # 이 시간 수 이상이고
-    "ICE09_wet_rain_hours": 1,      # (전날 12시~당일 06시 강수 이 시간 이상
-    "ICE09_wet_max_dep": 2.0,       #  또는 그 구간 기온-이슬점 차 최소가 이 값 이하)이면 충족
+    "AI_THETA": -0.3,   # AI 예측 지면온도 보정 임계값(℃) — 이 값 이하인 시간을 "영하"로 본다
+    "AI_K_HOURS": 3,    # 위 조건을 만족하는 시간이 이 시간 수 이상 지속돼야 함
     # 위치(김해공항)
     "lat": 35.1795, "lon": 128.9382,
 }
@@ -121,16 +121,36 @@ SKY_NAME = {1: "맑음", 3: "구름많음", 4: "흐림"}
 
 DEFAULT_AI_MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                                       "data", "ai-model", "ground_temp_v1.json")
+DEFAULT_AI_MODEL_V2_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                         "data", "ai-model", "ground_temp_v2.json")
 
 
-# ---------------------------------------------------------------- [ICE-09] AI 지면온도 예측
+# ---------------------------------------------------------------- AI 지면온도 예측(v1: 00~08시, v2: 24시간)
 def load_ai_model(path=None):
-    """운영 중 모델 파일을 읽어온다. 못 읽으면 None(judge()가 '판정 불가'로 처리)."""
+    """v1(00~08시 전용) 모델 파일을 읽어온다. 못 읽으면 None(judge()가 그 부분은 '판정 불가'로 처리)."""
     try:
         with open(path or DEFAULT_AI_MODEL_PATH, encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return None
+
+
+def load_ai_model_v2(path=None):
+    """v2(24시간 전체) 모델 파일을 읽어온다. 못 읽으면 None."""
+    try:
+        with open(path or DEFAULT_AI_MODEL_V2_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+
+
+def load_ai_models():
+    """judge(ai_models=...)에 그대로 넘길 수 있는 묶음. 하나만 있어도 동작(그 모델이 커버하는
+    시간대만 예측 가능)."""
+    v1, v2 = load_ai_model(), load_ai_model_v2()
+    if v1 is None and v2 is None:
+        return None
+    return {"v1": v1, "v2": v2}
 
 
 def ai_feature_row(variant, hour_dt, by, d0, H, sr, prev_evening_ts):
@@ -195,8 +215,91 @@ def ai_predict_ground_temps(model, by, d0, H, sr, prev_evening_ts):
     return preds, variant_name
 
 
+def ai_feature_row_v2(model_v2, hour_dt, by, d0, H, sr):
+    """v2(24시간) 모델의 피처 벡터. train_ground_model_v2.to_row()와 동일한 정의.
+    '최근 실측 지면온도'는 judge() 호출부가 넘긴 by[*]['TS']에서만 찾는다 — 운영 중 METAR/단기예보
+    기반 hours에는 보통 TS가 없으므로 그때는 자동으로 (TA-3.0) 대체값을 쓴다(학습 결측 대체와 동일)."""
+    h = by.get(hour_dt)
+    if h is None or h.get("T") is None or h.get("wsd") is None:
+        return None
+    ta = h["T"]
+    td = h.get("Td")
+    dep = (ta - td) if td is not None else 5.0
+    sky = h.get("sky")
+    sky_clear = 1.0 if sky == 1 else 0.0
+    sky_overcast = 1.0 if sky == 4 else 0.0
+    precip = 1.0 if is_precip(h) else 0.0
+    prevday_noon = d0 - 12 * H
+    vals = [by[prevday_noon + k * H]["T"] for k in range(0, 7)
+            if (prevday_noon + k * H) in by and by[prevday_noon + k * H].get("T") is not None]
+    if not vals:
+        return None
+    prevday_tmax = max(vals)
+    rain_hours_12h = 0
+    for k in range(1, 13):
+        ph = by.get(hour_dt - k * H)
+        if ph is not None and is_precip(ph):
+            rain_hours_12h += 1
+    hour = hour_dt.hour
+    hour_rad = 2 * math.pi * hour / 24.0
+    ss_approx = sr + 12 * H
+    hours_to_event = (sr - hour_dt).total_seconds() / 3600.0 if hour <= 11 \
+        else (ss_approx - hour_dt).total_seconds() / 3600.0
+    recent_ts = None
+    for k in range(1, 7):
+        ph = by.get(hour_dt - k * H)
+        if ph is not None and ph.get("TS") is not None:
+            recent_ts = ph["TS"]
+            break
+    recent_ts_gap_adj = recent_ts if recent_ts is not None else (ta - 3.0)
+    row = {
+        "TA": ta, "dep": dep, "WS": h["wsd"], "sky_clear": sky_clear, "sky_overcast": sky_overcast,
+        "precip": precip, "hour_sin": math.sin(hour_rad), "hour_cos": math.cos(hour_rad),
+        "prevday_tmax": prevday_tmax, "rain_hours_12h": float(rain_hours_12h),
+        "hours_to_sunrise_or_sunset": hours_to_event, "TA_x_clear": ta * sky_clear, "TA_x_precip": ta * precip,
+        "recent_ts_gap_adj": recent_ts_gap_adj,
+    }
+    return [row[name] for name in model_v2["feature_names"]]
+
+
+def ai_predict_range(models, by, d0, H, sr, prev_evening_ts, offsets):
+    """결합 판정(①~⑧)에 필요한 넓은 구간(기본 -12~+9시간)의 AI 예측 지면온도.
+    0~8시(새벽, 결빙형 등 기존 ICE-09 구간)는 v1(전날 18시 실측 유무로 변형 자동 선택)을,
+    그 밖(저녁 20~24시 등)은 v2(24시간)를 쓴다. 두 모델 중 하나만 있어도 그 구간만 채운다."""
+    preds = {}
+    v1 = models.get("v1") if models else None
+    v2 = models.get("v2") if models else None
+    if v1 is not None:
+        variant_name = "with_prev_ts" if prev_evening_ts is not None else "without_prev_ts"
+        variant = v1["models"][variant_name]
+        for k in offsets:
+            if not (0 <= k <= 8):
+                continue
+            hour_dt = d0 + k * H
+            feat_row = ai_feature_row(variant, hour_dt, by, d0, H, sr, prev_evening_ts)
+            if feat_row is not None:
+                preds[hour_dt] = ai_predict_one(variant, feat_row)
+    if v2 is not None:
+        for k in offsets:
+            if 0 <= k <= 8:
+                continue
+            hour_dt = d0 + k * H
+            feat_row = ai_feature_row_v2(v2, hour_dt, by, d0, H, sr)
+            if feat_row is not None:
+                preds[hour_dt] = ai_predict_one(v2, feat_row)
+    return preds
+
+
+def ai_gate(ai_preds, window_start, window_end, theta, k):
+    """[window_start, window_end) 안에서 AI 예측 지면온도가 theta 이하인 시간이 k시간 이상이면 충족.
+    반환: (충족 여부, 그런 시간 수, 그 시각 목록)"""
+    hrs = [t for t in ai_preds if window_start <= t < window_end]
+    below = sorted(t for t in hrs if ai_preds[t] <= theta)
+    return len(below) >= k, len(below), below
+
+
 # ---------------------------------------------------------------- 판정
-def judge(hours, target, ai_model=None, prev_evening_ts=None):
+def judge(hours, target, ai_models=None, prev_evening_ts=None):
     """
     hours : [{"dt": datetime, "T": 기온, "RH": 습도, "pty": 강수형태코드,
               "pcp": 1시간강수량(mm), "wsd": 풍속(m/s), "sky": 하늘상태코드}, ...]
@@ -418,52 +521,78 @@ def judge(hours, target, ai_model=None, prev_evening_ts=None):
             if near:
                 level = 1
 
-    # ---- [ICE-09] AI 지면온도 예측(추가 기능) — 스위치(AI_RULE_ENABLED)와 무관하게 항상 계산해
-    # 기록에 남긴다("그림자 운영"). 기존 판정(위 level 계산)은 이 지점까지 전혀 건드리지 않았다.
-    # 스위치가 켜져 있을 때만, 그리고 조건을 만족할 때만, 정상/관심(0/1)을 주의(2)로 올릴 수 있다
-    # (위험·주의를 낮추거나 바꾸는 경로는 없음).
-    ice09 = {
-        "available": False, "met": None, "applied": False, "model_version": None,
-        "model_variant": None, "hours_below0": 0, "wet": None,
+    # ---- AI 노면온도 보정 결합(추가 기능) — 기존 판정(위 level 계산)은 이 지점까지 전혀
+    # 건드리지 않았다. AI 예측은 스위치(AI_RULE_ENABLED)와 무관하게 항상 계산해 기록에 남긴다
+    # ("그림자 운영"). 스위치가 켜져 있고, 기존 판정이 정상·관심(0/1)일 때만, 아래 8개 유형 중
+    # 하나라도 "AI 보정 온도" 기준으로 새로 충족되면 주의(2)로 올린다 — 위험·주의를 낮추거나
+    # 바꾸는 경로는 없고, AI만으로는 '위험'(level 3)에 절대 도달하지 못한다(아래서 2로 하드코딩).
+    ai = {
+        "available": False, "applied": False,
+        "theta": c["AI_THETA"], "k_hours": c["AI_K_HOURS"],
+        "model_version_v1": None, "model_version_v2": None,
         "min_pred_temp": None, "min_pred_time": None,
-        "wet_rain_hours": 0, "wet_dep_min": None,
+        "hours_below_theta_morning": 0, "hours_below_theta_night": 0, "hours_below_theta_evening": 0,
+        "corrected_types": [],
     }
-    if ai_model is not None:
+    ai_preds = {}
+    if ai_models is not None:
         try:
-            ai_preds, variant_name = ai_predict_ground_temps(ai_model, by, d0, H, sr, prev_evening_ts)
+            ai_preds = ai_predict_range(ai_models, by, d0, H, sr, prev_evening_ts, range(-12, 10))
         except Exception:
-            ai_preds, variant_name = {}, None
-        if len(ai_preds) >= c["ICE09_min_hours"]:
-            ice09["available"] = True
-            ice09["model_version"] = ai_model.get("version")
-            ice09["model_variant"] = variant_name
-            below0 = [t for t, v in ai_preds.items() if v <= c["ICE09_ground_freeze"]]
-            ice09["hours_below0"] = len(below0)
-            mt, mv = min(ai_preds.items(), key=lambda kv: kv[1])
-            ice09["min_pred_temp"] = round(mv, 1)
-            ice09["min_pred_time"] = mt.strftime("%m/%d %H시")
-            wet_window = rng(d0 - 12 * H, d0 + 6 * H)  # 전날 12시 ~ 당일 06시
-            wet_rain_hours = len([h for h in wet_window if is_precip(h)])
-            wet_deps = [h["dep"] for h in wet_window if h.get("dep") is not None]
-            wet_dep_min = min(wet_deps) if wet_deps else None
-            ice09["wet_rain_hours"] = wet_rain_hours
-            ice09["wet_dep_min"] = round(wet_dep_min, 1) if wet_dep_min is not None else None
-            ice09["wet"] = (wet_rain_hours >= c["ICE09_wet_rain_hours"]
-                             or (wet_dep_min is not None and wet_dep_min <= c["ICE09_wet_max_dep"]))
-            ice09["met"] = len(below0) >= c["ICE09_min_hours"] and ice09["wet"]
-            if c["AI_RULE_ENABLED"] and ice09["met"] and level in (0, 1):
-                level = 2
-                ice09["applied"] = True
+            ai_preds = {}
+    if ai_preds:
+        ai["available"] = True
+        if ai_models.get("v1"):
+            ai["model_version_v1"] = ai_models["v1"].get("version")
+        if ai_models.get("v2"):
+            ai["model_version_v2"] = ai_models["v2"].get("version")
+        mt, mv = min(ai_preds.items(), key=lambda kv: kv[1])
+        ai["min_pred_temp"] = round(mv, 1)
+        ai["min_pred_time"] = mt.strftime("%m/%d %H시")
+
+        theta, k = c["AI_THETA"], c["AI_K_HOURS"]
+        gate_morning, cnt_morning, _ = ai_gate(ai_preds, d0, d0 + 9 * H, theta, k)          # 00~08시
+        gate_night, cnt_night, _ = ai_gate(ai_preds, d0 - 6 * H, d0 + 10 * H, theta, k)      # 전날 18시~09시
+        k_eve = min(k, 3)  # 저녁 결빙 감시 구간(20~24시)은 4시간뿐이라 k를 그대로 쓰면 항상 미충족일 수 있음
+        gate_evening, cnt_evening, _ = ai_gate(ai_preds, d0 - 4 * H, d0, theta, k_eve)
+        ai["hours_below_theta_morning"] = cnt_morning
+        ai["hours_below_theta_night"] = cnt_night
+        ai["hours_below_theta_evening"] = cnt_evening
+
+        A_ai = len(eve_rain) >= c["A_min_rain_hours"] and last_hour_ok and gate_morning
+        DS_ai = (gate_night and len(cold_pr) >= c["DS_min_precip_hours"]
+                 and pr_dep is not None and pr_dep <= c["DS_max_dep"])
+        C3_ai = len(eve_rain) >= c["A_min_rain_hours"] and last_hour_ok and gate_morning
+        frost_ai_hours = [t for t in ai_preds if d0 <= t < d0 + 9 * H and by.get(t) is not None
+                           and by[t].get("sky") == c["FROST_sky"] and by[t].get("wsd") is not None
+                           and by[t]["wsd"] < c["FROST_wind_max"] and ai_preds[t] <= theta]
+        FROST_ai = len(frost_ai_hours) >= k
+        REFREEZE_ai = (len(snow_hours) >= c["RF_min_snow_hours"] and snow_dep_min is not None
+                        and snow_dep_min <= c["RF_max_dep"] and gate_morning)
+        PUDDLE_ai = total_pcp >= c["PD_min_mm"] and gate_morning
+        ws_ai_hours = [t for t in ai_preds if d0 <= t < d0 + 9 * H and ai_preds[t] <= c["WS_freeze_temp"]]
+        WARM_SURFACE_ai = (not (A or A_ai) and len(eve_rain) >= c["A_min_rain_hours"] and last_hour_ok
+                            and len(ws_ai_hours) > 0)
+        EVENING_ai = len(eve_rain_1220) >= c["EVE_min_rain_hours"] and gate_evening
+
+        ai_hits = [
+            ("결빙형", A_ai and not A), ("강수형", DS_ai and not DS), ("증발냉각", C3_ai and not C3),
+            ("서리", FROST_ai and not FROST), ("재결빙", REFREEZE_ai and not REFREEZE),
+            ("물고임", PUDDLE_ai and not PUDDLE), ("노면영하", WARM_SURFACE_ai and not WARM_SURFACE),
+            ("저녁결빙", EVENING_ai and not EVENING),
+        ]
+        ai["corrected_types"] = [name for name, hit in ai_hits if hit]
+        if c["AI_RULE_ENABLED"] and ai["corrected_types"] and level in (0, 1):
+            level = 2  # AI만으로는 '위험'에 도달 불가 — 시범 운영 상한은 '주의'로 고정
+            ai["applied"] = True
 
     first_freeze = freeze[0]["dt"] if (A and freeze) else (cold_pr[0]["dt"] if DS else None)
     name, action = LEVELS[level]
     types = [ck["type"] for ck in checks if ck["met"]]
-    if ice09["applied"]:
-        types.append("AI지면동결")
     return {
         "target": target.isoformat(),
         "level": level, "level_name": name, "action": action,
-        "types": types, "ice09": ice09,
+        "types": types, "ai": ai,
         "checks": checks, "downgrades": downs,
         "first_risk_time": first_freeze.strftime("%m/%d %H시") if first_freeze else None,
         "sunrise": sr.strftime("%H:%M"),

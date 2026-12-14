@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
 [ICE-09 그림자 운영 성적표] data/icing-log/*.json(판정 기록)에 쌓인
-"AI 예측 새벽 최저 지면온도(ice09_min_pred_temp)" vs "다음날 채워진 북부산 실측 최저
-지면온도(ice09_actual_ground_temp_min)"를 누적 집계한다. AI_RULE_ENABLED 스위치와
+"AI 예측 새벽 최저 지면온도(ai_min_pred_temp)" vs "다음날 채워진 북부산 실측 최저
+지면온도(ai_actual_ground_temp_min)"를 누적 집계한다. AI_RULE_ENABLED 스위치와
 무관하게 매 실행 기록되는 그림자 계산 결과만 쓰므로, 실제 판정(level)에는 전혀 영향을
 주지 않은 과거 전체를 대상으로 한다.
 
 지표: MAE(℃)·편향(℃), 그리고 "영하(0℃ 이하) 판별"의 적중/놓침/오경보
 (ICE-09 결합 규칙의 "습윤" 조건은 보지 않는다 — 이 성적표는 AI 모델 자체의 예측 정확도만
-본다. 결합 규칙 전체의 성능은 tools/icing-ref/reproduce_573_ice09.py를 쓴다).
+본다. 결합 규칙 전체의 성능은 tools/icing-ref/reproduce_combined_ai.py를 쓴다).
 
 사용: python shadow_report.py
 """
@@ -56,8 +56,8 @@ def main():
 
     rows = []
     for target, e in sorted(by_target.items()):
-        pred = e.get("ice09_min_pred_temp")
-        actual = e.get("ice09_actual_ground_temp_min")
+        pred = e.get("ai_min_pred_temp")
+        actual = e.get("ai_actual_ground_temp_min")
         if pred is None or actual is None:
             continue
         rows.append({
