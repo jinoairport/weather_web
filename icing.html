@@ -191,6 +191,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .unmet-case summary b{color:var(--ink);font-weight:600;margin-left:4px}
 .unmet-case .desc{padding:0 16px;margin:2px 0 6px}
 .unmet-case ul{padding:0 16px 10px}
+.ai-potential-note{padding:0 16px 10px;color:var(--sub);font-size:12px;opacity:.75}
 .badge.near{color:var(--lv2);border-color:var(--lv2);background:rgba(255,176,32,.15)}
 .badge.trial{color:#06b6d4;border-color:#06b6d4;background:rgba(6,182,212,.14)}
 .near-count{color:var(--lv0);font-size:.45em;font-family:var(--mono);vertical-align:middle;font-weight:700}
@@ -492,15 +493,20 @@ function checkCardHtml(ck, levelColor, aiCorrectedTypes){
   </div>`;
 }
 
-/* 미충족 케이스 1개 — 개별적으로 펼쳐서 조건별 ✓/✗·수치·"기준까지 n 부족"을 볼 수 있다 */
-function unmetCaseHtml(ck){
+/* 미충족 케이스 1개 — 개별적으로 펼쳐서 조건별 ✓/✗·수치·"기준까지 n 부족"을 볼 수 있다.
+   aiCorrectedTypes에 이 유형이 들어있으면(= AI_RULE_ENABLED가 꺼져 있어 실제로는 "미해당"으로
+   남아 있지만 AI 보정 시에는 충족되는 경우) 회색 안내줄만 추가한다 — "해당"으로 올리지 않는다. */
+function unmetCaseHtml(ck, aiCorrectedTypes){
   const meta = ICE_META[ck.type] || { code:"", en:"", name:ck.type, desc:"" };
   const near = isCheckNear(ck);
   const items = ck.items.map(it => itemLineHtml(ck, it)).join("");
+  const aiPotential = Array.isArray(aiCorrectedTypes) && aiCorrectedTypes.includes(ck.type);
+  const aiNote = aiPotential ? `<div class="ai-potential-note">AI 보정 시 해당 가능(시범)</div>` : "";
   return `<details class="unmet-case">
     <summary><span class="idline">${meta.code} <span class="en">${meta.en}</span></span> <b>${meta.name}</b>${near ? '<span class="badge near">근접</span>' : ''}</summary>
     <div class="desc">${meta.desc}</div>
     <ul>${items}</ul>
+    ${aiNote}
   </details>`;
 }
 
@@ -1326,12 +1332,17 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     const rainEnd = findRainEndTime(liveObs, icingKstNowMs());
     if (rainEnd) dimExtra.push(`실제 비 그침 <b>${rainEnd}</b>(공항 관측)`);
     const aiCorrectedTypes = (j.ai && j.ai.corrected_types) || [];
+    // "해당/미해당"은 실제 판정 결과(met)만 기준으로 한다. AI_RULE_ENABLED가 켜져 있을 때만
+    // AI 보정으로 새로 충족된 유형이 실제 레벨에 반영되므로, 그때만 "해당" 카드로 올린다.
+    // 꺼져 있으면(현재 운영 상태) 그 유형은 "미해당"에 그대로 남고, unmetCaseHtml이 회색
+    // "AI 보정 시 해당 가능(시범)" 안내줄만 덧붙인다.
+    const aiRuleOn = !!ICING_CONFIG.AI_RULE_ENABLED;
     const met = j.checks.filter(ck=>ck.met);
-    const aiOnlyMet = j.checks.filter(ck=>ck.met===false && aiCorrectedTypes.includes(ck.type));
-    const unmet = j.checks.filter(ck=>ck.met===false && !aiCorrectedTypes.includes(ck.type));
+    const aiOnlyMet = aiRuleOn ? j.checks.filter(ck=>ck.met===false && aiCorrectedTypes.includes(ck.type)) : [];
+    const unmet = j.checks.filter(ck=>!ck.met && !(aiRuleOn && aiCorrectedTypes.includes(ck.type)));
     const metCards = met.concat(aiOnlyMet).map(ck=>checkCardHtml(ck, c, aiCorrectedTypes)).join("");
     const nearCases = unmet.filter(isCheckNear);
-    const unmetCases = unmet.map(ck=>unmetCaseHtml(ck)).join("");
+    const unmetCases = unmet.map(ck=>unmetCaseHtml(ck, aiCorrectedTypes)).join("");
     const unmetHtml = unmet.length ? `<details class="unmet-wrap"><summary>유형별 판정 보기 (${unmet.length}개 유형 해당 없음)</summary>${unmetCases}</details>` : "";
     // "해소 요인"(하향 사유)은 judge()가 ICE-01(결빙형)·ICE-02(강수형)가 충족된 경우에만 계산하므로
     // (그 외 사유는 애초에 하향 분기 자체가 없음) 그 두 코드가 해당일 때만 상자를 보여준다.
