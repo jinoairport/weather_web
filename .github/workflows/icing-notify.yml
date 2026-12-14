@@ -10,14 +10,22 @@ name: 노면 결빙 예측 카카오톡 알림
 # 정각이나 특정 분이 아니라 임의의 분에 GitHub API로 workflow_dispatch를 호출하고 실패하면
 # 최대 3회 재시도하는 방식이 기준이다(GitHub의 schedule은 혼잡 시 9~13시간까지도 지연된
 # 전례가 있어 실행 시각을 맡기지 않는다).
-# 아래 세 schedule은 Apps Script가 멈췄을 때의 보조 안전망으로만 남겨둔다 — Apps Script는
+# 아래 schedule들은 Apps Script가 멈췄을 때의 보조 안전망으로만 남겨둔다 — Apps Script는
 # 분이 매번 임의라 특정 분과 안 겹치게 피할 수 없지만, 중복 실행 방지는 스크립트 스스로 하므로
 # (같은 시에 이미 실행된 기록이 있으면 건너뜀) 겹쳐 돌아도 중복 발송·중복 수집은 없다.
+#
+# [24시간 감시 확대 — scripts/icing-notify.js MONITOR_24H_ENABLED, 현재 false/대기]
+# 켜질 때는 Apps Script 쪽 트리거를 "매시간 1회"에서 "매시 정각·30분 2회(24회/일)"로 늘리고,
+# 05~11시 구간도 mode=collect 대신 mode=judge로 호출하도록 바꿔야 한다(Apps Script 편집기 ->
+# 트리거(시계 아이콘) -> 기존 트리거 수정 -> 분 단위 타이머 "30분마다"로 변경, 대상 함수의
+# 05~11시 분기만 mode를 judge로 바꾸는 식 — Apps Script는 API로 바깥에서 바꿀 수 없어 담당자가
+# 직접 수정해야 한다). 그 전환 전까지는 05~11시는 지금처럼 mode=collect(METAR 수집)만 계속된다.
 on:
   schedule:
     - cron: '17 * * * *'  # 매시 17분 — mode=collect(METAR 수집) 보조
     - cron: '20 7 * * *'  # KST 16:20(보조, mode=judge)
     - cron: '50 11 * * *' # KST 20:50(보조, mode=judge)
+    - cron: '47 20 * * *' # KST 05:47(보조, mode=judge) — [24시간 감시 확대] 전환 후 05~11시 구간 보조
   workflow_dispatch:
     inputs:
       source:

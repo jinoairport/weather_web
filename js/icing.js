@@ -45,12 +45,11 @@ const ICING_CONFIG = {
   EVE_freeze_temp: 0.0,
   EVE_max_dep: 2.5,
   watch_temp: 2.0,
-  // [ICE-09] AI 지면온도 예측 결합(추가 기능) — icing_rules.py CONFIG와 동일, 기본은 그림자 운영
+  // [AI 노면온도 보정 — 결빙형~저녁결빙(①~⑧) 결합] icing_rules.py CONFIG와 동일, 기본은 그림자 운영.
+  // 과거의 별도 ICE-09(⑨) 유형은 폐지하고 아래 θ·k를 기존 8개 유형의 온도 조건에 결합한다.
   AI_RULE_ENABLED: false,
-  ICE09_ground_freeze: 0.0,
-  ICE09_min_hours: 2,
-  ICE09_wet_rain_hours: 1,
-  ICE09_wet_max_dep: 2.0,
+  AI_THETA: -0.3,
+  AI_K_HOURS: 3,
   lat: 35.1795, lon: 128.9382,
 };
 
@@ -264,13 +263,95 @@ function icingAiPredictGroundTemps(model, by, d0, H, sr, prevEveningTs) {
   return { preds, variant: variantName };
 }
 
+/* v2(24시간) 모델 피처 벡터 — train_ground_model_v2.py의 to_row()와 동일.
+   '최근 실측 지면온도'는 by[*].TS에서만 찾는다(운영 중 hours에는 보통 없어 TA-3.0으로 대체). */
+function icingAiFeatureRowV2(modelV2, hourMs, by, d0, H, sr) {
+  const h = by[hourMs];
+  if (!h || h.T === null || h.T === undefined || h.wsd === null || h.wsd === undefined) return null;
+  const ta = h.T;
+  const td = h.Td;
+  const dep = (td !== null && td !== undefined) ? (ta - td) : 5.0;
+  const sky = h.sky;
+  const skyClear = sky === 1 ? 1.0 : 0.0;
+  const skyOvercast = sky === 4 ? 1.0 : 0.0;
+  const precip = icingIsPrecip(h) ? 1.0 : 0.0;
+  const prevdayNoon = d0 - 12 * H;
+  const vals = [];
+  for (let k = 0; k < 7; k++) {
+    const t = prevdayNoon + k * H;
+    if (by[t] && by[t].T !== null && by[t].T !== undefined) vals.push(by[t].T);
+  }
+  if (!vals.length) return null;
+  const prevdayTmax = Math.max(...vals);
+  let rainHours12h = 0;
+  for (let k = 1; k <= 12; k++) {
+    const ph = by[hourMs - k * H];
+    if (ph && icingIsPrecip(ph)) rainHours12h += 1;
+  }
+  const hourOfDay = icingKstDateParts(hourMs).h;
+  const hourRad = 2 * Math.PI * hourOfDay / 24.0;
+  const ssApprox = sr + 12 * H;
+  const hoursToEvent = hourOfDay <= 11 ? (sr - hourMs) / 3600000.0 : (ssApprox - hourMs) / 3600000.0;
+  let recentTs = null;
+  for (let k = 1; k <= 6; k++) {
+    const ph = by[hourMs - k * H];
+    if (ph && ph.TS !== null && ph.TS !== undefined) { recentTs = ph.TS; break; }
+  }
+  const recentTsGapAdj = (recentTs === null) ? (ta - 3.0) : recentTs;
+  const row = {
+    TA: ta, dep, WS: h.wsd, sky_clear: skyClear, sky_overcast: skyOvercast, precip,
+    hour_sin: Math.sin(hourRad), hour_cos: Math.cos(hourRad),
+    prevday_tmax: prevdayTmax, rain_hours_12h: rainHours12h,
+    hours_to_sunrise_or_sunset: hoursToEvent, TA_x_clear: ta * skyClear, TA_x_precip: ta * precip,
+    recent_ts_gap_adj: recentTsGapAdj,
+  };
+  return modelV2.feature_names.map(name => row[name]);
+}
+
+/* 결합 판정(①~⑧)에 필요한 넓은 구간(-12~+9시간)의 AI 예측 지면온도.
+   0~8시는 v1(전날 18시 실측 유무로 변형 자동 선택), 그 밖은 v2(24시간)를 쓴다.
+   models: {v1: ground_temp_v1.json 또는 null, v2: ground_temp_v2.json 또는 null} */
+function icingAiPredictRange(models, by, d0, H, sr, prevEveningTs, offsets) {
+  const preds = {};
+  const v1 = models && models.v1;
+  const v2 = models && models.v2;
+  if (v1) {
+    const variantName = (prevEveningTs === null || prevEveningTs === undefined) ? 'without_prev_ts' : 'with_prev_ts';
+    const variant = v1.models[variantName];
+    offsets.forEach(k => {
+      if (k < 0 || k > 8) return;
+      const hourMs = d0 + k * H;
+      const featRow = icingAiFeatureRow(variant, hourMs, by, d0, H, sr, prevEveningTs);
+      if (featRow !== null) preds[hourMs] = icingAiPredictOne(variant, featRow);
+    });
+  }
+  if (v2) {
+    offsets.forEach(k => {
+      if (k >= 0 && k <= 8) return;
+      const hourMs = d0 + k * H;
+      const featRow = icingAiFeatureRowV2(v2, hourMs, by, d0, H, sr);
+      if (featRow !== null) preds[hourMs] = icingAiPredictOne(v2, featRow);
+    });
+  }
+  return preds;
+}
+
+/* [windowStart, windowEnd) 안에서 AI 예측 지면온도가 theta 이하인 시간이 k시간 이상이면 충족.
+   반환: [충족 여부, 그런 시간 수, 그 시각 목록] */
+function icingAiGate(aiPreds, windowStart, windowEnd, theta, k) {
+  const below = Object.keys(aiPreds).map(Number)
+    .filter(t => t >= windowStart && t < windowEnd && aiPreds[t] <= theta)
+    .sort((a, b) => a - b);
+  return [below.length >= k, below.length, below];
+}
+
 /* ===================== 판정 (icing_rules.py judge() 포팅) =====================
    hours: [{dt: KST epoch ms, T, RH, pty, pcp, wsd, sky, src}, ...]
    target: {y, mo, d}
-   aiModel(선택): data/ai-model/ground_temp_v1.json 파싱 객체 — 있으면 ICE-09를 그림자 계산(또는
-   스위치가 켜져 있으면 실제 반영), 없으면 ICE-09는 "판정 불가"로 남는다(기존 판정엔 영향 없음).
+   aiModels(선택): {v1: ground_temp_v1.json, v2: ground_temp_v2.json} 파싱 객체 — 있으면 AI 노면온도
+   보정을 그림자 계산(또는 스위치가 켜져 있으면 실제 반영), 없으면 "판정 불가"로 남는다(기존 판정엔 영향 없음).
    prevEveningTs(선택): 전날 18시 북부산 실측 지면온도(℃) — 있으면 그 변형 모델을 쓴다. */
-function icingJudge(hours, target, aiModel, prevEveningTs) {
+function icingJudge(hours, target, aiModels, prevEveningTs) {
   const c = ICING_CONFIG;
   const d0 = icingTargetToMs(target);
   const H = 3600000;
@@ -513,49 +594,72 @@ function icingJudge(hours, target, aiModel, prevEveningTs) {
     if (near) level = 1;
   }
 
-  // ---- [ICE-09] AI 지면온도 예측(추가 기능) — 스위치(AI_RULE_ENABLED)와 무관하게 항상 계산해
-  // 기록에 남긴다("그림자 운영"). 여기까지의 level 계산(기존 판정)은 전혀 건드리지 않았다.
-  // 스위치가 켜져 있고 조건을 만족할 때만 정상/관심(0/1)을 주의(2)로 올릴 수 있다
-  // (위험·주의를 낮추거나 바꾸는 경로는 없음).
-  const ice09 = {
-    available: false, met: null, applied: false, model_version: null,
-    model_variant: null, hours_below0: 0, wet: null,
+  // ---- AI 노면온도 보정 결합(추가 기능) — 여기까지의 level 계산(기존 판정)은 전혀 건드리지
+  // 않았다. AI 예측은 스위치(AI_RULE_ENABLED)와 무관하게 항상 계산해 기록에 남긴다("그림자 운영").
+  // 스위치가 켜져 있고 기존 판정이 정상·관심(0/1)일 때만, 아래 8개 유형 중 하나라도 "AI 보정
+  // 온도" 기준으로 새로 충족되면 주의(2)로 올린다 — AI만으로는 '위험'에 절대 도달하지 못한다.
+  const ai = {
+    available: false, applied: false,
+    theta: c.AI_THETA, k_hours: c.AI_K_HOURS,
+    model_version_v1: null, model_version_v2: null,
     min_pred_temp: null, min_pred_time: null,
-    wet_rain_hours: 0, wet_dep_min: null,
-    // 그래프 표시 전용(판정에는 안 쓰임) — {ms: 예측 지면온도} 00~08시 9칸
+    hours_below_theta_morning: 0, hours_below_theta_night: 0, hours_below_theta_evening: 0,
+    corrected_types: [],
+    // 그래프 표시 전용(판정에는 안 쓰임) — {ms: 예측 지면온도}
     hourly: null,
   };
-  if (aiModel) {
-    let aiPreds = {}, variantName = null;
+  let aiPreds = {};
+  if (aiModels) {
     try {
-      const r = icingAiPredictGroundTemps(aiModel, by, d0, H, sr, prevEveningTs);
-      aiPreds = r.preds; variantName = r.variant;
-    } catch (e) { aiPreds = {}; variantName = null; }
-    const predEntries = Object.keys(aiPreds).map(Number).map(ms => [ms, aiPreds[ms]]);
-    if (predEntries.length >= c.ICE09_min_hours) {
-      ice09.available = true;
-      ice09.model_version = aiModel.version || null;
-      ice09.model_variant = variantName;
-      ice09.hourly = aiPreds;
-      const below0 = predEntries.filter(([, v]) => v <= c.ICE09_ground_freeze);
-      ice09.hours_below0 = below0.length;
-      let minEntry = predEntries[0];
-      predEntries.forEach(e => { if (e[1] < minEntry[1]) minEntry = e; });
-      ice09.min_pred_temp = icingPyRoundHalfEven(minEntry[1], 1);
-      ice09.min_pred_time = icingFmtMdH(minEntry[0]);
-      const wetWindow = rng(d0 - 12 * H, d0 + 6 * H); // 전날 12시 ~ 당일 06시
-      const wetRainHours = wetWindow.filter(h => icingIsPrecip(h)).length;
-      const wetDeps = wetWindow.map(h => h.dep).filter(v => v !== null && v !== undefined);
-      const wetDepMin = wetDeps.length ? Math.min(...wetDeps) : null;
-      ice09.wet_rain_hours = wetRainHours;
-      ice09.wet_dep_min = wetDepMin === null ? null : icingPyRoundHalfEven(wetDepMin, 1);
-      ice09.wet = wetRainHours >= c.ICE09_wet_rain_hours
-        || (wetDepMin !== null && wetDepMin <= c.ICE09_wet_max_dep);
-      ice09.met = below0.length >= c.ICE09_min_hours && ice09.wet;
-      if (c.AI_RULE_ENABLED && ice09.met && (level === 0 || level === 1)) {
-        level = 2;
-        ice09.applied = true;
-      }
+      aiPreds = icingAiPredictRange(aiModels, by, d0, H, sr, prevEveningTs, Array.from({ length: 22 }, (_, i) => i - 12));
+    } catch (e) { aiPreds = {}; }
+  }
+  const aiPredKeys = Object.keys(aiPreds).map(Number);
+  if (aiPredKeys.length) {
+    ai.available = true;
+    ai.hourly = aiPreds;
+    if (aiModels.v1) ai.model_version_v1 = aiModels.v1.version || null;
+    if (aiModels.v2) ai.model_version_v2 = aiModels.v2.version || null;
+    let minMs = aiPredKeys[0];
+    aiPredKeys.forEach(ms => { if (aiPreds[ms] < aiPreds[minMs]) minMs = ms; });
+    ai.min_pred_temp = icingPyRoundHalfEven(aiPreds[minMs], 1);
+    ai.min_pred_time = icingFmtMdH(minMs);
+
+    const theta = c.AI_THETA, k = c.AI_K_HOURS;
+    const [gateMorning, cntMorning] = icingAiGate(aiPreds, d0, d0 + 9 * H, theta, k);
+    const [gateNight, cntNight] = icingAiGate(aiPreds, d0 - 6 * H, d0 + 10 * H, theta, k);
+    const kEve = Math.min(k, 3);
+    const [gateEvening, cntEvening] = icingAiGate(aiPreds, d0 - 4 * H, d0, theta, kEve);
+    ai.hours_below_theta_morning = cntMorning;
+    ai.hours_below_theta_night = cntNight;
+    ai.hours_below_theta_evening = cntEvening;
+
+    const A_ai = eveRain.length >= c.A_min_rain_hours && lastHourOk && gateMorning;
+    const DS_ai = gateNight && coldPr.length >= c.DS_min_precip_hours
+      && prDep !== null && prDep <= c.DS_max_dep;
+    const C3_ai = eveRain.length >= c.A_min_rain_hours && lastHourOk && gateMorning;
+    const frostAiHours = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H && by[t]
+      && by[t].sky === c.FROST_sky && by[t].wsd !== null && by[t].wsd !== undefined
+      && by[t].wsd < c.FROST_wind_max && aiPreds[t] <= theta);
+    const FROST_ai = frostAiHours.length >= k;
+    const REFREEZE_ai = snowHours.length >= c.RF_min_snow_hours && snowDepMin !== null
+      && snowDepMin <= c.RF_max_dep && gateMorning;
+    const PUDDLE_ai = totalPcp >= c.PD_min_mm && gateMorning;
+    const wsAiHours = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H && aiPreds[t] <= c.WS_freeze_temp);
+    const WARM_SURFACE_ai = !(A || A_ai) && eveRain.length >= c.A_min_rain_hours && lastHourOk
+      && wsAiHours.length > 0;
+    const EVENING_ai = eveRain1220.length >= c.EVE_min_rain_hours && gateEvening;
+
+    const aiHits = [
+      ['결빙형', A_ai && !A], ['강수형', DS_ai && !DS], ['증발냉각', C3_ai && !C3],
+      ['서리', FROST_ai && !FROST], ['재결빙', REFREEZE_ai && !REFREEZE],
+      ['물고임', PUDDLE_ai && !PUDDLE], ['노면영하', WARM_SURFACE_ai && !WARM_SURFACE],
+      ['저녁결빙', EVENING_ai && !EVENING],
+    ];
+    ai.corrected_types = aiHits.filter(([, hit]) => hit).map(([name]) => name);
+    if (c.AI_RULE_ENABLED && ai.corrected_types.length && (level === 0 || level === 1)) {
+      level = 2;
+      ai.applied = true;
     }
   }
 
@@ -575,11 +679,10 @@ function icingJudge(hours, target, aiModel, prevEveningTs) {
 
   const [name, action] = ICING_LEVELS[level];
   const types = checks.filter(ck => ck.met).map(ck => ck.type);
-  if (ice09.applied) types.push('AI지면동결');
   return {
     target: icingTargetIso(target),
     level, level_name: name, action,
-    types, ice09,
+    types, ai,
     checks, downgrades: downs,
     first_risk_time: firstFreeze !== null ? icingFmtMdH(firstFreeze) : null,
     sunrise: icingFmtHm(sr),
@@ -784,12 +887,12 @@ function icingActionText(res) {
 /* target이 없으면 기본 대상일(정오 이후 내일, 그 전 오늘) 사용.
    반환값은 icing_rules.py judge() 결과에 base/grid/now/default_target/criteria를 더한 것
    (app.py api_judge()와 동일한 형태)
-   aiModel/prevEveningTs(선택): ICE-09 — 있으면 그림자(또는 스위치 켜지면 실제) 계산, 없으면
-   ICE-09는 "판정 불가"로 남고 기존 판정은 그대로(추가 기능, 기존 호출부는 안 바꿔도 됨).
+   aiModels/prevEveningTs(선택): AI 노면온도 보정 — 있으면 그림자(또는 스위치 켜지면 실제) 계산,
+   없으면 "판정 불가"로 남고 기존 판정은 그대로(추가 기능, 기존 호출부는 안 바꿔도 됨).
    opts.bypassCache(선택): true면 fetchWeatherData를 캐시 폴백 없이 완전히 새로 호출한다
    (목업·옛 예보 응답 재조회용 — scripts/icing-notify.js의 1회 재조회 경로에서만 쓴다,
    기본 false는 기존 동작과 100% 동일). */
-async function icingRunJudge(target, onProgress, aiModel, prevEveningTs, opts) {
+async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, opts) {
   await CONFIG.ready;
   const nowMs = icingKstNowMs();
   target = target || icingDefaultTarget(nowMs);
@@ -797,7 +900,7 @@ async function icingRunJudge(target, onProgress, aiModel, prevEveningTs, opts) {
   const bypassCache = !!(opts && opts.bypassCache);
   const data = await fetchWeatherData('normal', bypassCache ? { bypassCache: true } : undefined);
   const hours = await icingCollectHours(target, data.hourlyRows || [], onProgress);
-  const res = icingJudge(hours, target, aiModel, prevEveningTs);
+  const res = icingJudge(hours, target, aiModels, prevEveningTs);
   res.base = data.baseTimeDisplay || '-';
   res.is_real = !!data.isReal; // 목업/캐시된 옛 예보(stale)는 baseTimeDisplay에 "목업"/"⚠" 접두로도 드러남 — 알림 쪽에서 신선도 판단에 씀
   res.error_kind = data.errorKind || null; // stale일 때만 의미 있음 — timeout/network/http/code (icing.html이 화면에 구분 표시)

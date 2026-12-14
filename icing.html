@@ -333,8 +333,8 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/apikey.js"></script>
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
-<script src="js/api.js?v=20261214a"></script>
-<script src="js/icing.js?v=20261214a"></script>
+<script src="js/api.js?v=20261214b"></script>
+<script src="js/icing.js?v=20261214b"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -352,7 +352,6 @@ const ICE_META = {
   "물고임":   { code:"ICE-06", en:"PONDING FREEZE",     name:"고인 물 동결",              desc:"큰비 뒤 고인 물이 얾" },
   "노면영하": { code:"ICE-07", en:"COLD SURFACE",       name:"노면 선행 동결(그늘·교량)", desc:"기온은 영상이어도 그늘·교량이 먼저 얾" },
   "저녁결빙": { code:"ICE-08", en:"EVENING FREEZE",     name:"야간 조기 동결",            desc:"오늘 저녁부터 얼기 시작" },
-  "AI지면동결": { code:"ICE-09", en:"AI GROUND FREEZE", name:"AI 지면 동결 예측",         desc:"저녁 날씨로 예측한 새벽 지면온도가 영하, 젖은 노면이 얼 수 있음" },
 };
 const MITIGATION_META = { code:"MITIGATION", en:"MITIGATION", name:"해소 요인(조기 일사·강풍 건조)", desc:"해가 빨리 뜨거나 바람이 세 노면이 빨리 마름" };
 /* 근접 판정 공차 — judge()의 level/met에는 전혀 쓰지 않는, 화면 표시 전용 값.
@@ -476,38 +475,20 @@ function isCheckNear(ck){
   });
 }
 
-/* 해당(met) 케이스 카드 1개 — 코드(EN)·국문 전문 명칭·쉬운 설명 3줄 구조 */
-function checkCardHtml(ck, levelColor){
+/* 해당(met) 케이스 카드 1개 — 코드(EN)·국문 전문 명칭·쉬운 설명 3줄 구조.
+   aiCorrectedTypes(j.ai.corrected_types)에 이 유형이 들어있으면 "AI 보정" 배지를 추가로 단다
+   (AI_RULE_ENABLED가 꺼져 있으면 아직 시험 운영이라는 말을 배지 옆에 덧붙인다). */
+function checkCardHtml(ck, levelColor, aiCorrectedTypes){
   const meta = ICE_META[ck.type] || { code:"", en:"", name:ck.type, desc:"" };
   const items = ck.items.map(it => itemLineHtml(ck, it)).join("");
+  const aiHit = Array.isArray(aiCorrectedTypes) && aiCorrectedTypes.includes(ck.type);
+  const trial = !ICING_CONFIG.AI_RULE_ENABLED;
+  const aiBadge = aiHit ? `<span class="badge ${trial?'trial':'y'}">AI 보정${trial?'(시험 운영)':''}</span>` : "";
   return `<div class="check met" style="--c:${levelColor}">
-    <div class="row1"><span class="idline">${meta.code} <span class="en">${meta.en}</span></span><span class="badge y">해당</span></div>
+    <div class="row1"><span class="idline">${meta.code} <span class="en">${meta.en}</span></span><span class="badge y">해당</span>${aiBadge}</div>
     <h3>${meta.name}</h3>
     <div class="desc">${meta.desc}</div>
     <ul>${items}</ul>
-  </div>`;
-}
-
-/* [ICE-09] AI 지면온도 예측 — j.checks(8개 기존 유형)와는 별도로 j.ice09에 담겨 온다(추가
-   기능, 기존 유형 배열은 건드리지 않음). CONFIG.AI_RULE_ENABLED(ICING_CONFIG, js/icing.js)가
-   꺼져 있으면(기본값) "시험 운영" 배지를 달고, 이 판정이 위 단계에 반영되지 않았음을 알린다. */
-function ice09CardHtml(j, levelColor){
-  const ice09 = j.ice09;
-  if (!ice09 || !ice09.met) return "";
-  const meta = ICE_META["AI지면동결"];
-  const trial = !ICING_CONFIG.AI_RULE_ENABLED;
-  const wetReason = ice09.wet_rain_hours >= 1 ? `비 ${ice09.wet_rain_hours}시간` : `공기 습한 정도 ${ice09.wet_dep_min}℃`;
-  return `<div class="check met" style="--c:${levelColor}">
-    <div class="row1"><span class="idline">${meta.code} <span class="en">${meta.en}</span></span><span class="badge ${trial?'trial':'y'}">${trial?'시험 운영':'해당'}</span></div>
-    <h3>${meta.name}</h3>
-    <div class="desc">${meta.desc}</div>
-    <ul>
-      <li><div class="line"><span class="mark y">✓</span><span>새벽 지면온도 예측 영하</span></div>
-        <small>최저 ${ice09.min_pred_temp}℃(${ice09.min_pred_time||''}경), 영하 ${ice09.hours_below0}시간</small></li>
-      <li><div class="line"><span class="mark y">✓</span><span>노면 습윤</span></div>
-        <small>${wetReason}</small></li>
-    </ul>
-    ${trial?'<div class="desc" style="margin-top:6px">시험 운영 중인 판정입니다 — 위 결과(단계)에는 반영되지 않았습니다.</div>':''}
   </div>`;
 }
 
@@ -809,20 +790,27 @@ function renderDayStrip(days){
 
 /* [3] 공항 실측(METAR)·북부산 지면온도 — 알림 스크립트가 저장소에 남긴 참고자료를 저장소에서만
    읽는다(브라우저에서 API허브·IEM을 직접 부르지 않음 — 키가 브라우저에 노출되지 않게). */
-/* [ICE-09] AI 지면온도 예측 모델 — raw.githubusercontent.com에서 못 받으면 null(icingJudge가
-   ICE-09를 "판정 불가"로 두고 기존 판정은 그대로 진행한다. 판정 핵심 경로가 아니므로 실패해도
-   사이트 동작에 영향 없음). */
-async function fetchAiModelSafe(){
+/* [AI 노면온도 보정] v1(00~08시)·v2(24시간) 모델 — raw.githubusercontent.com에서 못 받으면
+   그 모델은 null(icingJudge가 그 시간대만 "판정 불가"로 두고 기존 판정은 그대로 진행한다.
+   판정 핵심 경로가 아니므로 실패해도 사이트 동작에 영향 없음). */
+async function fetchAiModelFileSafe(name){
   try{
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     let res;
-    try{ res = await fetch("https://raw.githubusercontent.com/jinoairport/weather_web/master/data/ai-model/ground_temp_v1.json", { signal: controller.signal, cache: "no-store" }); }
+    try{ res = await fetch(`https://raw.githubusercontent.com/jinoairport/weather_web/master/data/ai-model/${name}`, { signal: controller.signal, cache: "no-store" }); }
     finally{ clearTimeout(timer); }
     if (!res.ok) return null;
     const obj = await res.json();
     return (obj && typeof obj === "object") ? obj : null;
   }catch(e){ return null; }
+}
+async function fetchAiModelsSafe(){
+  const [v1, v2] = await Promise.all([
+    fetchAiModelFileSafe("ground_temp_v1.json"),
+    fetchAiModelFileSafe("ground_temp_v2.json"),
+  ]);
+  return (v1 || v2) ? { v1, v2 } : null;
 }
 
 /* 대상일 전날 18시 북부산 실측 지면온도 — live_obs.json(groundAwsEntry는 obs_time 그대로인
@@ -895,16 +883,16 @@ async function load(t){
     const forecastHourlyP = fetchForecastHourlySafe();
     const checkinP = fetchCheckinRecords().then(records => ({ records, failed: false }))
       .catch(() => ({ records: null, failed: true }));
-    // [ICE-09] AI 지면온도 예측 — 모델·전날 18시 실측을 먼저 받아 icingRunJudge에 넘긴다(그래야
-    // judge()가 그 실행 한 번 안에서 ICE-09를 같이 계산해 res.ice09로 돌려준다). 둘 다 실패해도
-    // null로 넘어가 ICE-09만 "판정 불가"가 되고 기존 판정 흐름은 그대로 진행된다.
-    const [aiModel, liveObsForAi] = await Promise.all([fetchAiModelSafe(), liveObsP]);
+    // [AI 노면온도 보정] 모델(v1·v2)·전날 18시 실측을 먼저 받아 icingRunJudge에 넘긴다(그래야
+    // judge()가 그 실행 한 번 안에서 AI 보정을 같이 계산해 res.ai로 돌려준다). 모델이 없거나
+    // 실패해도 null로 넘어가 그 부분만 "판정 불가"가 되고 기존 판정 흐름은 그대로 진행된다.
+    const [aiModels, liveObsForAi] = await Promise.all([fetchAiModelsSafe(), liveObsP]);
     const prevEveningGroundTs = findPrevEveningGroundTsFromLiveObs(liveObsForAi, targetIso);
 
     const j = await icingRunJudge(targetObj, (done, total) => {
       const loadingEl = main.querySelector(".loading");
       if (loadingEl && total > 0) loadingEl.textContent = `기상청 자료 받는 중 (${done}/${total})`;
-    }, aiModel, prevEveningGroundTs);
+    }, aiModels, prevEveningGroundTs);
     target=j.target;
 
     // 판정 화면(단계·조건·그래프)을 기상청 자료만으로 먼저 그린다 — 부가 자료 줄은 아직
@@ -1337,9 +1325,11 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     }
     const rainEnd = findRainEndTime(liveObs, icingKstNowMs());
     if (rainEnd) dimExtra.push(`실제 비 그침 <b>${rainEnd}</b>(공항 관측)`);
+    const aiCorrectedTypes = (j.ai && j.ai.corrected_types) || [];
     const met = j.checks.filter(ck=>ck.met);
-    const unmet = j.checks.filter(ck=>ck.met===false);
-    const metCards = met.map(ck=>checkCardHtml(ck, c)).join("") + ice09CardHtml(j, c);
+    const aiOnlyMet = j.checks.filter(ck=>ck.met===false && aiCorrectedTypes.includes(ck.type));
+    const unmet = j.checks.filter(ck=>ck.met===false && !aiCorrectedTypes.includes(ck.type));
+    const metCards = met.concat(aiOnlyMet).map(ck=>checkCardHtml(ck, c, aiCorrectedTypes)).join("");
     const nearCases = unmet.filter(isCheckNear);
     const unmetCases = unmet.map(ck=>unmetCaseHtml(ck)).join("");
     const unmetHtml = unmet.length ? `<details class="unmet-wrap"><summary>유형별 판정 보기 (${unmet.length}개 유형 해당 없음)</summary>${unmetCases}</details>` : "";
@@ -1380,7 +1370,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
   // 실제로 하나라도 있을 때만(있는 것만) 보여준다(judge() 결과를 그대로 참조만 하는 표시 전용).
   const bgFlags = stale ? null : chartBgFlags(j.hours, j);
   const hasPrecip = stale ? false : j.hours.some(h => h.pty || h.pty_unknown);
-  const hasAiPred = !stale && j.ice09 && j.ice09.hourly && Object.keys(j.ice09.hourly).length > 0;
+  const hasAiPred = !stale && j.ai && j.ai.hourly && Object.keys(j.ai.hourly).length > 0;
   const hasGroundObs = !stale && !!(liveObs && j.hours.some(h => {
     const m = h.dt.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
     if (!m) return false;
@@ -1532,30 +1522,30 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
     return `<tr><td>${d}</td><td>${firstText}</td><td>${lastText}</td><td>${reason}</td><td>${sentEntries.length}회</td><td>${liveT}</td><td>${liveTs}</td><td>${checkinText}</td><td>${g9576Text}</td><td>${smText}</td></tr>`;
   }).join("");
   const anomalyRows = anomalies.map(a => `<tr><td>${a.executed_at}</td><td>${a.reason}</td></tr>`).join("");
-  // [ICE-09 그림자 운영 성적] 같은 날 여러 번 기록돼도(매시간) 대표로 마지막 실행 값을 쓴다.
+  // [AI 보정 그림자 운영 성적] 같은 날 여러 번 기록돼도(매시간) 대표로 마지막 실행 값을 쓴다.
   // 판정(level)에는 전혀 안 쓰이는 참고용 집계 — 비교 가능한 날이 없으면 줄 자체를 숨긴다.
-  const ice09ByTarget = {};
-  log.forEach(e => { if (e.target) ice09ByTarget[e.target] = e; });
-  const ice09Rows = Object.values(ice09ByTarget).filter(e =>
-    e.ice09_min_pred_temp != null && e.ice09_actual_ground_temp_min != null);
-  let ice09SummaryHtml = "";
-  if (ice09Rows.length) {
-    const errs = ice09Rows.map(e => e.ice09_min_pred_temp - e.ice09_actual_ground_temp_min);
+  const aiPerfByTarget = {};
+  log.forEach(e => { if (e.target) aiPerfByTarget[e.target] = e; });
+  const aiPerfRows = Object.values(aiPerfByTarget).filter(e =>
+    e.ai_min_pred_temp != null && e.ai_actual_ground_temp_min != null);
+  let aiPerfSummaryHtml = "";
+  if (aiPerfRows.length) {
+    const errs = aiPerfRows.map(e => e.ai_min_pred_temp - e.ai_actual_ground_temp_min);
     const mae = errs.reduce((s, v) => s + Math.abs(v), 0) / errs.length;
     const bias = errs.reduce((s, v) => s + v, 0) / errs.length;
     let hit = 0, miss = 0, fa = 0;
-    ice09Rows.forEach(e => {
-      const pf = e.ice09_min_pred_temp <= 0, af = e.ice09_actual_ground_temp_min <= 0;
+    aiPerfRows.forEach(e => {
+      const pf = e.ai_min_pred_temp <= 0, af = e.ai_actual_ground_temp_min <= 0;
       if (pf && af) hit++; else if (af && !pf) miss++; else if (pf && !af) fa++;
     });
-    ice09SummaryHtml = `<p class="note">AI 시험 운영 성적(${ice09Rows.length}일 누적): `
+    aiPerfSummaryHtml = `<p class="note">AI 시험 운영 성적(${aiPerfRows.length}일 누적): `
       + `MAE ${mae.toFixed(1)}℃, 편향 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}℃, `
       + `영하 판별 적중 ${hit}/놓침 ${miss}/오경보 ${fa} — 스위치 꺼짐(시험 운영), 판정에는 미반영</p>`;
   }
   document.getElementById("main").innerHTML = `
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
-      ${ice09SummaryHtml}
+      ${aiPerfSummaryHtml}
       <p class="note">공항 실측·지면온도·점검 결과·(95,76) 판정·공항 기준 판정 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과(또는 격자 95,76 판정, 공항 기준 판정)가 서로 다른 경우입니다.</p>
       <p class="note">판정 기준 안내: 지나간 시간은 초단기실황(사상 AWS 904)·앞으로의 시간은 단기예보(격자 96,76)를 쓰고, 기준값(결빙 여부 산정)은 김해공항 METAR를 참고로 삼습니다. 지면온도는 북부산 ASOS를 참고합니다.</p>
       <div class="scroll-hint">→ 밀어서 보기</div>
@@ -1732,15 +1722,15 @@ function chart(j, liveObs){
     // 시각적으로 구분하기 위함. 색은 같은 --ground(주황)를 그대로 써서 "같은 지면온도" 계열임을 보여준다.
     groundPts.forEach(p => { s += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.6" fill="var(--ground)"><title>북부산 실측 지면(흙·잔디) ${p.v}℃ — 노면 아님</title></circle>`; });
   }
-  // [ICE-09] AI 예측 지면온도 — 주황 점선 + 선 끝 이름표. j.ice09.hourly(판정에는 안 쓰임,
+  // [AI 노면온도 보정] AI 예측 지면온도 — 주황 점선 + 선 끝 이름표. j.ai.hourly(판정에는 안 쓰임,
   // 그래프 표시 전용)가 있을 때만 그린다(모델 못 읽었거나 입력 부족이면 조용히 생략).
-  if (j.ice09 && j.ice09.hourly) {
+  if (j.ai && j.ai.hourly) {
     const predPts = [];
     hs.forEach((h,i) => {
       const m = h.dt.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
       if (!m) return;
       const hourMs = icingKstMs(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
-      const v = j.ice09.hourly[hourMs];
+      const v = j.ai.hourly[hourMs];
       if (v != null) predPts.push({ i, v });
     });
     if (predPts.length) {
