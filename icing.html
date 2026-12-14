@@ -287,8 +287,9 @@ tr.pr td{color:var(--rain);font-weight:600}
         <button type="button" data-val="없음">없음</button>
         <button type="button" data-val="일부 결빙">일부 결빙</button>
         <button type="button" data-val="넓은 결빙">넓은 결빙</button>
+        <button type="button" data-val="확인 못 함">확인 못 함</button>
       </div>
-      <p class="ci-ice-note">일부 결빙: 그늘·물고임 등 취약구간 몇 군데에 얇은 얼음 / 넓은 결빙: 보행로·도로가 이어진 구간에 얼음, 걷기 위험</p>
+      <p class="ci-ice-note">일부 결빙: 그늘·물고임 등 취약구간 몇 군데에 얇은 얼음 / 넓은 결빙: 보행로·도로가 이어진 구간에 얼음, 걷기 위험 / 확인 못 함: 현장 점검을 못 한 경우</p>
     </div>
     <div class="checkin-row">
       <label>위치(여러 개 선택 가능)</label>
@@ -309,6 +310,15 @@ tr.pr td{color:var(--rain);font-weight:600}
         <button type="button" data-val="국부 살포">국부 살포</button>
         <button type="button" data-val="살포인원 호출">살포인원 호출</button>
       </div>
+    </div>
+    <div class="checkin-row">
+      <label>조치 요약(필수)</label>
+      <div class="ci-btngroup" id="ci-action-summary" role="group" aria-label="조치 요약">
+        <button type="button" data-val="없음">없음</button>
+        <button type="button" data-val="부분 살포">부분 살포</button>
+        <button type="button" data-val="전면 살포">전면 살포</button>
+      </div>
+      <p class="ci-ice-note">위 "조치(여러 개 선택 가능)"는 현장 상세 기록용이고, 이 항목은 보고서 집계용 요약입니다.</p>
     </div>
     <div class="checkin-row">
       <label for="ci-memo">메모(선택)</label>
@@ -1505,7 +1515,7 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
     } else {
       const matches = checkinByDate[d] || [];
       if (!matches.length) {
-        checkinText = "-";
+        checkinText = "미입력";
       } else {
         const lastC = matches[matches.length - 1];
         const atParsed = ciParseRecordDate(lastC.at);
@@ -1881,13 +1891,13 @@ async function fetchCheckinRecords(){
   return json.records || [];
 }
 
-const ciSelected = { ice: null, loc: new Set(), action: new Set() };
+const ciSelected = { ice: null, loc: new Set(), action: new Set(), actionSummary: null };
 let ciLastSavedKey = null;
 let ciPrefilled = false;
 
 function ciResetChips(){
-  ciSelected.ice = null; ciSelected.loc.clear(); ciSelected.action.clear();
-  document.querySelectorAll("#ci-ice button,#ci-loc button,#ci-action button").forEach(b=>b.classList.remove("sel"));
+  ciSelected.ice = null; ciSelected.loc.clear(); ciSelected.action.clear(); ciSelected.actionSummary = null;
+  document.querySelectorAll("#ci-ice button,#ci-loc button,#ci-action button,#ci-action-summary button").forEach(b=>b.classList.remove("sel"));
 }
 
 function ciOpenForm(){
@@ -1928,20 +1938,30 @@ document.querySelectorAll("#ci-action button").forEach(b=>b.addEventListener("cl
   b.classList.toggle("sel");
   if (b.classList.contains("sel")) ciSelected.action.add(b.dataset.val); else ciSelected.action.delete(b.dataset.val);
 }));
+document.querySelectorAll("#ci-action-summary button").forEach(b=>b.addEventListener("click", () => {
+  document.querySelectorAll("#ci-action-summary button").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel");
+  ciSelected.actionSummary = b.dataset.val;
+}));
 
 document.getElementById("ci-submit").addEventListener("click", async () => {
   const result = document.getElementById("ci-result");
   const btn = document.getElementById("ci-submit");
   const date = document.getElementById("ci-date").value;
   const level = currentJudge ? currentJudge.level : 0;
+  // AI 보정으로만 올라간 판정인지(기존 규칙만으로는 정상·관심) — 판정 기록과 함께 자동 저장,
+  // 점검 결과 입력 자체는 judge()에 영향 없음(검증·집계용 참고자료).
+  const aiOnly = !!(currentJudge && currentJudge.ai && currentJudge.ai.applied);
   const memo = document.getElementById("ci-memo").value.trim();
   const name = document.getElementById("ci-name").value.trim();
   if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
   if (!ciSelected.ice) { result.className = "ci-result fail"; result.textContent = "결빙 여부를 선택하세요(필수)."; return; }
+  if (!ciSelected.actionSummary) { result.className = "ci-result fail"; result.textContent = "조치 요약을 선택하세요(필수)."; return; }
 
   const payload = {
-    token: CHECKIN_TOKEN, date, level, ice: ciSelected.ice,
+    token: CHECKIN_TOKEN, date, level, ai_only: aiOnly, ice: ciSelected.ice,
     locations: Array.from(ciSelected.loc), actions: Array.from(ciSelected.action),
+    action_summary: ciSelected.actionSummary,
     memo, name,
   };
   const key = JSON.stringify(payload);
