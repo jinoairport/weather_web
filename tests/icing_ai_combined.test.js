@@ -28,8 +28,15 @@ for (const name of Object.keys(fixtures)) {
   const target = { y: ty, mo: tm - 1, d: td };
   const hours = fx.hours.map(h => Object.assign({}, h, { dt: parseIso(h.dt) }));
 
+  let recentGroundTs;
+  if (fx.recent_ground_ts) {
+    const byHour = {};
+    Object.keys(fx.recent_ground_ts.by_hour).forEach(k => { byHour[parseIso(k)] = fx.recent_ground_ts.by_hour[k]; });
+    recentGroundTs = Object.assign({}, fx.recent_ground_ts, { byHour, ageHours: fx.recent_ground_ts.age_hours });
+  }
+
   ICING_CONFIG.AI_RULE_ENABLED = fx.ai_rule_enabled;
-  const res = icingJudge(hours, target, models, fx.prev_evening_ts);
+  const res = icingJudge(hours, target, models, fx.prev_evening_ts, recentGroundTs);
   ICING_CONFIG.AI_RULE_ENABLED = false;
 
   const exp = fx.expected;
@@ -40,7 +47,11 @@ for (const name of Object.keys(fixtures)) {
     && JSON.stringify(res.ai.corrected_types) === JSON.stringify(exp.ai.corrected_types)
     && (exp.ai.min_pred_temp === null
       ? res.ai.min_pred_temp === null
-      : Math.abs(res.ai.min_pred_temp - exp.ai.min_pred_temp) < 0.05);
+      : Math.abs(res.ai.min_pred_temp - exp.ai.min_pred_temp) < 0.05)
+    && res.ai.recent_ground_ts_source === exp.ai.recent_ground_ts_source
+    && (exp.ai.recent_ground_ts_value === null
+      ? res.ai.recent_ground_ts_value === null
+      : Math.abs(res.ai.recent_ground_ts_value - exp.ai.recent_ground_ts_value) < 0.05);
   const pass = levelMatch && typesMatch && aiMatch;
   if (!pass) {
     allPass = false;

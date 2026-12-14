@@ -351,7 +351,13 @@ function icingAiGate(aiPreds, windowStart, windowEnd, theta, k) {
    aiModels(선택): {v1: ground_temp_v1.json, v2: ground_temp_v2.json} 파싱 객체 — 있으면 AI 노면온도
    보정을 그림자 계산(또는 스위치가 켜져 있으면 실제 반영), 없으면 "판정 불가"로 남는다(기존 판정엔 영향 없음).
    prevEveningTs(선택): 전날 18시 북부산 실측 지면온도(℃) — 있으면 그 변형 모델을 쓴다. */
-function icingJudge(hours, target, aiModels, prevEveningTs) {
+/* recentGroundTs(선택): 북부산(296) 실측 지면온도를 AI(v2) 입력에 실제로 섞어 넣기 위한 값.
+   { byHour: {msTimestamp: TS(℃), ...}, source: "real"|"real_delayed"|"fallback"|"none",
+     value: 최근값(℃) 또는 null, ageHours: 그 값의 경과시간 또는 null }
+   byHour는 icingAiFeatureRowV2의 기존 6시간 역탐색(by[t].TS)이 그대로 찾아 쓰도록 by에 병합만
+   한다(탐색 범위·대체값(TA-3.0) 규칙 자체는 바꾸지 않음 — 학습 때와 동일한 정의 유지).
+   source/value/ageHours는 판정 기록에 그대로 남기기 위한 값이고 level/met 계산에는 영향 없음. */
+function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
   const c = ICING_CONFIG;
   const d0 = icingTargetToMs(target);
   const H = 3600000;
@@ -363,6 +369,12 @@ function icingJudge(hours, target, aiModels, prevEveningTs) {
     const Tw = icingWetbulb(h.T, h.RH);
     by[h.dt] = Object.assign({}, h, { Td, dep: Td === null ? null : (h.T - Td), Tw });
   });
+  if (recentGroundTs && recentGroundTs.byHour) {
+    Object.keys(recentGroundTs.byHour).forEach(k => {
+      const t = Number(k);
+      if (by[t]) by[t].TS = recentGroundTs.byHour[k];
+    });
+  }
 
   function rng(a, b) {
     return Object.keys(by).map(Number).filter(t => t >= a && t < b).sort((x, y) => x - y).map(t => by[t]);
@@ -605,6 +617,9 @@ function icingJudge(hours, target, aiModels, prevEveningTs) {
     min_pred_temp: null, min_pred_time: null,
     hours_below_theta_morning: 0, hours_below_theta_night: 0, hours_below_theta_evening: 0,
     corrected_types: [],
+    recent_ground_ts_source: (recentGroundTs && recentGroundTs.source) || "none",
+    recent_ground_ts_value: (recentGroundTs && recentGroundTs.value !== undefined) ? recentGroundTs.value : null,
+    recent_ground_ts_age_hours: (recentGroundTs && recentGroundTs.ageHours !== undefined) ? recentGroundTs.ageHours : null,
     // 그래프 표시 전용(판정에는 안 쓰임) — {ms: 예측 지면온도}
     hourly: null,
   };
@@ -892,7 +907,7 @@ function icingActionText(res) {
    opts.bypassCache(선택): true면 fetchWeatherData를 캐시 폴백 없이 완전히 새로 호출한다
    (목업·옛 예보 응답 재조회용 — scripts/icing-notify.js의 1회 재조회 경로에서만 쓴다,
    기본 false는 기존 동작과 100% 동일). */
-async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, opts) {
+async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, recentGroundTs, opts) {
   await CONFIG.ready;
   const nowMs = icingKstNowMs();
   target = target || icingDefaultTarget(nowMs);
@@ -900,7 +915,7 @@ async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, opts) 
   const bypassCache = !!(opts && opts.bypassCache);
   const data = await fetchWeatherData('normal', bypassCache ? { bypassCache: true } : undefined);
   const hours = await icingCollectHours(target, data.hourlyRows || [], onProgress);
-  const res = icingJudge(hours, target, aiModels, prevEveningTs);
+  const res = icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs);
   res.base = data.baseTimeDisplay || '-';
   res.is_real = !!data.isReal; // 목업/캐시된 옛 예보(stale)는 baseTimeDisplay에 "목업"/"⚠" 접두로도 드러남 — 알림 쪽에서 신선도 판단에 씀
   res.error_kind = data.errorKind || null; // stale일 때만 의미 있음 — timeout/network/http/code (icing.html이 화면에 구분 표시)

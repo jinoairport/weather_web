@@ -295,6 +295,35 @@ function findPrevEveningGroundTs(targetIso, icing) {
     ? entry.ground.TS : null;
 }
 
+/* [AI 노면온도 보정] 북부산(296) 실측 지면온도를 AI(v2) 입력에 실제로 섞어 넣기 위한 값을
+   live_obs.json에서 모아 만든다. ai_feature_row_v2의 기존 6시간 역탐색이 그대로 찾아 쓰도록
+   최근 24시간 분량을 그대로 by_hour에 넣어두고(탐색 범위·대체값(TA-3.0) 규칙은 바꾸지 않음),
+   판정 기록용 source/value/age_hours는 icing.html의 상태 표와 같은 기준(2.5h 정상, 2.5~3.5h
+   지연, 3.5h 넘으면 자료 없음과 동일하게 취급)으로 분류한다. */
+function buildRecentGroundTs(nowMs, icing) {
+  const H = 3600000;
+  const obs = loadLiveObs();
+  const byHour = {};
+  let latestMs = null;
+  let latestTs = null;
+  for (let back = 0; back <= 24; back += 1) {
+    const t = nowMs - back * H;
+    // obs 칸은 정시(실제 관측시각)로 저장돼 있어 가장 가까운 정시로 내림한다.
+    const hourMs = Math.floor(t / H) * H;
+    const entry = obs[String(hourMs)];
+    if (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) {
+      byHour[hourMs] = entry.ground.TS;
+      if (latestMs === null || hourMs > latestMs) { latestMs = hourMs; latestTs = entry.ground.TS; }
+    }
+  }
+  if (latestMs === null) {
+    return { byHour, source: 'none', value: null, ageHours: null };
+  }
+  const ageHours = Math.round(((nowMs - latestMs) / H) * 10) / 10;
+  const source = ageHours <= 2.5 ? 'real' : (ageHours <= 3.5 ? 'real_delayed' : 'fallback');
+  return { byHour, source, value: latestTs, ageHours };
+}
+
 /* [A] icing.html의 "예보-실측 차이 경고"가 지난 시각에도 "그 시각 직전에 실제로 나왔던 단기예보"를
    찾을 수 있도록, 매 실행 시 받은 단기예보(res.forecast_hourly, icingRunJudge()가 표시용으로 덧붙인
    값 — judge() 판정 자체와는 무관)를 시각별로 저장해둔다. 판정·알림과 완전히 분리된 참고자료라
@@ -1449,6 +1478,9 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     ai_min_pred_temp: res.ai ? res.ai.min_pred_temp : null,
     ai_min_pred_time: res.ai ? res.ai.min_pred_time : null,
     ai_actual_ground_temp_min: null,
+    ai_recent_ground_ts_source: res.ai ? res.ai.recent_ground_ts_source : 'none',
+    ai_recent_ground_ts_value: res.ai ? res.ai.recent_ground_ts_value : null,
+    ai_recent_ground_ts_age_hours: res.ai ? res.ai.recent_ground_ts_age_hours : null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -2192,10 +2224,11 @@ async function main() {
   }
   icing.__store.icing_obs_cache = JSON.stringify(obsCacheForSeed);
 
-  // [ICE-09] AI 지면온도 예측 — CONFIG.AI_RULE_ENABLED는 js/icing.js에서 기본 false(스위치 꺼짐).
+  // [AI 노면온도 보정] AI_RULE_ENABLED는 js/icing.js에서 기본 false(스위치 꺼짐).
   // 모델이 없거나 입력이 부족해도 기존 판정 흐름에는 전혀 영향 없다(judge()가 '판정 불가'로 둠).
   const aiModel = loadAiModel();
   const prevEveningGroundTs = findPrevEveningGroundTs(targetIso, icing);
+  const recentGroundTs = buildRecentGroundTs(nowMs, icing);
 
   // 이번 실행에서 네트워크 문제(기상청 재조회·카카오 재시도 어느 쪽이든)를 한 번이라도 봤으면
   // true — 뒤의 참고자료 수집(METAR 실측 외의 95,76 시험 판정 등)을 건너뛸지 판단하는 데 쓴다.
@@ -2203,7 +2236,7 @@ async function main() {
 
   let res;
   try {
-    res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs);
+    res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs);
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
@@ -2249,7 +2282,7 @@ async function main() {
       let retryOk = false;
       try {
         // eslint-disable-next-line no-await-in-loop
-        const res2 = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, { bypassCache: true });
+        const res2 = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { bypassCache: true });
         const stale2 = !res2.is_real || String(res2.base || '').startsWith('⚠');
         const criticalMissing2 = countCriticalMissingHours(icing, res2);
         if (!stale2 && criticalMissing2 < 3) {
@@ -2466,7 +2499,7 @@ module.exports = {
   runGrid9576Test, runShadowMetarTest, buildShadowMetarHours,
   metarCloudToSky, metarWxToPty, metarRhFromTd, metarWsdFromKt,
   kmaTempOrNull, kmaNonNegOrNull, isTransientFetchFailure, collectReferenceData,
-  loadAiModel, findPrevEveningGroundTs, backfillActualGroundTemp,
+  loadAiModel, findPrevEveningGroundTs, buildRecentGroundTs, backfillActualGroundTemp,
   sleep, kakaoFetchWithTimeout, isRetryableKakaoError, withKakaoRetry,
   sendAnomalyAlert, anomalyAlreadySentToday, appendAnomalyMark,
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,

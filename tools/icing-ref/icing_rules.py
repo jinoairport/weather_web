@@ -299,11 +299,18 @@ def ai_gate(ai_preds, window_start, window_end, theta, k):
 
 
 # ---------------------------------------------------------------- 판정
-def judge(hours, target, ai_models=None, prev_evening_ts=None):
+def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=None):
     """
     hours : [{"dt": datetime, "T": 기온, "RH": 습도, "pty": 강수형태코드,
               "pcp": 1시간강수량(mm), "wsd": 풍속(m/s), "sky": 하늘상태코드}, ...]
     target: 결빙을 판정할 아침의 날짜(date)
+    recent_ground_ts(선택): 북부산(296) 실측 지면온도를 AI(v2) 입력에 실제로 섞어 넣기 위한 값.
+      {"by_hour": {datetime: TS(℃), ...}, "source": "real"|"real_delayed"|"fallback"|"none",
+       "value": 최근값(℃) 또는 None, "age_hours": 그 값의 경과시간 또는 None}
+      by_hour는 ai_feature_row_v2의 기존 6시간 역탐색(by[t]['TS'])이 그대로 찾아 쓰도록 by에 병합만
+      한다 — 탐색 범위·대체값(TA-3.0) 규칙 자체는 바꾸지 않는다(학습 때와 동일한 정의 유지).
+      source/value/age_hours는 판정 기록(ai_recent_ground_ts_*)에 그대로 남기기 위한 값이고
+      judge()의 level/met 계산에는 전혀 영향을 주지 않는다.
     """
     c = CONFIG
     d0 = datetime.combine(target, datetime.min.time())
@@ -313,6 +320,10 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None):
         h["Td"] = dewpoint(h["T"], h.get("RH"))
         h["dep"] = (h["T"] - h["Td"]) if h["Td"] is not None else None
         h["Tw"] = wetbulb(h["T"], h.get("RH"))
+    if recent_ground_ts and recent_ground_ts.get("by_hour"):
+        for t, v in recent_ground_ts["by_hour"].items():
+            if t in by:
+                by[t]["TS"] = v
 
     def rng(a, b):
         return [by[t] for t in sorted(by) if a <= t < b]
@@ -533,6 +544,9 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None):
         "min_pred_temp": None, "min_pred_time": None,
         "hours_below_theta_morning": 0, "hours_below_theta_night": 0, "hours_below_theta_evening": 0,
         "corrected_types": [],
+        "recent_ground_ts_source": (recent_ground_ts or {}).get("source", "none"),
+        "recent_ground_ts_value": (recent_ground_ts or {}).get("value"),
+        "recent_ground_ts_age_hours": (recent_ground_ts or {}).get("age_hours"),
     }
     ai_preds = {}
     if ai_models is not None:

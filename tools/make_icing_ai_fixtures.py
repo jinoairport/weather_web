@@ -58,13 +58,20 @@ def build_danger_case():
     return hours
 
 
-def run(hours_raw, prev_evening_ts, ai_rule_enabled):
+def run(hours_raw, prev_evening_ts, ai_rule_enabled, recent_ground_ts_raw=None):
     hours = [dict(h, dt=datetime.fromisoformat(h["dt"])) for h in hours_raw]
     models = load_ai_models()
     old = CONFIG["AI_RULE_ENABLED"]
     CONFIG["AI_RULE_ENABLED"] = ai_rule_enabled
+    recent_ground_ts = None
+    if recent_ground_ts_raw is not None:
+        recent_ground_ts = dict(recent_ground_ts_raw)
+        recent_ground_ts["by_hour"] = {
+            datetime.fromisoformat(k): v for k, v in recent_ground_ts_raw["by_hour"].items()
+        }
     try:
-        res = judge(hours, TARGET, ai_models=models, prev_evening_ts=prev_evening_ts)
+        res = judge(hours, TARGET, ai_models=models, prev_evening_ts=prev_evening_ts,
+                     recent_ground_ts=recent_ground_ts)
     finally:
         CONFIG["AI_RULE_ENABLED"] = old
     return {
@@ -93,6 +100,41 @@ def main():
         "danger_not_overridden": {
             "hours": danger_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
             "ai_rule_enabled": True, "expected": run(danger_hours, None, True),
+        },
+        # [3단계] 북부산 실측 지면온도 연결 — 실측 있음/지연(대체)/없음 3가지.
+        # 전날 20시(d0-4H, v2가 저녁 결빙 감시에 쓰는 시각)를 예측 대상으로 하고, 그보다 2시간
+        # 앞선 전날 18시(d0-6H, recent_ts_gap_adj의 6시간 역탐색 안)에 실측 TS를 꽂아
+        # (ai_feature_row_v2가 예측 시각 "자신"이 아니라 그 이전 시각에서 값을 찾으므로)
+        # 대체값(TA-3.0)이 아니라 실측값을 그대로 쓰는지 ai.min_pred_temp로 확인한다
+        # (직접 비교: 병합 전 -5.2℃ → 병합 후 -8.6℃, tools/icing-ref에서 실측 확인함).
+        "ground_ts_real": {
+            "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
+            "ai_rule_enabled": False,
+            "recent_ground_ts": {
+                "by_hour": {(D0 - timedelta(hours=6)).isoformat(): -6.0},
+                "source": "real", "value": -6.0, "age_hours": 1.0,
+            },
+            "expected": run(normal_hours, None, False, {
+                "by_hour": {(D0 - timedelta(hours=6)).isoformat(): -6.0},
+                "source": "real", "value": -6.0, "age_hours": 1.0,
+            }),
+        },
+        "ground_ts_stale_fallback": {
+            "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
+            "ai_rule_enabled": False,
+            "recent_ground_ts": {
+                "by_hour": {}, "source": "fallback", "value": -6.0, "age_hours": 5.0,
+            },
+            "expected": run(normal_hours, None, False, {
+                "by_hour": {}, "source": "fallback", "value": -6.0, "age_hours": 5.0,
+            }),
+        },
+        "ground_ts_missing": {
+            "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
+            "ai_rule_enabled": False,
+            "recent_ground_ts": {"by_hour": {}, "source": "none", "value": None, "age_hours": None},
+            "expected": run(normal_hours, None, False,
+                            {"by_hour": {}, "source": "none", "value": None, "age_hours": None}),
         },
     }
     out_path = os.path.join(HERE, "..", "tests", "icing_ai_fixtures.json")
