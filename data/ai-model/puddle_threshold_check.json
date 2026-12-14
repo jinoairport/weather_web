@@ -1,0 +1,88 @@
+{
+ "note": "분석 전용 — icing_rules.py의 실제 PUDDLE 임계값(PD_min_mm=10, PD_window_hours=36)은 변경하지 않았다. 공항 METAR 아카이브에 강수량 자료가 없어(전부 0.00) 북부산(296) 강수량(RN)을 근사치로 썼다 — 북부산 자료가 있는 2023-01-11 이후로만 집계.",
+ "analysis_period": "2023-01-11~2026-04-01 (북부산 RN 자료 존재 기간만)",
+ "metar_archive_full_period": "2020-11-01~2026-04-01",
+ "metar_archive_precip_field_status": "전체 46149시간 중 p01i(강수량)>0인 시간 0건 — 공항 METAR 아카이브로는 애초에 ⑦ 규칙 재현이 불가능함(자료 한계)",
+ "current_threshold": {
+  "min_mm": 10.0,
+  "window_hours": 36
+ },
+ "a_current": {
+  "puddle_days_count": 2,
+  "puddle_only_days_count": 1
+ },
+ "c_event_overlap": [],
+ "d_puddle_only_detail": [
+  {
+   "date": "2023-12-17",
+   "total_pcp_36h": 26.5,
+   "dawn_min_temp": -6.0,
+   "ground_min": -3.1,
+   "labeled": false,
+   "event": null
+  }
+ ],
+ "b_grid": [
+  {
+   "min_mm": 5,
+   "window_hours": 24,
+   "trigger_days": 2
+  },
+  {
+   "min_mm": 5,
+   "window_hours": 36,
+   "trigger_days": 6
+  },
+  {
+   "min_mm": 5,
+   "window_hours": 48,
+   "trigger_days": 10
+  },
+  {
+   "min_mm": 10,
+   "window_hours": 24,
+   "trigger_days": 2
+  },
+  {
+   "min_mm": 10,
+   "window_hours": 36,
+   "trigger_days": 2
+  },
+  {
+   "min_mm": 10,
+   "window_hours": 48,
+   "trigger_days": 5
+  },
+  {
+   "min_mm": 15,
+   "window_hours": 24,
+   "trigger_days": 0
+  },
+  {
+   "min_mm": 15,
+   "window_hours": 36,
+   "trigger_days": 1
+  },
+  {
+   "min_mm": 15,
+   "window_hours": 48,
+   "trigger_days": 1
+  },
+  {
+   "min_mm": 20,
+   "window_hours": 24,
+   "trigger_days": 0
+  },
+  {
+   "min_mm": 20,
+   "window_hours": 36,
+   "trigger_days": 1
+  },
+  {
+   "min_mm": 20,
+   "window_hours": 48,
+   "trigger_days": 1
+  }
+ ],
+ "b_dawn_sub0_day_count": 533
+}
