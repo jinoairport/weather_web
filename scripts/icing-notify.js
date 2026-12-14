@@ -257,18 +257,27 @@ function saveLiveObs(obj) {
   fs.writeFileSync(LIVE_OBS_PATH, JSON.stringify(obj), 'utf8');
 }
 
-/* ===================== [ICE-09] AI 지면온도 예측 모델 로딩 =====================
-   data/ai-model/ground_temp_v1.json — 못 읽으면 null(icingJudge가 ICE-09를 "판정 불가"로
-   남기고 기존 판정은 그대로 진행한다. 경고 로그만 남기고 이상 알림 대상은 아니다). */
-const AI_MODEL_PATH = path.join(ROOT, 'data', 'ai-model', 'ground_temp_v1.json');
+/* ===================== [AI 노면온도 보정] 모델(v1·v2) 로딩 =====================
+   data/ai-model/ground_temp_v1.json(00~08시)·ground_temp_v2.json(24시간) — 못 읽으면 그 모델만
+   null(icingJudge가 그 시간대만 "판정 불가"로 남기고 기존 판정은 그대로 진행한다. 경고 로그만
+   남기고 이상 알림 대상은 아니다). */
+const AI_MODEL_V1_PATH = path.join(ROOT, 'data', 'ai-model', 'ground_temp_v1.json');
+const AI_MODEL_V2_PATH = path.join(ROOT, 'data', 'ai-model', 'ground_temp_v2.json');
 
 function loadAiModel() {
+  let v1 = null, v2 = null;
   try {
-    return JSON.parse(fs.readFileSync(AI_MODEL_PATH, 'utf8'));
+    v1 = JSON.parse(fs.readFileSync(AI_MODEL_V1_PATH, 'utf8'));
   } catch (e) {
-    console.log(`[ICE-09] AI 모델 파일을 읽지 못했습니다(그림자 계산 건너뜀, 치명적이지 않음): ${e.message}`);
-    return null;
+    console.log(`[AI 보정] v1 모델 파일을 읽지 못했습니다(그림자 계산 일부 건너뜀, 치명적이지 않음): ${e.message}`);
   }
+  try {
+    v2 = JSON.parse(fs.readFileSync(AI_MODEL_V2_PATH, 'utf8'));
+  } catch (e) {
+    console.log(`[AI 보정] v2 모델 파일을 읽지 못했습니다(그림자 계산 일부 건너뜀, 치명적이지 않음): ${e.message}`);
+  }
+  if (!v1 && !v2) return null;
+  return { v1, v2 };
 }
 
 /* target(대상일)의 전날 18시 북부산 실측 지면온도 — live_obs.json의 groundAwsEntry는
@@ -1067,6 +1076,29 @@ function build2Message(res) {
   }
 
   // level === 2 (주의) — 사유별로 다른 근거
+  // [AI 노면온도 보정] 기존 8개 유형은 전부 미충족(res.types가 비어 있음)인데 AI 보정만으로
+  // 주의가 된 경우 — ai.applied는 base level이 0·1일 때만 켜지므로, 이때는 항상 res.types===[]다.
+  if (res.ai && res.ai.applied && !res.types.length) {
+    const AI_TYPE_HINT = {
+      '결빙형': '→ 비 그친 뒤 노면이 예보보다 더 차가워져 얼 수 있음',
+      '강수형': '→ 예보보다 차가운 노면에 비·눈이 닿아 얼 수 있음',
+      '증발냉각': '→ 젖은 노면이 마르며 예보보다 더 떨어져 얇게 얼 수 있음',
+      '서리': '→ 맑고 바람 약한 새벽, 노면에 서리가 맺힐 수 있음',
+      '재결빙': '→ 녹았던 눈이 예보보다 차가운 노면에서 다시 얼 수 있음',
+      '물고임': '→ 고인 물이 예보보다 차가운 노면에서 얼 수 있음',
+      '노면영하': '→ 그늘·교량 등 노면만 먼저 얼 수 있음',
+      '저녁결빙': '→ 저녁부터 예보보다 이르게 얼 수 있음',
+    };
+    const primaryType = res.ai.corrected_types[0];
+    const hint = AI_TYPE_HINT[primaryType] || '→ AI 예측 지면온도가 영하권이라 노면이 얼 수 있음';
+    const when = hourOnlyKo(res.ai.min_pred_time) || '';
+    return composeWithLimit([
+      { text: headerLine },
+      { text: `·AI 노면 온도 예측: 새벽 ${res.ai.min_pred_temp}℃(${when}경, 기온 예보보다 낮음)`, trimmable: true },
+      { text: '(시험 적용 중인 AI 예측 기반 판정)' },
+      { text: hint },
+    ]);
+  }
   if (res.downgrade_types.includes('early_recovery')) {
     return composeWithLimit([
       { text: headerLine },
@@ -1129,17 +1161,6 @@ function build2Message(res) {
       { text: `·비: 어제 ${hourRangeKo(res.rain_start_time, res.last_rain_time)} → 노면이 젖은 채 저녁을 맞음`, trimmable: true },
       { text: `·기온: 저녁 ${hourOnlyKo(res.evening_freeze_start_time) || ''}부터 영하` },
       { text: '→ 이른 결빙 가능, 저녁 운항·보행 시간대 주의' },
-    ]);
-  }
-  if (res.types.includes('AI지면동결')) {
-    const wetReason = res.ice09.wet_rain_hours >= 1
-      ? `비 ${res.ice09.wet_rain_hours}시간`
-      : `기온-이슬점 차 ${res.ice09.wet_dep_min}℃로 습함`;
-    return composeWithLimit([
-      { text: headerLine },
-      { text: `·AI 예측: 새벽 지면온도 ${res.ice09.min_pred_temp}℃(${hourOnlyKo(res.ice09.min_pred_time) || ''}경 영하)`, trimmable: true },
-      { text: `·노면: ${wetReason}` },
-      { text: '→ 젖은 노면이 얼 수 있음, 그늘·보도 점검 (시험 적용 중인 AI 예측 기반 판정)' },
     ]);
   }
   // 그 외(알 수 없는 사유) — 안전한 일반 문구로 폴백
@@ -1355,7 +1376,7 @@ function liveObsForDisplay(nowDisplay) {
   };
 }
 
-/* [ICE-09] 어제 이전 판정 기록 중 "실측 지면온도(다음날 채움)"가 아직 비어 있고, 그 대상일
+/* [AI 노면온도 보정] 어제 이전 판정 기록 중 "실측 지면온도(다음날 채움)"가 아직 비어 있고, 그 대상일
    00~08시 창이 이미 지난 기록을 live_obs.json의 실제 관측으로 채운다. 판정(level/met)에는
    전혀 영향 없는 사후 비교용 — 운영 중 AI 예측 오차를 계속 집계하기 위함(실패해도 치명적이지 않음). */
 function backfillActualGroundTemp(log, icing) {
@@ -1363,7 +1384,7 @@ function backfillActualGroundTemp(log, icing) {
   const obs = loadLiveObs();
   let changed = false;
   log.forEach(e => {
-    if (!e.target || e.ice09_actual_ground_temp_min !== null && e.ice09_actual_ground_temp_min !== undefined) return;
+    if (!e.target || e.ai_actual_ground_temp_min !== null && e.ai_actual_ground_temp_min !== undefined) return;
     const m = String(e.target).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return;
     const d0 = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], 0, 0);
@@ -1373,7 +1394,7 @@ function backfillActualGroundTemp(log, icing) {
       if (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) vals.push(entry.ground.TS);
     }
     if (vals.length >= 2) {
-      e.ice09_actual_ground_temp_min = Math.min(...vals);
+      e.ai_actual_ground_temp_min = Math.min(...vals);
       changed = true;
     }
   });
@@ -1416,17 +1437,18 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     grid9576: grid9576 || null,
     // [시험] 지나간 시간을 공항 METAR 기준으로 바꿔 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
     shadow_metar: shadowMetar || null,
-    // [ICE-09] AI 지면온도 예측 — 스위치(AI_RULE_ENABLED) 꺼짐이면 ice09_applied는 항상 false이고
-    // level에도 전혀 반영되지 않는다(그림자 운영 기록). ice09_actual_ground_temp_min은 다음날
-    // backfillActualGroundTemp()가 채운다.
-    ai_model_version: res.ice09 ? res.ice09.model_version : null,
-    ai_model_variant: res.ice09 ? res.ice09.model_variant : null,
-    ice09_available: res.ice09 ? res.ice09.available : false,
-    ice09_met: res.ice09 ? res.ice09.met : null,
-    ice09_applied: res.ice09 ? res.ice09.applied : false,
-    ice09_min_pred_temp: res.ice09 ? res.ice09.min_pred_temp : null,
-    ice09_min_pred_time: res.ice09 ? res.ice09.min_pred_time : null,
-    ice09_actual_ground_temp_min: null,
+    // [AI 노면온도 보정] 스위치(AI_RULE_ENABLED) 꺼짐이면 ai_applied는 항상 false이고 level에도
+    // 전혀 반영되지 않는다(그림자 운영 기록). ai_actual_ground_temp_min은 다음날 backfillActualGroundTemp()가 채운다.
+    ai_model_version_v1: res.ai ? res.ai.model_version_v1 : null,
+    ai_model_version_v2: res.ai ? res.ai.model_version_v2 : null,
+    ai_theta: res.ai ? res.ai.theta : null,
+    ai_k_hours: res.ai ? res.ai.k_hours : null,
+    ai_available: res.ai ? res.ai.available : false,
+    ai_applied: res.ai ? res.ai.applied : false,
+    ai_corrected_types: res.ai ? res.ai.corrected_types : [],
+    ai_min_pred_temp: res.ai ? res.ai.min_pred_temp : null,
+    ai_min_pred_time: res.ai ? res.ai.min_pred_time : null,
+    ai_actual_ground_temp_min: null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -1974,6 +1996,79 @@ async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakao
   return { grid9576, shadowMetar };
 }
 
+/* ===================== [24시간 감시 확대] (추가 기능, 기본은 꺼짐) =====================
+   MONITOR_24H_ENABLED가 false(기본값)이면 아래는 전혀 호출되지 않고 기존 16:00~05:00 감시만
+   그대로 동작한다. true로 바뀐 뒤에는:
+   - 12~04시: 기존처럼 다음/당일 새벽 판정(변경 없음).
+   - 05~11시: "지금~12시 결빙 지속/새 결빙" 감시 — 이미 짜여 있는 icingRunJudge/judge() 파이프라인을
+     그대로 재사용한다(대상일 계산은 같은 computeTarget, 판정 자체는 바뀌지 않음 — 이 시간대에
+     '언제 실행하느냐'만 다르다). 알림 문구만 "아침 결빙 지속/해소"로 다르게 고른다(아래 메시지
+     빌더 참고). 발송 빈도(반복 금지·해소 1통) 등 기존 alert_kind 상태기계와의 결합은
+     이번 라운드에서는 메시지 빌더까지만 준비해뒀고, main()의 분기 연결은 운영 전환 시
+     별도로 마무리한다(보고서에 한계로 명시).
+   - 전 시간대: 앞으로 6시간 내 눈·진눈깨비(PTY 2·3·6·7) 또는 1℃ 이하 비 예보가 있으면 '주의' 이상
+     (sixHourSnowOrFreezingRainUpgrade가 그 판단만 하고, 실제 level 반영은 main()이 한다). */
+const MONITOR_24H_ENABLED = false; // 운영 전환 시 true로 — 그 전까지는 아래 함수들이 호출되지 않음
+
+/* 지금부터 6시간 안에 눈 계열(PTY 2=비/눈, 3=눈, 6=빗방울눈날림, 7=눈날림) 또는 1℃ 이하에서
+   내리는 비(PTY 1, T<=1)가 예보에 있으면 '주의' 이상으로 올릴 근거를 돌려준다.
+   forecastHourly: res.forecast_hourly(icingRunJudge가 덧붙인 {dt,T,REH,PTY,PCP} 배열). */
+const SNOW_LIKE_PTY = [2, 3, 6, 7];
+function sixHourSnowOrFreezingRainUpgrade(forecastHourly, nowMs, icing) {
+  if (!Array.isArray(forecastHourly) || !forecastHourly.length) return { trigger: false };
+  const horizon = nowMs + 6 * 3600000;
+  const hits = forecastHourly.filter(h => {
+    const m = String(h.dt || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m) return false;
+    const t = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (t < nowMs || t > horizon) return false;
+    const pty = h.PTY || 0;
+    if (SNOW_LIKE_PTY.includes(pty)) return true;
+    if (pty === 1 && h.T !== null && h.T !== undefined && h.T <= 1) return true;
+    return false;
+  });
+  if (!hits.length) return { trigger: false };
+  const first = hits[0], last = hits[hits.length - 1];
+  const isSnow = hits.some(h => SNOW_LIKE_PTY.includes(h.PTY || 0));
+  return {
+    trigger: true, isSnow,
+    startTime: first.dt, endTime: last.dt,
+    reason: `앞으로 6시간 내 ${isSnow ? '눈·진눈깨비' : '1℃ 이하 비'} 예보(${first.dt.slice(11, 16)}~${last.dt.slice(11, 16)})`,
+  };
+}
+
+/* [아침 결빙 지속] 05~11시 감시에서, 지난밤 이미 주의 이상으로 발송했는데 현재도 여전히
+   주의 이상인 경우 — 반복 발송 금지 원칙과 같은 틀로, main() 쪽에서 상태(maxAlerted)를
+   보고 호출 여부를 결정한다(이 함수 자체는 문구만 만든다). */
+function buildMorningPersistMessage(res, nowHHMM, icing) {
+  const header = fmtHeaderDate(res.target);
+  return composeWithLimit([
+    { text: `[김해공항 노면결빙 예보] ${header} 결빙 지속 「${res.level_name}」` },
+    { text: `■현황: ${res.action}`, trimmable: true },
+    { text: `·지금(${nowHHMM}) 기준 새벽 결빙 조건이 아직 풀리지 않았습니다` },
+    res.level >= 2 ? { text: `■조치: ${icing.icingActionText(res)}` } : null,
+  ].filter(Boolean));
+}
+
+/* [결빙 해소] 05~11시 감시에서 주의 이상이었다가 정상·관심으로 내려간 최초 시점에 1통만 발송 */
+function buildResolvedMessage(res, nowHHMM) {
+  const header = fmtHeaderDate(res.target);
+  return composeWithLimit([
+    { text: `[김해공항 노면결빙 예보] ${header} 결빙 해소` },
+    { text: `·지금(${nowHHMM}) 기준 노면이 회복돼 「${res.level_name}」 상태입니다`, trimmable: true },
+    { text: '→ 이후 특이사항 없으면 추가 알림 없이 종료합니다' },
+  ]);
+}
+
+/* [주간 강설] 전 시간대 공통 — 6시간 내 눈·진눈깨비 예보를 처음 포착했을 때 1통(시작~종료 예상 포함) */
+function buildDaytimeSnowMessage(hit, nowHHMM) {
+  return composeWithLimit([
+    { text: `[김해공항 노면결빙 예보] 주간 강설 예보 안내 (${nowHHMM} 확인)` },
+    { text: `·${hit.reason}`, trimmable: true },
+    { text: '→ 운항·보행 노면에 눈이 쌓이거나 얼 수 있음, 제설 대비' },
+  ]);
+}
+
 /* ===================== 메인 =====================
    더 이상 16:30/21:00 슬롯이 없다 — 구글 Apps Script가 매시간(16~04시, 정각이 아닌
    임의의 분·실패 시 최대 3회 재시도) workflow_dispatch(mode=judge)를 호출하고
@@ -2052,11 +2147,14 @@ async function main() {
     }
   }
 
-  // 0) 감시 시간대(KST 16:00~05:00) 밖의 자동 실행(GitHub schedule 보조 포함)은 판정·발송·기록 없이 바로 종료.
+  // 0) 감시 시간대 밖의 자동 실행(GitHub schedule 보조 포함)은 판정·발송·기록 없이 바로 종료.
   //    수동 실행(Run workflow)만 시간과 관계없이 동작한다.
-  const inMonitorWindow = kstHour >= 16 || kstHour < 5;
+  //    [24시간 감시 확대, MONITOR_24H_ENABLED] 꺼짐(기본)이면 기존 16:00~05:00 그대로.
+  //    켜지면 05~11시(아침 결빙 지속/해소 감시)까지 포함 — 그 시간대 알림 문구·반복 금지 연결은
+  //    main() 하위 분기에서 추가로 마무리해야 한다(현재는 판정만 돌고 기존 문구 그대로 나간다).
+  const inMonitorWindow = MONITOR_24H_ENABLED ? (kstHour >= 16 || kstHour < 11) : (kstHour >= 16 || kstHour < 5);
   if (!isManual && !inMonitorWindow) {
-    console.log(`건너뜀: 감시 시간대(16:00~05:00) 밖(KST ${kstHour}시) 자동 실행 — 판정하지 않고 종료합니다.`);
+    console.log(`건너뜀: 감시 시간대 밖(KST ${kstHour}시) 자동 실행 — 판정하지 않고 종료합니다.`);
     setRanOutput('false');
     return;
   }
