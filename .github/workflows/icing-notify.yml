@@ -59,7 +59,7 @@ permissions:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     # 수집(collect) 실행과 판정(judge) 실행을 서로 다른 concurrency 그룹으로 분리한다 —
     # 매시 정각 전후로 두 종류가 겹쳐 돌아도 수집 실행이 판정 실행을 큐에서 막지(또는
     # 취소하지) 않는다. 같은 그룹 안에서는 겹치면 뒤 실행이 대기(취소하지 않음 — 둘 다
@@ -131,11 +131,16 @@ jobs:
           [ -d data/icing-log ] && ADD_PATHS="$ADD_PATHS data/icing-log/"
           [ -d data/obs-cache ] && ADD_PATHS="$ADD_PATHS data/obs-cache/"
           [ -f data/key-expiry-state.json ] && ADD_PATHS="$ADD_PATHS data/key-expiry-state.json"
+          # 이월 이상 알림 파일은 "발송 성공으로 삭제"되는 경우도 커밋 대상이어야 하므로
+          # (이미 git이 추적 중이거나 지금 존재하면) 넣고, 아래에서 add -A로 삭제까지 반영한다.
+          if [ -f data/pending-anomaly-alerts.json ] || git ls-files --error-unmatch data/pending-anomaly-alerts.json >/dev/null 2>&1; then
+            ADD_PATHS="$ADD_PATHS data/pending-anomaly-alerts.json"
+          fi
           if [ -z "$ADD_PATHS" ]; then
             echo "기록·캐시 경로가 생성되지 않음(기상청 조회 실패 등) — 커밋 건너뜀"
             exit 0
           fi
-          git add $ADD_PATHS
+          git add -A -- $ADD_PATHS
           if git diff --cached --quiet; then
             echo "변경 없음 — 커밋 건너뜀"
             exit 0

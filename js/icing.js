@@ -785,13 +785,17 @@ function icingActionText(res) {
    반환값은 icing_rules.py judge() 결과에 base/grid/now/default_target/criteria를 더한 것
    (app.py api_judge()와 동일한 형태)
    aiModel/prevEveningTs(선택): ICE-09 — 있으면 그림자(또는 스위치 켜지면 실제) 계산, 없으면
-   ICE-09는 "판정 불가"로 남고 기존 판정은 그대로(추가 기능, 기존 호출부는 안 바꿔도 됨). */
-async function icingRunJudge(target, onProgress, aiModel, prevEveningTs) {
+   ICE-09는 "판정 불가"로 남고 기존 판정은 그대로(추가 기능, 기존 호출부는 안 바꿔도 됨).
+   opts.bypassCache(선택): true면 fetchWeatherData를 캐시 폴백 없이 완전히 새로 호출한다
+   (목업·옛 예보 응답 재조회용 — scripts/icing-notify.js의 1회 재조회 경로에서만 쓴다,
+   기본 false는 기존 동작과 100% 동일). */
+async function icingRunJudge(target, onProgress, aiModel, prevEveningTs, opts) {
   await CONFIG.ready;
   const nowMs = icingKstNowMs();
   target = target || icingDefaultTarget(nowMs);
 
-  const data = await fetchWeatherData('normal');
+  const bypassCache = !!(opts && opts.bypassCache);
+  const data = await fetchWeatherData('normal', bypassCache ? { bypassCache: true } : undefined);
   const hours = await icingCollectHours(target, data.hourlyRows || [], onProgress);
   const res = icingJudge(hours, target, aiModel, prevEveningTs);
   res.base = data.baseTimeDisplay || '-';
