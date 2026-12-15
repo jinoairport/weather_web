@@ -655,7 +655,8 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     const C3_ai = eveRain.length >= c.A_min_rain_hours && lastHourOk && gateMorning;
     const frostAiHours = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H && by[t]
       && by[t].sky === c.FROST_sky && by[t].wsd !== null && by[t].wsd !== undefined
-      && by[t].wsd < c.FROST_wind_max && aiPreds[t] <= theta);
+      && by[t].wsd < c.FROST_wind_max && aiPreds[t] <= theta
+      && by[t].Td !== null && by[t].Td !== undefined && aiPreds[t] <= by[t].Td);
     const FROST_ai = frostAiHours.length >= k;
     const REFREEZE_ai = snowHours.length >= c.RF_min_snow_hours && snowDepMin !== null
       && snowDepMin <= c.RF_max_dep && gateMorning;

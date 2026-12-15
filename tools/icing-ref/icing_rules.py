@@ -579,7 +579,8 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         C3_ai = len(eve_rain) >= c["A_min_rain_hours"] and last_hour_ok and gate_morning
         frost_ai_hours = [t for t in ai_preds if d0 <= t < d0 + 9 * H and by.get(t) is not None
                            and by[t].get("sky") == c["FROST_sky"] and by[t].get("wsd") is not None
-                           and by[t]["wsd"] < c["FROST_wind_max"] and ai_preds[t] <= theta]
+                           and by[t]["wsd"] < c["FROST_wind_max"] and ai_preds[t] <= theta
+                           and by[t].get("Td") is not None and ai_preds[t] <= by[t]["Td"]]
         FROST_ai = len(frost_ai_hours) >= k
         REFREEZE_ai = (len(snow_hours) >= c["RF_min_snow_hours"] and snow_dep_min is not None
                         and snow_dep_min <= c["RF_max_dep"] and gate_morning)

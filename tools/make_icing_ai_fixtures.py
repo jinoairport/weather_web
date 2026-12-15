@@ -31,10 +31,29 @@ def hr(dt, T, RH, pty=0, pcp=0.0, wsd=3.0, sky=3):
 
 
 def build_normal_case():
-    """맑고 바람 약한 저녁~새벽(전날 15시~당일 08시, T=1.0/RH=55/바람 1.0m/s) — 기존 서리(FROST)
-    조건의 이슬점(Td<=0) 기준은 비껴가게 해(RH 55%) 기존 8개 유형이 전부 미충족(base level 0)인데,
-    AI 예측 지면온도만 그 구간에서 theta 이하로 내려가 '서리'가 AI 보정으로 새로 충족되는 사례
-    (실측으로 검증: 같은 조건에서 base level 0, ai.corrected_types=['서리'])."""
+    """맑고 바람 약한 저녁~새벽(전날 15시~당일 08시, T=1.0/RH=95/바람 1.0m/s) — 기존 서리(FROST)
+    조건의 이슬점(Td<=0) 기준은 비껴가게 해(Td≈+0.29℃, RH 95%) 기존 8개 유형이 전부 미충족
+    (base level 0)인데, AI 예측 지면온도만 그 구간에서 theta 이하 '그리고' 이슬점 이하로
+    내려가 '서리'가 AI 보정으로 새로 충족되는 사례(실측으로 검증: 같은 조건에서 base level 0,
+    ai.corrected_types=['서리']). RH는 95%로 올려 Td를 AI 예측 지면온도보다 충분히 높게 유지함
+    (이번 라운드에서 AI 서리 분기에 'AI지면온도≤이슬점' 조건을 추가했기 때문에 기존 RH=55%로는
+    Td가 너무 낮아(-7℃대) AI 분기가 더는 충족되지 않아 RH를 조정함)."""
+    hours = []
+    for k in range(-48, 25):
+        dt = D0 + k * H
+        if (dt.date() == TARGET - timedelta(days=1) and dt.hour >= 15) or (dt.date() == TARGET and dt.hour <= 8):
+            hours.append(hr(dt, 1.0, 95.0, wsd=1.0, sky=1))
+        else:
+            hours.append(hr(dt, 6.0, 70.0, sky=1))
+    return hours
+
+
+def build_dewpoint_fail_case():
+    """서리 AI 분기 신규 조건(AI지면온도≤이슬점) 검증용 — build_normal_case와 거의 동일하지만
+    RH를 55%로 낮춰 이슬점을 아주 낮게(-7℃대) 만든다. AI 예측 지면온도는 여전히 theta(-0.3℃)
+    이하로 내려가 기존(이슬점 조건 없는) 코드라면 '서리'가 AI로 충족됐겠지만, 이슬점 조건을
+    추가한 뒤에는 AI지면온도(약 -5~-8℃대)가 이슬점(-7℃대)보다 낮지 않은 시간이 있어 충족 시간이
+    k(3시간) 미만이 되어 서리가 '미충족'으로 남아야 한다(= 이슬점 조건이 실제로 막는지 확인)."""
     hours = []
     for k in range(-48, 25):
         dt = D0 + k * H
@@ -83,15 +102,27 @@ def run(hours_raw, prev_evening_ts, ai_rule_enabled, recent_ground_ts_raw=None):
 def main():
     normal_hours = build_normal_case()
     danger_hours = build_danger_case()
+    dewpoint_fail_hours = build_dewpoint_fail_case()
 
     out = {
+        "frost_ai_dewpoint_fail": {
+            "hours": dewpoint_fail_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
+            "ai_rule_enabled": True, "expected": run(dewpoint_fail_hours, None, True),
+        },
         "switch_off_shadow": {
             "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
             "ai_rule_enabled": False, "expected": run(normal_hours, None, False),
         },
         "switch_on_upgrade_frost": {
-            "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": None,
-            "ai_rule_enabled": True, "expected": run(normal_hours, None, True),
+            # [이번 라운드] 서리 AI 분기에 'AI지면온도≤이슬점' 조건을 추가한 뒤로는, 예보 기온만으로는
+            # (전날 저녁 실측 지면온도 입력 없이) AI 예측이 이슬점 이하까지 내려가는 합성 사례를 만들기
+            # 어려워졌다(물리적으로도 타당 — 실제 냉각 신호 없이 "맑고 바람 약함"만으로 지면이 이슬점
+            # 밑까지 내려간다고 예측하긴 어려움). 그래서 이 사례도 prev_evening_ts(-2.0)를 넣어
+            # '이슬점 조건까지 충족하는 서리 AI 보정'을 재현한다(switch_on_with_prev_ts와 입력은
+            # 같지만, 이 사례는 "이슬점 조건 통과"를 보여주는 데 의미를 둠 — frost_ai_dewpoint_fail과
+            # 짝을 이루는 "통과" 사례).
+            "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": -2.0,
+            "ai_rule_enabled": True, "expected": run(normal_hours, -2.0, True),
         },
         "switch_on_with_prev_ts": {
             "hours": normal_hours, "target": TARGET.isoformat(), "prev_evening_ts": -2.0,
