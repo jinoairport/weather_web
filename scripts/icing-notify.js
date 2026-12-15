@@ -2695,4 +2695,7 @@ module.exports = {
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
   wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,
   CHECKIN_URL,
+  // [보고서용 위험 알림 1회 시험발송] tools/icing-ref/send_test_danger_alert.js가 재사용하는
+  // 함수(로직 복제 없이 운영 코드 그대로 호출) — 그 외 기존 호출부는 전혀 바뀌지 않음.
+  cleanSecret, refreshKakaoToken, sendKakaoMemo,
 };
