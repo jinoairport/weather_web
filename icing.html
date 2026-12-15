@@ -160,6 +160,8 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .variability-line{font-size:13px;font-family:var(--mono);margin-top:4px;color:var(--lv2);font-weight:700}
 .variability-mark{color:var(--lv2);font-weight:700}
 .ci-ice-note{font-size:12px;color:var(--sub);margin:8px 0 0}
+.replay-banner{font-size:12px;color:var(--sub);background:rgba(255,255,255,.06);border-radius:6px;
+  padding:4px 10px;margin:0 0 8px;display:inline-block}
 .time-diff-banner{background:var(--panel2);border:1px solid var(--lv2);color:var(--lv2);
   border-radius:6px;padding:6px 10px;font-size:13px;margin-bottom:10px}
 .checks{display:flex;flex-direction:column;gap:12px}
@@ -250,6 +252,36 @@ tr.pr td{color:var(--rain);font-weight:600}
 /* [5] 하단 메뉴를 가리는 휴대폰 브라우저/기기 자체의 플로팅 버튼(앱 내 오버레이 등 — 이
    사이트 코드에는 없는 외부 UI)을 피하려고, 하단 메뉴에 여유 공간과 세이프에어리어를 둔다 */
 .site-nav{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
+
+/* [Phase E-1] 휴대폰 첫 화면 압축(표시만, 판정·저장·발송 로직 무관) — 390px에서 스크롤 없이
+   판정 단계·예상 시각·조치·근거 요약이 한눈에 보이게, 머리글·탭·판정 카드·섹션 사이 여백과
+   줄 간격만 줄인다. 레이더(56px)·단계 글자(24px)·그래프 비율/글자 크기(390px 실측 기준 이미
+   ≥240px·≥11px로 맞춰둔 값)는 이전에 측정·승인된 값이라 그대로 둔다. PC(1024px 이상)는
+   .verdict{grid-template-columns:...} 등 기존 min-width:1024px 규칙이 그대로 적용되어 무변화. */
+@media (max-width:480px){
+  header{padding:8px 16px}
+  header h1{font-size:15px}
+  header .meta{font-size:11.5px;margin-top:1px}
+  .tabs{padding-top:6px}
+  .tabs button{padding:6px 2px 7px}
+  main{padding-top:10px;padding-bottom:10px}
+  .verdict{gap:10px}
+  .level{padding:8px 10px}
+  .hud-title{margin-bottom:2px}
+  .card-main-row{margin-bottom:4px}
+  .card-dim{margin-bottom:2px}
+  .action-box{margin-top:6px;padding:8px 10px}
+  .cause-line{margin:2px 0 6px}
+  .checkin-top-line{margin-top:4px}
+  .obs-diff-line,.variability-line{margin-top:2px}
+  .checks{gap:8px}
+  .check{padding:10px 12px}
+  .check h3{font-size:15px}
+  .unmet-wrap>summary{padding:8px 12px}
+  .unmet-case summary{padding:6px 12px}
+  section.timeline{margin-top:12px;padding:10px 12px 8px}
+  details{margin-top:10px;padding:8px 12px}
+}
 </style>
 </head>
 <body>
@@ -684,6 +716,15 @@ async function seedSharedObsCache(){
 
 function isGraphView(){ return new URLSearchParams(location.search).get("view") === "graph"; }
 
+/* [보고서용 과거 사례 재현] ?replay=YYYY-MM-DD — 기상청 실시간 조회·점검기록 조회·알림 발송을
+   전부 건너뛰고, tools/icing-ref/export_replay_case.py가 미리 뽑아둔 그 날짜의 METAR 원자료만
+   읽어 icingJudge()를 그 자리에서 다시 계산해 보여준다(미리 계산해 둔 "결과"를 읽는 게 아니라
+   원자료만 옮겨 판정은 매번 새로 함 — 조작 여지 없음). 판정 로직·운영 경로에는 전혀 영향 없다. */
+function replayDateParam(){
+  const v = new URLSearchParams(location.search).get("replay");
+  return /^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v : null;
+}
+
 /* 1-6: 카톡 버튼 링크의 ?from=kakao&sent=HHMM을 보고, 지금 보는 화면의 예보 기준 시각이
    알림을 받은 시각과 다르면 한 줄 안내한다 — 판정에는 전혀 영향 없는 표시 전용. */
 function kakaoTimeDiffBanner(nowDisplay){
@@ -873,6 +914,8 @@ async function fetchForecastHourlySafe(){
 }
 
 async function load(t){
+  const replayIso = replayDateParam();
+  if (replayIso) { await loadReplay(replayIso); return; }
   const main=document.getElementById("main");
   const graphView = isGraphView();
   main.innerHTML = '<div class="loading">예보를 받아 판정하는 중입니다…</div>'
@@ -936,6 +979,47 @@ async function load(t){
       main.innerHTML=`<div class="error"><b>판정하지 못했습니다.</b><br>${e.message}<br><br>
         설정의 기상청 인증키와 인터넷 연결을 확인한 뒤 [다시 판정]을 누르세요.</div>`;
     }
+  }
+}
+
+/* [보고서용 과거 사례 재현] load()가 ?replay=YYYY-MM-DD를 보고 이 함수로 대신 분기한다.
+   기상청 조회·실황/점검기록 조회·카카오 발송 경로는 아예 호출하지 않는다(아래 구현에 그 호출이
+   하나도 없음 — computeDayStrip/fetchSeasonLogSafe/fetchLiveObsSafe/fetchForecastHourlySafe/
+   fetchCheckinRecords를 전부 건너뛴다). 점검 결과 입력 영역도 화면에서 숨기고(스타일),
+   저장 버튼 핸들러에도 재현 모드 가드를 따로 둔다(아래 ci-submit 리스너 참고). */
+async function loadReplay(replayIso){
+  const main = document.getElementById("main");
+  main.innerHTML = '<div class="loading">과거 사례 재현 준비 중…</div>';
+  const checkinSection = document.querySelector(".checkin-section");
+  if (checkinSection) checkinSection.style.display = "none";
+  const dayStripEl = document.getElementById("day-strip");
+  if (dayStripEl) dayStripEl.innerHTML = "";
+  try{
+    await CONFIG.ready;
+    const resp = await fetch(`data/replay-cases/${replayIso}.json`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(`재현 자료 없음(${replayIso}) — tools/icing-ref/export_replay_case.py ${replayIso} 로 먼저 만들어야 합니다.`);
+    const data = await resp.json();
+    const hours = (data.hours || []).map(h => Object.assign({}, h));
+    const targetObj = parseTargetStr(replayIso);
+    const res = icingJudge(hours, targetObj);
+    res.base = "과거 실측(METAR) 재현";
+    res.is_real = true;
+    res.error_kind = null;
+    res.grid = `${CONFIG.NX},${CONFIG.NY}`;
+    res.now = icingFmtDateTime(icingTargetToMs(targetObj));
+    res.default_target = replayIso;
+    res.criteria = Object.assign({}, ICING_CONFIG);
+    delete res.criteria.lat; delete res.criteria.lon;
+    res.forecast_hourly = [];
+    res.forecast_base_date = null;
+    res.forecast_base_time = null;
+
+    target = res.target;
+    render(res, null, null, null, false, null);
+    pressButtons();
+    main.insertAdjacentHTML("afterbegin", `<div class="replay-banner">과거 사례 재현(${kdate(replayIso)})</div>`);
+  }catch(e){
+    main.innerHTML = `<div class="error"><b>재현 자료를 불러오지 못했습니다.</b><br>${e.message}</div>`;
   }
 }
 
@@ -2016,6 +2100,11 @@ document.querySelectorAll("#ci-action-summary button").forEach(b=>b.addEventList
 
 document.getElementById("ci-submit").addEventListener("click", async () => {
   const result = document.getElementById("ci-result");
+  if (replayDateParam()) {
+    result.className = "ci-result fail";
+    result.textContent = "과거 사례 재현 화면에서는 점검 결과를 저장할 수 없습니다.";
+    return;
+  }
   const btn = document.getElementById("ci-submit");
   const date = document.getElementById("ci-date").value;
   const level = currentJudge ? currentJudge.level : 0;
