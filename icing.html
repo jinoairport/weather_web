@@ -1479,6 +1479,74 @@ function ciToArray(v){
   return String(v).split(",").map(s=>s.trim()).filter(Boolean);
 }
 
+/* ===================== [③ 적중 결과 자동 집계] =====================
+   판정 기록(byDate, target별 entries)과 점검 결과(checkinByDate, target별 doGet 레코드)를 대상일
+   기준으로 맞대어 월별 적중·오경보·놓침·확인못함·미입력을 집계한다. data/report/hit_summary.json을
+   만드는 tools/icing-ref/build_hit_summary.py가 같은 정의를 그대로 옮겨 쓴다(둘을 같이 고칠 것).
+   메모·입력자는 doGet 응답 자체에 없으므로(Apps Script가 안 내보냄) 여기서도 다루지 않는다. */
+const HIT_SUMMARY_START = "2026-11-26";
+const HIT_ICE_FROZEN = ["일부 결빙", "넓은 결빙"];
+
+function hitDayAlertInfo(entries) {
+  const sentEntries = entries.filter(e => e.sent && !e.is_manual);
+  const baseDay = sentEntries.some(e => e.level >= 2 && !e.ai_applied);
+  const aiOnlyDay = sentEntries.some(e => e.level >= 2 && e.ai_applied);
+  return { baseDay, aiOnlyDay, isAlertDay: baseDay || aiOnlyDay };
+}
+
+function hitDayIce(d, checkinByDate, checkinFailed) {
+  if (checkinFailed) return undefined; // 조회 자체 실패 — 미입력과 구분(분모에서도 제외)
+  const matches = checkinByDate[d] || [];
+  if (!matches.length) return null; // 미입력
+  return matches[matches.length - 1].ice || null;
+}
+
+function buildHitSummaryHtml(byDate, checkinByDate, checkinFailed) {
+  if (checkinFailed) {
+    return '<p class="note">적중 결과 집계: 점검 결과 조회 실패로 계산할 수 없습니다(다음에 다시 시도).</p>';
+  }
+  const dates = Object.keys(byDate).filter(d => d >= HIT_SUMMARY_START).sort();
+  if (!dates.length) return "";
+  const byMonth = {};
+  dates.forEach(d => {
+    const info = hitDayAlertInfo(byDate[d].entries);
+    const ice = hitDayIce(d, checkinByDate, checkinFailed);
+    const month = d.slice(0, 7);
+    const m = byMonth[month] || (byMonth[month] = {
+      base: { alert: 0, hit: 0, fa: 0, unknown: 0, missing: 0 },
+      ai: { alert: 0, hit: 0, fa: 0, unknown: 0, missing: 0 },
+      missTotal: 0,
+    });
+    const classify = (row, isAlert) => {
+      if (!isAlert) return;
+      row.alert++;
+      if (ice == null) { row.missing++; return; }
+      if (ice === "확인 못 함") { row.unknown++; return; }
+      if (HIT_ICE_FROZEN.includes(ice)) { row.hit++; return; }
+      if (ice === "없음") { row.fa++; return; }
+    };
+    classify(m.base, info.baseDay);
+    classify(m.ai, info.aiOnlyDay);
+    if (!info.isAlertDay && HIT_ICE_FROZEN.includes(ice)) m.missTotal++;
+  });
+  const months = Object.keys(byMonth).sort();
+  const pct = (n, d2) => d2 ? `${(n / d2 * 100).toFixed(0)}%` : "-";
+  const rowHtml = (month, label, row) => {
+    const denom = row.alert - row.unknown - row.missing;
+    return `<tr><td>${month}</td><td>${label}</td><td>${row.alert}</td><td>${row.hit}</td><td>${row.fa}</td>` +
+      `<td>${row.unknown}</td><td>${row.missing}</td><td>${pct(row.hit, denom)}</td><td>${pct(row.fa, denom)}</td></tr>`;
+  };
+  const rowsHtml = months.map(month => {
+    const m = byMonth[month];
+    return rowHtml(month, "기존 판정", m.base) + rowHtml(month, "AI 단독", m.ai) +
+      `<tr><td>${month}</td><td>놓침</td><td colspan="6">경보 아닌 날(정상·관심)인데 결빙 확인됨: ${m.missTotal}일</td></tr>`;
+  }).join("");
+  return `<h3>적중 결과 집계(${HIT_SUMMARY_START}부터)</h3>` +
+    `<div class="table-scroll"><table><thead><tr><th>월</th><th>구분</th><th>경보일</th><th>적중</th><th>오경보</th><th>확인못함</th><th>미입력</th><th>적중률</th><th>오경보율</th></tr></thead>` +
+    `<tbody>${rowsHtml}</tbody></table></div>` +
+    `<p class="note">적중률·오경보율은 "확인못함"·"미입력" 날을 분모에서 제외하고 계산합니다. "AI 단독" 행은 AI 보정만으로 올라간 경보(현재 스위치 꺼짐이라 대부분 0)입니다.</p>`;
+}
+
 function renderLog(log, season, checkinRecords, checkinFailed) {
   const byDate = {};
   const anomalies = [];
@@ -1563,10 +1631,12 @@ function renderLog(log, season, checkinRecords, checkinFailed) {
       + `MAE ${mae.toFixed(1)}℃, 편향 ${bias >= 0 ? "+" : ""}${bias.toFixed(1)}℃, `
       + `영하 판별 적중 ${hit}/놓침 ${miss}/오경보 ${fa} — 스위치 꺼짐(시험 운영), 판정에는 미반영</p>`;
   }
+  const hitSummaryHtml = buildHitSummaryHtml(byDate, checkinByDate, checkinFailed);
   document.getElementById("main").innerHTML = `
     <section>
       <h2>판정 기록 — ${season} 동절기</h2>
       ${aiPerfSummaryHtml}
+      ${hitSummaryHtml}
       <p class="note">공항 실측·지면온도·점검 결과·(95,76) 판정·공항 기준 판정 열은 검증용 참고자료입니다(판정에 쓰이지 않음). ⚠는 판정 단계와 점검 결과(또는 격자 95,76 판정, 공항 기준 판정)가 서로 다른 경우입니다.</p>
       <p class="note">판정 기준 안내: 지나간 시간은 초단기실황(사상 AWS 904)·앞으로의 시간은 단기예보(격자 96,76)를 쓰고, 기준값(결빙 여부 산정)은 김해공항 METAR를 참고로 삼습니다. 지면온도는 북부산 ASOS를 참고합니다.</p>
       <div class="scroll-hint">→ 밀어서 보기</div>
