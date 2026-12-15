@@ -1,0 +1,41 @@
+name: 위험 알림 수동 시험발송(보고서용)
+
+# 보고서용 '위험' 사례(2025-01-06, data/replay-cases/2025-01-06.json) 재현으로 카카오
+# "나에게 보내기" 1회만 시험발송한다. 예약 실행 없음(workflow_dispatch만) — 사람이
+# Actions 탭에서 Run workflow를 눌러야만 돈다.
+#
+# 운영 워크플로(icing-notify.yml)의 판정·발송 로직은 전혀 건드리지 않는다. 그 안에 이미
+# 구현된 메시지 생성·토큰 갱신·발송 함수(scripts/icing-notify.js)를 그대로 재사용하는
+# tools/icing-ref/send_test_danger_alert.js만 실행한다 — 이 스크립트와 재현 자료는
+# master 브랜치에만 있어(main/dist에는 배포 파일만 둠) icing-notify.yml과 동일하게
+# checkout 단계에서 ref: master로 받아온다.
+#
+# KAKAO_REFRESH_TOKEN 갱신 응답이 오면(scripts/icing-notify.js의 refreshKakaoToken이
+# 자동으로 수행) 운영과 똑같이 GH_PAT로 저장소 Secret을 갱신한다 — 카카오 리프레시 토큰은
+# 갱신되면 이전 값이 무효화되므로, 이 시험발송이 운영과 같은 토큰을 공유하는 이상
+# 운영 워크플로가 다음 실행에서도 계속 쓸 수 있도록 똑같이 반영해야 한다(운영과 동일 처리).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  test-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: 위험 알림 시험발송 ('나에게 보내기' 1회만 — 친구·단톡 발송 코드는 호출하지 않음)
+        env:
+          KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: node tools/icing-ref/send_test_danger_alert.js
