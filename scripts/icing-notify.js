@@ -46,6 +46,10 @@ const LINK = 'https://jinoairport.github.io/weather_web/icing.html';
 // 2통("시간별 그래프 보기") 버튼만 이 링크로 — icing.html이 view=graph를 보면 판정·그래프를
 // 그린 뒤 그래프 영역으로 자동 스크롤한다. 1통·나머지 버튼은 기존 LINK 그대로.
 const GRAPH_LINK = 'https://jinoairport.github.io/weather_web/icing.html?view=graph';
+// 점검 결과 조회(doGet) 전용 — icing.html이 쓰는 CHECKIN_URL과 동일 주소(이미 사이트 공개 소스에
+// 그대로 노출돼 있는 값이라 여기서 다시 쓴다고 새로 비밀이 늘어나는 건 아니다). doGet은 토큰 검사가
+// 없으므로(doPost만 token을 확인) 조회에는 CHECKIN_TOKEN이 필요 없다.
+const CHECKIN_URL = 'https://script.google.com/macros/s/AKfycbw1HSQtVf2DgALC9dTyhc6vdAcdPYGRcJkc3R5hj7vb3QWenJG9zmseAHZ7tApSnYYQ9A/exec';
 
 /* 카톡 버튼 링크에 발송 시각을 붙인다(링크 파라미터만 — 메시지 본문은 그대로).
    icing.html이 이 값을 보고 "지금 화면이 그 알림을 받은 시각과 예보 기준이 다를 수 있다"는
@@ -2005,6 +2009,90 @@ async function checkKeyExpiry(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken
   if (changed) saveKeyExpiryState(state);
 }
 
+/* ===================== 점검 결과 미입력 알림 =====================
+   하루 10시 실행에서만 1회: 전날 새벽 판정(발송 기준, maxAlertedLevel — 실제로 카톡이 나간
+   최고 단계)이 '위험'(3) 또는 '주의'(2, AI 단독 상향 포함)였는데, 그 대상일의 점검 결과
+   입력(Apps Script doGet)이 전혀 없으면 카톡 1통. REMINDER_ENABLED=false면 기능 전체 꺼짐.
+   doGet 조회 자체가 실패하면(네트워크 오류 등) "기록 없음"으로 단정하지 않고 그냥 조용히
+   끝낸다 — 입력했는데 조회만 실패해 잘못 독촉하는 걸 막기 위함. */
+const REMINDER_ENABLED = true;
+const REMINDER_LOG_PATH = path.join(ROOT, 'data', 'checkin-reminder-log.json');
+
+function loadReminderLog(filePath) {
+  try { return JSON.parse(fs.readFileSync(filePath || REMINDER_LOG_PATH, 'utf8')); } catch (e) { return []; }
+}
+function saveReminderLog(list, filePath) {
+  const p = filePath || REMINDER_LOG_PATH;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(list, null, 1), 'utf8');
+}
+function reminderAlreadySent(log, targetIso) {
+  return log.some(e => e.target === targetIso);
+}
+
+/* 그 target(targetIso)에 실제로 카톡이 나간 최고 단계가 '주의'(2) 이상이었는지(AI 단독
+   상향 포함 — ai_applied는 res.ai.applied가 true였던 실행의 로그에 그대로 남는다). */
+function wasAlertSentAtOrAbove(log, targetIso, minLevel) {
+  return log.some(e => e.target === targetIso && e.sent && !e.is_manual && e.level >= minLevel);
+}
+
+async function fetchCheckinRecordsForReminder() {
+  const resp = await kakaoFetchWithTimeout(CHECKIN_URL, { redirect: 'follow', cache: 'no-store' }, 8000);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+  if (!json.ok) throw new Error(json.error || '조회 실패');
+  return json.records || [];
+}
+
+function reminderDowKo(dateIso) {
+  const [y, mo, d] = dateIso.split('-').map(Number);
+  return '일월화수목금토'[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
+}
+
+async function checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+  const o = opts || {};
+  const reminderLogPath = o.reminderLogPath || REMINDER_LOG_PATH;
+  const enabled = o.reminderEnabled !== undefined ? o.reminderEnabled : REMINDER_ENABLED;
+  if (!enabled || kstHour !== 10) return;
+  const yesterdayIso = icing.icingFmtDateTime(nowMs - 86400000).slice(0, 10);
+  const seasonLog = o.seasonLog || loadSeasonLog(yesterdayIso);
+  const maxLevel = maxAlertedLevel(seasonLog, yesterdayIso);
+  if (maxLevel < 2) {
+    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 발송 단계 ${maxLevel}, 주의 미만)`);
+    return;
+  }
+  const reminderLog = loadReminderLog(reminderLogPath);
+  if (reminderAlreadySent(reminderLog, yesterdayIso)) {
+    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 이미 발송함)`);
+    return;
+  }
+  let records;
+  try {
+    records = await (o.fetchRecords || fetchCheckinRecordsForReminder)();
+  } catch (e) {
+    console.log(`점검 결과 미입력 알림: doGet 조회 실패(독촉 오발송 방지를 위해 보내지 않음) — ${e && e.message ? e.message : e}`);
+    return;
+  }
+  const hasRecord = records.some(r => r.date === yesterdayIso);
+  if (hasRecord) {
+    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 점검 기록 있음)`);
+    return;
+  }
+  const levelName = (ICING_LEVEL_NAMES_FOR_REMINDER[maxLevel]) || String(maxLevel);
+  const [, mo, d] = yesterdayIso.split('-').map(Number);
+  const text = `[점검 결과 미입력] ${mo}/${d}(${reminderDowKo(yesterdayIso)}) 「${levelName}」 — 점검 결과(결빙 유무·위치) 입력 바랍니다`;
+  try {
+    const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    await sendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK);
+    reminderLog.push({ target: yesterdayIso, sent_at: icing.icingFmtDateTime(nowMs), level: maxLevel });
+    saveReminderLog(reminderLog, reminderLogPath);
+    console.log(`점검 결과 미입력 알림 발송: ${yesterdayIso}(${levelName})`);
+  } catch (e) {
+    console.log(`점검 결과 미입력 알림 발송 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+  }
+}
+const ICING_LEVEL_NAMES_FOR_REMINDER = ['정상', '관심', '주의', '위험'];
+
 /* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
    판정 — 전부 운영 판정(icingRunJudge)·카톡 발송과 완전히 분리된 참고용 계산으로, 판정
    로직(checks/level)에는 전혀 반영되지 않는다. res·nowMs만으로 계산 결과가 정해지므로
@@ -2198,6 +2286,14 @@ async function main() {
   const nowDisplay = icing.icingFmtDateTime(nowMs);
   const kstHour = icing.icingKstDateParts(nowMs).h;
   const nowHHMM = nowDisplay.slice(11, 16);
+
+  // 점검 결과 미입력 알림(10시 실행에서만, mode=collect여도 돈다 — 그 시각의 실제 자동 실행이
+  // collect이기 때문) — 판정·발송 흐름과 완전히 분리된 최선 노력 작업, 실패해도 아래로 진행.
+  try {
+    await checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+  } catch (e) {
+    console.log(`점검 결과 미입력 알림 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+  }
 
   // mode=collect — 감시 시간대(16:00~05:00) 밖에서도 매시 돌아 공항 METAR만 live_obs.json에
   // 모아둔다(판정·알림·data/icing-log 기록 전혀 없음). 그림자 판정(shadow_metar)이 지나간
@@ -2596,4 +2692,7 @@ module.exports = {
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningGroundStillFreezing, decideAlertKind,
   buildAiCorrectedMessage,
+  checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
+  wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,
+  CHECKIN_URL,
 };

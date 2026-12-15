@@ -1,0 +1,61 @@
+{
+ "definition": {
+  "period_start": "2026-11-26",
+  "경보일": "발송 단계(sent=true, 수동 제외)가 level>=2(주의 이상)인 날 — 기존 판정(ai_applied=false)과 AI 단독(ai_applied=true)을 따로 집계",
+  "실제_결빙일": "점검 ice가 ('일부 결빙', '넓은 결빙') 중 하나",
+  "적중": "경보일 ∧ 실제_결빙일",
+  "오경보": "경보일 ∧ ice=='없음'",
+  "놓침": "경보 아닌 날(정상·관심) ∧ 실제_결빙일(기존·AI단독 구분 없이 1개 값)",
+  "확인못함": "ice=='확인 못 함'",
+  "미입력": "경보일인데 점검 기록 자체가 없음",
+  "rate_note": "적중률·오경보율은 확인못함·미입력을 분모에서 제외하고 계산"
+ },
+ "months": {
+  "2026-11": {
+   "base": {
+    "alert": 0,
+    "hit": 0,
+    "fa": 0,
+    "unknown": 0,
+    "missing": 0,
+    "hit_rate": null,
+    "false_alarm_rate": null,
+    "rate_denominator": 0
+   },
+   "ai_only": {
+    "alert": 0,
+    "hit": 0,
+    "fa": 0,
+    "unknown": 0,
+    "missing": 0,
+    "hit_rate": null,
+    "false_alarm_rate": null,
+    "rate_denominator": 0
+   },
+   "miss_total": 0
+  },
+  "2026-12": {
+   "base": {
+    "alert": 0,
+    "hit": 0,
+    "fa": 0,
+    "unknown": 0,
+    "missing": 0,
+    "hit_rate": null,
+    "false_alarm_rate": null,
+    "rate_denominator": 0
+   },
+   "ai_only": {
+    "alert": 0,
+    "hit": 0,
+    "fa": 0,
+    "unknown": 0,
+    "missing": 0,
+    "hit_rate": null,
+    "false_alarm_rate": null,
+    "rate_denominator": 0
+   },
+   "miss_total": 0
+  }
+ }
+}

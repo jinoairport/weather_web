@@ -1,0 +1,50 @@
+{
+ "method_note": "관측값 기반 근사(perfect-foresight approximation) — 실제 단기예보 재현 아님. 그 시각 실제 METAR/북부산 관측값을 그 시각의 예보인 것처럼 가정해 scripts/icing-notify.js의 decideAlertKind()/sixHourSnowOrFreezingRainUpgrade()와 같은 조건식을 그대로 적용했다.",
+ "structural_limitation_note": "judge()가 대상일 00~08시를 하루 단위로 한 번만 판정하므로, 같은 날 안에서 res.level이 시간대별로 바뀌지 않는다. stillIcy = level>=2 OR 지면실측영하 가 OR 조건이라 level>=2인 날은 같은 날 안에서 구조적으로 '해소'가 나올 수 없다 — 버그 아님, 일 단위 아카이브의 한계.",
+ "feb_2025_02_07": {
+  "triggered": true,
+  "hour": 5,
+  "base_level": "위험"
+ },
+ "per_winter_counts": {
+  "2020-21": {
+   "daytime_snow": 4,
+   "morning_persist": 0,
+   "morning_resolved": 0
+  },
+  "2021-22": {
+   "daytime_snow": 0,
+   "morning_persist": 0,
+   "morning_resolved": 0
+  },
+  "2022-23": {
+   "daytime_snow": 4,
+   "morning_persist": 1,
+   "morning_resolved": 0
+  },
+  "2023-24": {
+   "daytime_snow": 6,
+   "morning_persist": 6,
+   "morning_resolved": 0
+  },
+  "2024-25": {
+   "daytime_snow": 6,
+   "morning_persist": 12,
+   "morning_resolved": 0
+  },
+  "2025-26": {
+   "daytime_snow": 2,
+   "morning_persist": 6,
+   "morning_resolved": 0
+  }
+ },
+ "busiest_day": {
+  "date": "2024-01-09",
+  "counts": {
+   "daytime_snow": 1,
+   "morning_persist": 1,
+   "morning_resolved": 0
+  },
+  "total": 2
+ }
+}
