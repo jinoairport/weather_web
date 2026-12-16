@@ -48,7 +48,7 @@ const ICING_CONFIG = {
   // [AI 노면온도 보정 — 결빙형~저녁결빙(①~⑧) 결합] icing_rules.py CONFIG와 동일, 기본은 그림자 운영.
   // 과거의 별도 ICE-09(⑨) 유형은 폐지하고 아래 θ·k를 기존 8개 유형의 온도 조건에 결합한다.
   AI_RULE_ENABLED: false,
-  AI_THETA: 0,
+  AI_THETA: 0.5,
   AI_K_HOURS: 3,
   lat: 35.1795, lon: 128.9382,
 };
@@ -635,10 +635,16 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     ai.hourly = aiPreds;
     if (aiModels.v1) ai.model_version_v1 = aiModels.v1.version || null;
     if (aiModels.v2) ai.model_version_v2 = aiModels.v2.version || null;
-    let minMs = aiPredKeys[0];
-    aiPredKeys.forEach(ms => { if (aiPreds[ms] < aiPreds[minMs]) minMs = ms; });
-    ai.min_pred_temp = icingPyRoundHalfEven(aiPreds[minMs], 1);
-    ai.min_pred_time = icingFmtMdH(minMs);
+    // min_pred_temp/min_pred_time은 기록·표시 전용(판정에는 안 쓰임) — 판정일 새벽
+    // (00~08시, gateMorning과 같은 범위)만으로 한정한다. 그 밖의 시간대(전날 저녁 등)
+    // 최저값은 "새벽 최저 예측"이라는 표시 라벨과 맞지 않아 혼선을 줬었다.
+    const dawnKeys = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H);
+    if (dawnKeys.length) {
+      let minMs = dawnKeys[0];
+      dawnKeys.forEach(ms => { if (aiPreds[ms] < aiPreds[minMs]) minMs = ms; });
+      ai.min_pred_temp = icingPyRoundHalfEven(aiPreds[minMs], 1);
+      ai.min_pred_time = icingFmtMdH(minMs);
+    }
 
     const theta = c.AI_THETA, k = c.AI_K_HOURS;
     const [gateMorning, cntMorning] = icingAiGate(aiPreds, d0, d0 + 9 * H, theta, k);
