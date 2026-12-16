@@ -1,0 +1,149 @@
+/* ===================================================
+   [24시간 감시 전환 준비] isInMonitorWindow·alreadyRanThisHour·detectExecutionGap을
+   MONITOR_24H_ENABLED 실제 플래그는 건드리지 않고(인자로만 monitor24hEnabled/
+   halfHourGranularity:true를 넘겨) 검증한다 — 운영 중인 실제 동작(플래그 꺼짐)에는
+   전혀 영향 없음. false 쪽 회귀도 함께 증명한다.
+   실행: node tests/icing_24h_transition.test.js
+   =================================================== */
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const mod = require(path.join(ROOT, 'scripts', 'icing-notify.js'));
+const {
+  isInMonitorWindow, alreadyRanThisHour, detectExecutionGap, MONITOR_24H_ENABLED,
+  decideAlertKind, loadIcingModule, loadFixtureRes,
+} = mod;
+
+const icing = loadIcingModule('dummy-key-for-test');
+
+let allPass = true;
+function check(name, cond, detail) {
+  const ok = !!cond;
+  if (!ok) allPass = false;
+  console.log(`${ok ? 'OK' : 'FAIL'}: ${name}${detail ? ` -> ${detail}` : ''}`);
+}
+
+check('0. 실제 운영 플래그 MONITOR_24H_ENABLED는 false', MONITOR_24H_ENABLED === false);
+
+// ---- [1] isInMonitorWindow: false면 기존 16~04시 그대로, true면 0~23시 전체 열림(11~16시 포함) ----
+{
+  const falseExpected = [];
+  const trueAllOpen = [];
+  for (let h = 0; h < 24; h++) {
+    const oldWindow = h >= 16 || h < 5; // 기존(변경 전) 16~04시 공식 그대로 재현
+    if (isInMonitorWindow(false, h) !== oldWindow) falseExpected.push(h);
+    if (isInMonitorWindow(true, h) !== true) trueAllOpen.push(h);
+  }
+  check('1a. monitor24hEnabled=false -> 기존 16~04시 공식과 100% 동일(회귀 없음)', falseExpected.length === 0, `어긋난 시각=${falseExpected}`);
+  check('1b. monitor24hEnabled=true -> 0~23시 전체 열림(11~16시 포함, 버그 수정 확인)', trueAllOpen.length === 0, `안 열린 시각=${trueAllOpen}`);
+  // 수정 전 버그 직접 재현: 11~15시가 닫혀 있던 공식과 비교
+  const oldBuggyFormula = (h) => (h >= 16 || h < 11);
+  const wasClosedBefore = [11, 12, 13, 14, 15].filter(h => !oldBuggyFormula(h));
+  check('1c. 수정 전 공식은 11~15시가 닫혀 있었음(버그 재현 확인용)', wasClosedBefore.length === 5, `${wasClosedBefore}`);
+}
+
+// ---- [2] alreadyRanThisHour: false(기본)는 기존 1시간 단위, true는 30분 구간 단위 ----
+{
+  const log = [
+    { is_manual: false, level: 2, executed_at: '2026-12-16 14:10' },
+  ];
+  // 기존(1시간 단위) 동작 — halfHourGranularity 생략/false
+  check('2a. 같은 시(14:xx) 내 다른 분(14:40) -> 1시간 단위로는 중복 처리', alreadyRanThisHour(log, '2026-12-16 14:40') === true);
+  check('2b. 다른 시(15:10) -> 1시간 단위로는 비중복', alreadyRanThisHour(log, '2026-12-16 15:10') === false);
+  check('2c. halfHourGranularity 생략 시 기존과 동일(명시 false와 같음)', alreadyRanThisHour(log, '2026-12-16 14:40') === alreadyRanThisHour(log, '2026-12-16 14:40', false));
+
+  // 30분 단위(halfHourGranularity:true) — 14:10 기록 후 14:40(다음 30분 구간)은 "새 실행"이어야 함
+  check('2d. 30분 단위: 같은 구간(14:00~29) 내 14:25 -> 중복', alreadyRanThisHour(log, '2026-12-16 14:25', true) === true);
+  check('2e. 30분 단위: 다음 구간(14:30~59) 14:40 -> 비중복(수정 목적대로 새 실행 허용)', alreadyRanThisHour(log, '2026-12-16 14:40', true) === false);
+  check('2f. 30분 단위: 경계값 14:30 정각 -> 비중복', alreadyRanThisHour(log, '2026-12-16 14:30', true) === false);
+  check('2g. 30분 단위: 경계값 14:29 -> 중복', alreadyRanThisHour(log, '2026-12-16 14:29', true) === true);
+}
+
+// ---- [2b] 11~16시 구간 실행 시뮬레이션: 30분 간격으로 연달아 들어오는 실행 기록이
+//      alreadyRanThisHour(true)로 정확히 분리되는지(11:00,11:30,12:00,...,15:30 총 10회) ----
+{
+  const slots = [];
+  for (let h = 11; h <= 15; h++) slots.push(`${String(h).padStart(2, '0')}:00`, `${String(h).padStart(2, '0')}:30`);
+  const log = [];
+  let dupCount = 0;
+  slots.forEach(hm => {
+    const nowDisplay = `2026-12-16 ${hm}`;
+    if (alreadyRanThisHour(log, nowDisplay, true)) { dupCount++; return; }
+    log.push({ is_manual: false, level: 1, executed_at: nowDisplay });
+  });
+  check('2h. 11~16시 30분 간격 10회 실행 시뮬레이션 -> 전부 비중복(10건 기록)', dupCount === 0 && log.length === 10, `dup=${dupCount}, logged=${log.length}`);
+}
+
+// ---- [3] detectExecutionGap: false(기존)는 16~04시 안에서만, true는 시간대 제한 없이 2시간 기준 ----
+{
+  const kstMs = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi); // executed_at과 같은 KST 벽시계 규칙(icingKstMs와 동일 패턴)
+  // 3a. false 모드 회귀 — 기존처럼 16~04시 밖(예: 10시)이면 공백 감지 안 함
+  {
+    const log = [{ is_manual: false, executed_at: '2026-12-16 02:00' }];
+    const now = kstMs(2026, 12, 16, 10, 0); // 05~15시, inWindow 아님
+    const r = detectExecutionGap(log, now, 10, false);
+    check('3a. false 모드: 16~04시 밖이면 공백 감지 안 함(회귀 없음)', r === null);
+  }
+  // 3b. false 모드 회귀 — 16~04시 안에서 2시간 넘는 공백은 그대로 감지
+  {
+    const log = [{ is_manual: false, executed_at: '2026-12-16 17:00' }];
+    const now = kstMs(2026, 12, 16, 20, 0); // 3시간 공백
+    const r = detectExecutionGap(log, now, 20, false);
+    check('3b. false 모드: 16~04시 안 3시간 공백 -> 감지(회귀 없음)', typeof r === 'string' && r.includes('3.0시간'), r);
+  }
+  // 3c. true 모드 — 05~15시(기존엔 창 밖이라 감지 안 됐을 시간대)에서도 2시간 넘는 공백 감지
+  {
+    const log = [{ is_manual: false, executed_at: '2026-12-16 11:00' }];
+    const now = kstMs(2026, 12, 16, 13, 30); // 2.5시간 공백, kstHour=13(기존 창 밖)
+    const r = detectExecutionGap(log, now, 13, true);
+    check('3c. true 모드: 11~16시 구간(기존 창 밖)에서도 2.5시간 공백 감지', typeof r === 'string' && r.includes('2.5시간'), r);
+  }
+  // 3d. true 모드 — 30분 정상 간격이면 공백 아님
+  {
+    const log = [{ is_manual: false, executed_at: '2026-12-16 13:30' }];
+    const now = kstMs(2026, 12, 16, 14, 0); // 30분 간격, 정상
+    const r = detectExecutionGap(log, now, 14, true);
+    check('3d. true 모드: 정상 30분 간격 -> 공백 아님', r === null);
+  }
+  // 3e. true 모드 — 과거 "04시->16시 정상 공백" 특례는 더 이상 쓰이지 않음(시간대 제한 자체가 없으므로
+  //     같은 공백이면 true 모드에서는 그냥 그대로 긴 공백으로 잡힌다 — 24시간 상시 운영이라 당연함)
+  {
+    const log = [{ is_manual: false, executed_at: '2026-12-16 04:30' }];
+    const now = kstMs(2026, 12, 16, 16, 30); // 12시간 공백
+    const r = detectExecutionGap(log, now, 16, true);
+    check('3e. true 모드: 04:30->16:30 같은 공백도(24시간 상시라 예외 없음) 감지됨', typeof r === 'string' && r.includes('12.0시간'), r);
+  }
+}
+
+// ---- [4] cleanup 중복 발송 방지: 30분 2회 실행(21:00, 21:30) 모두 kstHour===21을 만족해도
+//      두 번째 호출은 alertKindSentForTarget('cleanup')에 막혀 중복 발송되지 않아야 한다 ----
+{
+  const res = loadFixtureRes(icing, '2025-01-06'); // 위험(level=3) fixture
+  res.level = 2; res.level_name = '주의'; // 정리 시점엔 내려간 상태를 시뮬레이션
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLogBefore = [{ target: targetIso, sent: true, is_manual: false, level: 3, alert_kind: 'initial' }];
+  const kind1 = decideAlertKind({
+    res, seasonLog: seasonLogBefore, targetIso, kstHour: 21, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4a. 21:00 실행(첫 번째) -> cleanup 발송', kind1 === 'cleanup', `kind=${kind1}`);
+
+  const seasonLogAfter = seasonLogBefore.concat([
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'cleanup' },
+  ]);
+  const kind2 = decideAlertKind({
+    res, seasonLog: seasonLogAfter, targetIso, kstHour: 21, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4b. 21:30 실행(두 번째, 같은 시 21) -> cleanup 이미 보냈으므로 재발송 안 함(수정 확인)', kind2 === null, `kind=${kind2}`);
+
+  // 회귀: monitor24hEnabled=false(매시간 1회)에서도 동작은 그대로(첫 호출만 cleanup)
+  const kind3 = decideAlertKind({
+    res, seasonLog: seasonLogBefore, targetIso, kstHour: 21, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: false, snowHit: { trigger: false },
+  });
+  check('4c. 회귀: monitor24hEnabled=false에서도 cleanup 동작 그대로', kind3 === 'cleanup', `kind=${kind3}`);
+}
+
+console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
+process.exit(allPass ? 0 : 1);

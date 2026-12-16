@@ -1369,10 +1369,18 @@ function loadSeasonLog(targetIso) {
 /* 같은 시(hour)에 이미 실행된 기록이 있으면 중복 실행 — nowDisplay: "YYYY-MM-DD HH:MM".
    수동(is_manual) 기록과 조회 실패 기록(level null, appendFetchFailureLog)은 세지 않는다 —
    그래야 수동 시험이 그 시의 정기 판정을 막지 않고, 조회 실패 뒤 같은 시 보조 실행이
-   재시도할 수 있다. */
-function alreadyRanThisHour(log, nowDisplay) {
-  const hourKey = nowDisplay.slice(0, 13); // "YYYY-MM-DD HH"
-  return log.some(e => !e.is_manual && e.level != null && (e.executed_at || '').slice(0, 13) === hourKey);
+   재시도할 수 있다.
+   halfHourGranularity(=MONITOR_24H_ENABLED일 때만 true로 호출)를 주면 "시" 대신 "30분 구간"
+   (:00~:29 / :30~:59) 단위로 비교한다 — false/미지정이면 기존 1시간 단위 그대로. */
+function alreadyRanThisHour(log, nowDisplay, halfHourGranularity) {
+  const keyOf = (s) => {
+    const hourKey = s.slice(0, 13); // "YYYY-MM-DD HH"
+    if (!halfHourGranularity) return hourKey;
+    const minute = Number(s.slice(14, 16));
+    return `${hourKey}:${minute < 30 ? '0' : '3'}`;
+  };
+  const nowKey = keyOf(nowDisplay);
+  return log.some(e => !e.is_manual && e.level != null && keyOf(e.executed_at || '') === nowKey);
 }
 
 /* 오늘(대상일) 실제로 알림을 보낸 기록 중 최고 단계 — 수동 테스트 발송은 집계에서 뺀다(통계 오염 방지) */
@@ -1820,8 +1828,24 @@ function appendAnomalyMark(todayIso, category, reason, nowDisplay) {
 
 /* 감시 시간대(16~04시) 안에서 직전 실행과 2시간 넘게 공백이 있었는지 — 감시 시간대 밖에서
    시작하는 하루 첫 실행(예: 04시대 마지막 실행 다음 16시대 첫 실행)의 정상적인 ~12시간
-   공백은 대상에서 제외한다. */
-function detectExecutionGap(log, nowMs, kstHour) {
+   공백은 대상에서 제외한다.
+   monitor24hEnabled=true(MONITOR_24H_ENABLED)이면 감시 시간대 자체가 24시간 전체라 "밖"이
+   없다 — 그 경우 시간대 판별 없이 직전 실행과의 공백만 그대로 2시간 기준으로 본다(이 임계값
+   자체는 바꾸지 않았다 — 30분 간격이면 최대 3~4회 연속 누락까지 허용하는 셈이라 다소 느슨할
+   수 있음, 운영 전환 뒤 실제 빈도를 보고 조정 여부를 판단할 것). */
+function detectExecutionGap(log, nowMs, kstHour, monitor24hEnabled) {
+  if (monitor24hEnabled) {
+    if (!log.length) return null;
+    const autoLog = log.filter(e => !e.is_manual);
+    if (!autoLog.length) return null;
+    const last = autoLog[autoLog.length - 1];
+    const m = (last.executed_at || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m) return null;
+    const lastMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+    const gapMs = nowMs - lastMs;
+    if (gapMs > 2 * 3600000) return `마지막 실행 ${last.executed_at} 이후 ${(gapMs / 3600000).toFixed(1)}시간 공백`;
+    return null;
+  }
   const inWindow = kstHour >= 16 || kstHour < 5;
   if (!inWindow || !log.length) return null;
   // 수동(is_manual) 기록은 빼고 판단 — 수동 시험 실행이 "정기 실행이 있었다"로 잘못 보이면 안 됨.
@@ -2138,14 +2162,24 @@ async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakao
 
 /* ===================== [24시간 감시 확대] (추가 기능, 기본은 꺼짐) =====================
    MONITOR_24H_ENABLED가 false(기본값)이면 아래는 전혀 호출되지 않고 기존 16:00~05:00 감시만
-   그대로 동작한다. true로 바뀐 뒤에는:
+   그대로 동작한다(실행 간격도 매시간 그대로). true로 바뀌면 운영 계획대로 24시간 내내,
+   30분 간격으로 돈다(Apps Script 트리거를 "매시 정각·30분 2회"로 바꿔야 함 — docs/ 전환 절차
+   참고):
+   - 감시 시간대 게이트(inMonitorWindow, main() 0번) 자체가 24시간 전체로 열린다(시간대 제한 없음).
+   - 중복 실행 방지(alreadyRanThisHour)가 "시" 대신 "30분 구간"(:00~:29 / :30~:59) 단위로 바뀐다.
+   - 실행 공백 감지(detectExecutionGap)도 시간대 제한 없이 직전 실행과의 공백만 본다(2시간
+     임계값은 그대로 — 30분 간격 기준 최대 3~4회 연속 누락까지 허용하는 셈이라 다소 느슨할 수
+     있음, 운영 전환 뒤 실제 빈도를 보고 조정 여부를 판단할 것).
    - 12~04시: 기존처럼 다음/당일 새벽 판정(변경 없음).
    - 05~11시: "지금~12시 결빙 지속/새 결빙" 감시 — 이미 짜여 있는 icingRunJudge/judge() 파이프라인을
      그대로 재사용한다(대상일 계산은 같은 computeTarget, 판정 자체는 바뀌지 않음 — 이 시간대에
      '언제 실행하느냐'만 다르다). 알림 문구만 "아침 결빙 지속/해소"로 다르게 고른다(아래 메시지
      빌더 참고). 발송 빈도(반복 금지·해소 1통) 등 기존 alert_kind 상태기계와의 결합은
-     이번 라운드에서는 메시지 빌더까지만 준비해뒀고, main()의 분기 연결은 운영 전환 시
-     별도로 마무리한다(보고서에 한계로 명시).
+     decideAlertKind()가 담당하고, main()이 이미 그 결과(kind)로 메시지를 분기한다(아래 kind
+     분기 참고 — 더 이상 "연결 미완료" 상태가 아니다).
+   - 11~16시: 05~11시와 같은 파이프라인(결빙 지속/해소 감시 대상이 아니며, inMorningWindow 조건
+     [kstHour>=5 && kstHour<11]에 안 들어 decideAlertKind는 initial/escalate/cleanup과 같은 기존
+     로직으로 판단한다 — 즉 이 구간 전용 알림 종류는 없고, 전 시간대 공통인 daytime_snow만 해당).
    - 전 시간대: 앞으로 6시간 내 눈·진눈깨비(PTY 2·3·6·7) 또는 1℃ 이하 비 예보가 있으면 '주의' 이상
      (sixHourSnowOrFreezingRainUpgrade가 그 판단만 하고, 실제 level 반영은 main()이 한다). */
 const MONITOR_24H_ENABLED = false; // 운영 전환 시 true로 — 그 전까지는 아래 함수들이 호출되지 않음
@@ -2166,6 +2200,13 @@ function morningGroundStillFreezing(recentGroundTs) {
   return typeof recentGroundTs.value === 'number' && recentGroundTs.value <= 0;
 }
 
+/* 감시 시간대 게이트 판단도 decideAlertKind와 같은 이유로 순수 함수로 분리(monitor24hEnabled를
+   인자로 받아, 실제 운영 플래그를 건드리지 않고 0~23시 전체를 테스트할 수 있게 함).
+   false면 기존 16~04시 그대로, true면 24시간 전체(시간대 제한 없음). */
+function isInMonitorWindow(monitor24hEnabled, kstHour) {
+  return monitor24hEnabled ? true : (kstHour >= 16 || kstHour < 5);
+}
+
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
 function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, monitor24hEnabled, snowHit }) {
@@ -2182,7 +2223,13 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
   if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
-  if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted) return 'cleanup';
+  // [24시간 전환 점검] 'cleanup'은 'initial'/'escalate'와 달리 재발송을 스스로 막는 상태 변화가
+  // 없다(res.level<=maxAlerted 조건은 발송 후에도 그대로 참으로 남는다) — 매시간 1회 실행일 때는
+  // kstHour===21에 해당하는 실행이 하루 1번뿐이라 우연히 안전했지만, MONITOR_24H_ENABLED(30분
+  // 간격)에서는 21:00·21:30 두 번 다 이 조건을 만족해 같은 날 cleanup이 중복 발송될 수 있었다
+  // — 다른 종류(daytime_snow 등)와 같은 alertKindSentForTarget 가드를 추가해 막는다.
+  if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted
+    && !alertKindSentForTarget(seasonLog, targetIso, 'cleanup')) return 'cleanup';
   return null;
 }
 
@@ -2334,9 +2381,10 @@ async function main() {
   // 0) 감시 시간대 밖의 자동 실행(GitHub schedule 보조 포함)은 판정·발송·기록 없이 바로 종료.
   //    수동 실행(Run workflow)만 시간과 관계없이 동작한다.
   //    [24시간 감시 확대, MONITOR_24H_ENABLED] 꺼짐(기본)이면 기존 16:00~05:00 그대로.
-  //    켜지면 05~11시(아침 결빙 지속/해소 감시)까지 포함 — 그 시간대 알림 문구·반복 금지 연결은
-  //    main() 하위 분기에서 추가로 마무리해야 한다(현재는 판정만 돌고 기존 문구 그대로 나간다).
-  const inMonitorWindow = MONITOR_24H_ENABLED ? (kstHour >= 16 || kstHour < 11) : (kstHour >= 16 || kstHour < 5);
+  //    켜지면 시간대 제한 없이 24시간 전체가 감시 창이다(05~11시 아침 결빙 지속/해소,
+  //    11~16시도 포함 — 알림 문구·반복 금지 연결은 decideAlertKind()가 main() 안에서
+  //    이미 수행한다, 아래 kind 분기 참고. 운영 전환 전 그림자 검증 단계에서는 호출되지 않는다).
+  const inMonitorWindow = isInMonitorWindow(MONITOR_24H_ENABLED, kstHour);
   if (!isManual && !inMonitorWindow) {
     console.log(`건너뜀: 감시 시간대 밖(KST ${kstHour}시) 자동 실행 — 판정하지 않고 종료합니다.`);
     setRanOutput('false');
@@ -2350,16 +2398,19 @@ async function main() {
   const seasonLog = loadSeasonLog(targetIso);
 
   // 1) 같은 시(hour)에 이미 실행된 기록이 있으면 아무것도 하지 않고 종료(수동 실행은 항상 진행)
-  if (!isManual && alreadyRanThisHour(seasonLog, nowDisplay)) {
-    console.log(`건너뜀: 중복 실행 — ${nowDisplay.slice(0, 13)}시에 이미 실행된 기록이 있어 종료합니다.`);
+  //    MONITOR_24H_ENABLED면 30분 간격 실행이므로 "시" 대신 "30분 구간" 단위로 중복을 본다.
+  if (!isManual && alreadyRanThisHour(seasonLog, nowDisplay, MONITOR_24H_ENABLED)) {
+    const dupLabel = MONITOR_24H_ENABLED ? `${nowDisplay.slice(0, 13)}시 ${Number(nowDisplay.slice(14, 16)) < 30 ? '전반(:00~:29)' : '후반(:30~:59)'}` : `${nowDisplay.slice(0, 13)}시`;
+    console.log(`건너뜀: 중복 실행 — ${dupLabel}에 이미 실행된 기록이 있어 종료합니다.`);
     setRanOutput('false');
     return;
   }
 
   setRanOutput('true');
 
-  // 2) 실행 공백 감지 — 감시 시간대(16~04시) 안에서 직전 실행과 2시간 넘게 비면 이상 알림
-  const gapReason = detectExecutionGap(seasonLog, nowMs, kstHour);
+  // 2) 실행 공백 감지 — 감시 시간대(꺼짐이면 16~04시, MONITOR_24H_ENABLED면 24시간 전체) 안에서
+  //    직전 실행과 2시간 넘게 비면 이상 알림
+  const gapReason = detectExecutionGap(seasonLog, nowMs, kstHour, MONITOR_24H_ENABLED);
   if (gapReason) {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '실행 공백', gapReason, nowDisplay);
   }
@@ -2691,6 +2742,7 @@ module.exports = {
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningGroundStillFreezing, decideAlertKind,
+  isInMonitorWindow, MONITOR_24H_ENABLED,
   buildAiCorrectedMessage,
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
   wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,
