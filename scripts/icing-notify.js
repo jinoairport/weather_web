@@ -2140,9 +2140,11 @@ async function collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRes
   }
 }
 
-async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken) {
-  await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-
+/* (95,76) 시험 판정·공항 METAR 그림자 판정 — collectLiveObs(obs-cache/METAR 누적)와 달리 진짜
+   참고용 계산이라, 네트워크 문제·시간 예산 부족 시 통째로 건너뛰어도 무방하다(main()의
+   maybeCollectReferenceData가 그 판단을 한다 — 아래 shouldAttemptMetarCollection·
+   shouldAttemptLowPriorityReferenceData 참고). */
+async function collectLowPriorityReferenceData(icing, target, res, nowMs) {
   let grid9576 = null;
   try {
     grid9576 = await runGrid9576Test(icing, target, res);
@@ -2158,6 +2160,31 @@ async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakao
   }
 
   return { grid9576, shadowMetar };
+}
+
+/* 구버전 이름(main()에서 더는 직접 호출하지 않지만, 외부에서 METAR+저우선 참고자료를 한 번에
+   쓰고 싶을 때를 위해 유지) — collectLiveObsWithFailureCheck + collectLowPriorityReferenceData. */
+async function collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken) {
+  await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+  return collectLowPriorityReferenceData(icing, target, res, nowMs);
+}
+
+/* [METAR 수집 우선순위 분리] obs-cache(공항 METAR) 누적은 collect 모드(05~15시 등 감시 시간대
+   밖)와 judge 모드(감시 시간대 안)에서 동등하게 보장돼야 한다 — 그림자 판정(shadow_metar)이
+   지나간 시간의 METAR를 쓰려면 하루 내내 빠짐없이 모아둬야 하기 때문이다. 24시간 감시로
+   전환되면(MONITOR_24H_ENABLED=true) 05~15시도 judge 모드로 돌게 되므로, 이 분리가 없으면
+   그 시간대의 METAR 수집이 네트워크 문제·시간 예산 부족 시 통째로 생략될 수 있었다(기존에는
+   grid9576·shadowMetar와 한 묶음으로 networkIssueDetected 한 번에 다 같이 건너뜀).
+   - METAR는 네트워크 문제가 있었던 실행이라도 "남은 예산이 1회 시도할 만큼은" 있으면 항상 시도.
+   - grid9576·shadowMetar(저우선)는 기존처럼 networkIssueDetected 또는 예산 부족 시 생략.
+   순수 함수로 분리해 테스트 가능하게 한다(main()은 이 결정을 그대로 따른다). */
+const METAR_MIN_BUDGET_MS = 90 * 1000; // collectLiveObs 내부 예산(60초, 2131행 BUDGET_MS)에 여유를 더한 최소 기준
+const REFERENCE_DATA_MIN_BUDGET_MS = 2 * 60 * 1000; // grid9576·shadowMetar 등 저우선 참고자료는 기존 기준 그대로
+function shouldAttemptMetarCollection(remainingMs) {
+  return remainingMs >= METAR_MIN_BUDGET_MS;
+}
+function shouldAttemptLowPriorityReferenceData(networkIssueDetected, remainingMs) {
+  return !networkIssueDetected && remainingMs >= REFERENCE_DATA_MIN_BUDGET_MS;
 }
 
 /* ===================== [24시간 감시 확대] (추가 기능, 기본은 꺼짐) =====================
@@ -2580,22 +2607,27 @@ async function main() {
     messages = [[buildResolvedMessage(res, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
 
-  // 참고자료 수집(95,76 시험 판정·공항 METAR 그림자 판정 등)은 운영 판정·발송과 분리된
-  // 참고용 계산이라 우선순위가 가장 낮다(판정→친구 발송→나에게 발송→판정 기록→이상 알림
-  // 순으로 지키고, 예산이 모자라면 이것부터 자른다) — 이번 실행에서 이미 네트워크 문제를
-  // 봤거나(기상청 재조회·카카오 재시도 어느 쪽이든), 남은 예산이 기록 저장·커밋 여유보다
-  // 빠듯하면 건너뛴다(판정 기록 자체는 그대로 남는다).
-  const REFERENCE_DATA_MIN_BUDGET_MS = 2 * 60 * 1000;
+  // 참고자료 수집은 운영 판정·발송과 분리된 참고용 계산이라 우선순위가 낮다(판정→친구 발송→
+  // 나에게 발송→판정 기록→이상 알림 순으로 지키고, 예산이 모자라면 이것부터 자른다) —
+  // 단, obs-cache(공항 METAR) 누적만큼은 05~15시 등 감시 시간대 밖(mode=collect)과 동등하게
+  // 끊기면 안 되므로(24시간 감시 전환 시 그 시간대도 judge 모드로 돈다) 네트워크 문제가 있었던
+  // 실행이라도 예산이 허락하면 항상 시도한다. grid9576·시험 판정·공항 METAR 그림자 판정은
+  // 기존처럼 네트워크 문제가 있었거나 남은 예산이 기록 저장·커밋 여유보다 빠듯하면 건너뛴다
+  // (판정 기록 자체는 그대로 남는다). shouldAttemptMetarCollection·
+  // shouldAttemptLowPriorityReferenceData 참고.
   const maybeCollectReferenceData = async () => {
-    if (networkIssueDetected) {
-      console.log('참고자료 수집: 건너뜀(이번 실행에서 네트워크 문제 감지)');
+    if (shouldAttemptMetarCollection(remainingBudgetMs())) {
+      await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    } else {
+      console.log('METAR 수집: 시간 예산 부족 — 생략');
+    }
+    if (!shouldAttemptLowPriorityReferenceData(networkIssueDetected, remainingBudgetMs())) {
+      console.log(networkIssueDetected
+        ? '참고자료 수집(95,76·그림자판정): 건너뜀(이번 실행에서 네트워크 문제 감지)'
+        : '참고자료 수집(95,76·그림자판정): 시간 예산 부족 — 재시도 생략');
       return { grid9576: null, shadowMetar: null };
     }
-    if (remainingBudgetMs() < REFERENCE_DATA_MIN_BUDGET_MS) {
-      console.log('참고자료 수집: 시간 예산 부족 — 재시도 생략');
-      return { grid9576: null, shadowMetar: null };
-    }
-    return collectReferenceData(icing, target, res, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    return collectLowPriorityReferenceData(icing, target, res, nowMs);
   };
 
   if (!messages) {
@@ -2734,6 +2766,8 @@ module.exports = {
   runGrid9576Test, runShadowMetarTest, buildShadowMetarHours,
   metarCloudToSky, metarWxToPty, metarRhFromTd, metarWsdFromKt,
   kmaTempOrNull, kmaNonNegOrNull, isTransientFetchFailure, collectReferenceData,
+  collectLowPriorityReferenceData, shouldAttemptMetarCollection, shouldAttemptLowPriorityReferenceData,
+  METAR_MIN_BUDGET_MS, REFERENCE_DATA_MIN_BUDGET_MS,
   loadAiModel, findPrevEveningGroundTs, buildRecentGroundTs, backfillActualGroundTemp,
   sleep, kakaoFetchWithTimeout, isRetryableKakaoError, withKakaoRetry,
   sendAnomalyAlert, anomalyAlreadySentToday, appendAnomalyMark,
