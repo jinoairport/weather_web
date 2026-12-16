@@ -61,7 +61,7 @@ CONFIG = {
     # 과거의 별도 ICE-09(⑨) 유형은 폐지하고, 아래 θ·k를 각 기존 유형의 온도 조건에 결합한다.
     # θ·k는 동절기 단위 중첩 leave-one-out(오경보 0 목표)으로 선정한 값(근거: ai_theta_k_selection.md).
     "AI_RULE_ENABLED": False,
-    "AI_THETA": 0,   # AI 예측 지면온도 보정 임계값(℃) — 이 값 이하인 시간을 "영하"로 본다
+    "AI_THETA": 0.5,   # AI 예측 지면온도 보정 임계값(℃) — 이 값 이하인 시간을 "영하"로 본다
     "AI_K_HOURS": 3,    # 위 조건을 만족하는 시간이 이 시간 수 이상 지속돼야 함
     # 위치(김해공항)
     "lat": 35.1795, "lon": 128.9382,
@@ -560,9 +560,14 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
             ai["model_version_v1"] = ai_models["v1"].get("version")
         if ai_models.get("v2"):
             ai["model_version_v2"] = ai_models["v2"].get("version")
-        mt, mv = min(ai_preds.items(), key=lambda kv: kv[1])
-        ai["min_pred_temp"] = round(mv, 1)
-        ai["min_pred_time"] = mt.strftime("%m/%d %H시")
+        # min_pred_temp/min_pred_time은 기록·표시 전용(판정에는 안 쓰임) — 판정일 새벽
+        # (00~08시, gate_morning과 같은 범위)만으로 한정한다. 그 밖의 시간대(전날 저녁 등)
+        # 최저값은 "새벽 최저 예측"이라는 표시 라벨과 맞지 않아 혼선을 줬었다.
+        dawn_preds = {t: v for t, v in ai_preds.items() if d0 <= t < d0 + 9 * H}
+        if dawn_preds:
+            mt, mv = min(dawn_preds.items(), key=lambda kv: kv[1])
+            ai["min_pred_temp"] = round(mv, 1)
+            ai["min_pred_time"] = mt.strftime("%m/%d %H시")
 
         theta, k = c["AI_THETA"], c["AI_K_HOURS"]
         gate_morning, cnt_morning, _ = ai_gate(ai_preds, d0, d0 + 9 * H, theta, k)          # 00~08시
