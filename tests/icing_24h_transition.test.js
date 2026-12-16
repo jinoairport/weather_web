@@ -1,8 +1,10 @@
 /* ===================================================
-   [24시간 감시 전환 준비] isInMonitorWindow·alreadyRanThisHour·detectExecutionGap을
-   MONITOR_24H_ENABLED 실제 플래그는 건드리지 않고(인자로만 monitor24hEnabled/
-   halfHourGranularity:true를 넘겨) 검증한다 — 운영 중인 실제 동작(플래그 꺼짐)에는
-   전혀 영향 없음. false 쪽 회귀도 함께 증명한다.
+   [24시간 감시 전환 준비 -> 2026-12-16 운영 전환 완료] isInMonitorWindow·alreadyRanThisHour·
+   detectExecutionGap은 monitor24hEnabled/halfHourGranularity 인자로 true/false 양쪽을 각각
+   직접 넘겨 검증한다(실제 플래그 값과 무관하게 두 분기 모두 회귀 없이 계속 통과해야 함).
+   MONITOR_24H_ENABLED 자체는 2026-12-16 운영 전환으로 true가 됐다(Apps Script 트리거가
+   30분마다·전 시간대 mode=judge로 바뀌어야 실제 효과가 나며, 바뀌기 전까지는 05~15시가
+   여전히 mode=collect로 호출돼 무해하게 대기한다).
    실행: node tests/icing_24h_transition.test.js
    =================================================== */
 const path = require('path');
@@ -23,7 +25,7 @@ function check(name, cond, detail) {
   console.log(`${ok ? 'OK' : 'FAIL'}: ${name}${detail ? ` -> ${detail}` : ''}`);
 }
 
-check('0. 실제 운영 플래그 MONITOR_24H_ENABLED는 false', MONITOR_24H_ENABLED === false);
+check('0. 실제 운영 플래그 MONITOR_24H_ENABLED는 true(2026-12-16 운영 전환 완료)', MONITOR_24H_ENABLED === true);
 
 // ---- [1] isInMonitorWindow: false면 기존 16~04시 그대로, true면 0~23시 전체 열림(11~16시 포함) ----
 {

@@ -2209,7 +2209,12 @@ function shouldAttemptLowPriorityReferenceData(networkIssueDetected, remainingMs
      로직으로 판단한다 — 즉 이 구간 전용 알림 종류는 없고, 전 시간대 공통인 daytime_snow만 해당).
    - 전 시간대: 앞으로 6시간 내 눈·진눈깨비(PTY 2·3·6·7) 또는 1℃ 이하 비 예보가 있으면 '주의' 이상
      (sixHourSnowOrFreezingRainUpgrade가 그 판단만 하고, 실제 level 반영은 main()이 한다). */
-const MONITOR_24H_ENABLED = false; // 운영 전환 시 true로 — 그 전까지는 아래 함수들이 호출되지 않음
+const MONITOR_24H_ENABLED = true; // 운영 전환 완료(2026-12-16) — Apps Script 트리거가 아직
+// 30분마다·전 시간대 mode=judge로 안 바뀌었으면(담당자가 직접 변경해야 함), 05~15시는 여전히
+// mode=collect로 호출되어(이 분기는 MONITOR_24H_ENABLED와 무관하게 판정 전에 즉시 반환) 실질
+// 효과가 없고, 16~04시도 여전히 매시간 1회만 호출되는 동안은 아래 24시간/30분 관련 로직이
+// 안전하게(동작 변화 없이) 대기만 한다 — Apps Script 쪽 변경이 끝나야 전 시간대 30분 감시가
+// 실제로 시작된다.
 
 /* 그 target(targetIso)에 대해 이미 그 alert_kind로 실제 발송된 기록이 있는지(반복 발송 금지,
    수동 테스트는 집계 제외) — maxAlertedLevel·lastAlertEntry와 같은 패턴. */

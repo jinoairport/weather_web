@@ -47,7 +47,7 @@ const ICING_CONFIG = {
   watch_temp: 2.0,
   // [AI 노면온도 보정 — 결빙형~저녁결빙(①~⑧) 결합] icing_rules.py CONFIG와 동일, 기본은 그림자 운영.
   // 과거의 별도 ICE-09(⑨) 유형은 폐지하고 아래 θ·k를 기존 8개 유형의 온도 조건에 결합한다.
-  AI_RULE_ENABLED: false,
+  AI_RULE_ENABLED: true,
   AI_THETA: 0.5,
   AI_K_HOURS: 3,
   lat: 35.1795, lon: 128.9382,
