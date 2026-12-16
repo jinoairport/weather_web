@@ -11851,5 +11851,15 @@
   "anomaly_category": "기상청 조회 실패",
   "reason": "기상청 조회 실패",
   "sent": true
+ },
+ {
+  "executed_at": "2026-12-17 04:23",
+  "is_manual": false,
+  "target": "2026-12-17",
+  "level": null,
+  "level_name": "조회 실패",
+  "reason": "목업·옛 예보 응답(base=⚠목업)(재조회 2회 모두 실패)",
+  "sent": false,
+  "alert_kind": null
  }
 ]
