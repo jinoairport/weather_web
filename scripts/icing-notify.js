@@ -1972,6 +1972,116 @@ async function sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshTok
   }
 }
 
+/* ===================== 9-2. 기상청 조회 연속 실패(장애 지속) 알림 =====================
+   '기상청 조회 실패'(9-1)는 하루 1통만 보내 — 장애가 몇 시간이고 계속돼도 같은 날엔 더
+   안 보낸다. 이 섹션은 그와 별개로, 장애 자체가 "길게" 이어질 때(연속 실패 4회=30분
+   간격 기준 2시간, 또는 마지막 정상 판정 후 2시간 경과 중 하나라도) 딱 1통만 추가로
+   보내고, 복구되면(첫 정상 판정) "판정 재개" 1통을 보낸다. 날짜가 바뀌어도(자정을 넘는
+   장애) 반복되지 않도록 — 그리고 반대로 같은 날 서로 다른 두 차례의 장애에는 각각
+   정상 대응하도록 — 하루 단위가 아니라 "지금 장애가 진행 중인가"를 직접 추적하는
+   상태 파일(in_outage)로 관리한다(sendAnomalyAlert의 날짜별 category 제한과는 무관). */
+const WEATHER_OUTAGE_STATE_PATH = path.join(ROOT, 'data', 'weather-outage-state.json');
+const WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD = 4; // 30분 간격 실행 기준 4회 = 2시간
+const WEATHER_OUTAGE_HOURS_THRESHOLD = 2;
+
+function loadWeatherOutageState(statePath) {
+  try {
+    return JSON.parse(fs.readFileSync(statePath || WEATHER_OUTAGE_STATE_PATH, 'utf8'));
+  } catch (e) {
+    return { in_outage: false };
+  }
+}
+
+function saveWeatherOutageState(state, statePath) {
+  const file = statePath || WEATHER_OUTAGE_STATE_PATH;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(state, null, 1), 'utf8');
+}
+
+/* 판정 기록(seasonLog)의 끝에서부터, 자동(is_manual=false) 실행 중 '조회 실패'가 몇 회
+   연속으로 이어졌는지 — appendFetchFailureLog가 남긴 level_name:'조회 실패' 항목만 센다. */
+function countConsecutiveWeatherFailures(seasonLog) {
+  const autoLog = (seasonLog || []).filter(e => !e.is_manual);
+  let n = 0;
+  for (let i = autoLog.length - 1; i >= 0; i -= 1) {
+    if (autoLog[i].level_name === '조회 실패') n += 1;
+    else break;
+  }
+  return n;
+}
+
+/* 마지막으로 '조회 실패'가 아니었던(=정상 판정에 성공했던) 자동 실행 이후 몇 시간이
+   지났는지 — 그런 기록이 아예 없으면(이번 겨울 첫 실행부터 계속 실패 등) null. */
+function hoursSinceLastSuccessfulJudge(seasonLog, nowMs) {
+  const autoLog = (seasonLog || []).filter(e => !e.is_manual && e.level_name !== '조회 실패');
+  if (!autoLog.length) return null;
+  const last = autoLog[autoLog.length - 1];
+  const m = (last.executed_at || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!m) return null;
+  const lastMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  return (nowMs - lastMs) / 3600000;
+}
+
+/* 이번 실행이 '조회 실패'로 끝나기 직전에 호출한다(seasonLog는 이번 실패가 아직 기록되기
+   전 상태이므로, 연속 횟수에 이번 1회를 더해 판단한다). 이미 같은 장애로 한 번 보냈으면
+   (state.in_outage===true) 또 보내지 않는다. */
+async function checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+  const o = opts || {};
+  const doLoadState = o.loadState || loadWeatherOutageState;
+  const doSaveState = o.saveState || saveWeatherOutageState;
+  const statePath = o.statePath;
+  const state = doLoadState(statePath);
+  if (state.in_outage) {
+    console.log('기상청 연속 실패 알림: 같은 장애 지속 중 — 생략');
+    return;
+  }
+  const consecutive = countConsecutiveWeatherFailures(seasonLog) + 1; // 이번 실패 포함
+  const hoursSince = hoursSinceLastSuccessfulJudge(seasonLog, nowMs);
+  const thresholdHit = consecutive >= WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD
+    || (hoursSince !== null && hoursSince >= WEATHER_OUTAGE_HOURS_THRESHOLD);
+  if (!thresholdHit) return;
+  const hours = hoursSince !== null ? hoursSince : consecutive * 0.5;
+  const text = `[결빙알림] 기상청 조회 연속 실패 — 판정 ${hours.toFixed(1)}시간째 중단, 결빙예측 페이지에서 직접 확인 필요`;
+  const doRefreshKakaoToken = o.refreshKakaoToken || refreshKakaoToken;
+  const doSendKakaoMemo = o.sendKakaoMemo || sendKakaoMemo;
+  try {
+    await withKakaoRetry(async () => {
+      const accessToken = await doRefreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+      await doSendKakaoMemo(accessToken, text, '결빙예측 페이지');
+    }, '기상청 연속 실패 알림', () => {});
+    doSaveState({ in_outage: true, started_at: nowDisplay }, statePath);
+    console.log(`기상청 연속 실패 알림 발송: 성공(${hours.toFixed(1)}시간째)`);
+  } catch (e) {
+    console.log(`기상청 연속 실패 알림 발송 실패(최선 노력이었음): ${e && e.message ? e.message : e}`);
+    // 보내지 못했으면 state를 바꾸지 않는다 — 다음 실행에서도 여전히 장애가 계속되면 다시 시도.
+  }
+}
+
+/* 판정이 정상적으로 끝난 실행에서 매번 호출한다 — in_outage가 아니면 조용히 아무 일도
+   하지 않는다(장애가 없었던 평소 실행에 영향 없음). */
+async function checkWeatherOutageRecovered(nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+  const o = opts || {};
+  const doLoadState = o.loadState || loadWeatherOutageState;
+  const doSaveState = o.saveState || saveWeatherOutageState;
+  const statePath = o.statePath;
+  const state = doLoadState(statePath);
+  if (!state.in_outage) return;
+  const text = '[결빙알림] 기상청 조회 판정 재개 — 결빙예측 페이지에서 확인 가능';
+  const doRefreshKakaoToken = o.refreshKakaoToken || refreshKakaoToken;
+  const doSendKakaoMemo = o.sendKakaoMemo || sendKakaoMemo;
+  try {
+    await withKakaoRetry(async () => {
+      const accessToken = await doRefreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+      await doSendKakaoMemo(accessToken, text, '결빙예측 페이지');
+    }, '기상청 판정 재개 알림', () => {});
+    doSaveState({ in_outage: false }, statePath);
+    console.log('기상청 판정 재개 알림 발송: 성공');
+  } catch (e) {
+    console.log(`기상청 판정 재개 알림 발송 실패(최선 노력이었음, 다음 정상 판정에서 재시도): ${e && e.message ? e.message : e}`);
+    // state는 그대로(in_outage:true) 둬 다음 정상 판정 때 다시 시도한다.
+  }
+}
+
 function kstNowDisplay() {
   const d = new Date(Date.now() + 9 * 3600000);
   const p2 = v => String(v).padStart(2, '0');
@@ -2656,6 +2766,7 @@ async function main() {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+    await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     try {
       saveObsCacheFile(pruneObsCache(JSON.parse(icing.__store.icing_obs_cache || '{}'), nowMs));
     } catch (e2) { /* 캐시 저장 실패는 치명적이지 않음 */ }
@@ -2731,6 +2842,7 @@ async function main() {
         : `핵심 구간 ${criticalMissing}시간 누락`;
       appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패)`, nowDisplay);
       await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+      await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
       // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
       // 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
       await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
@@ -2741,6 +2853,11 @@ async function main() {
       return;
     }
   }
+
+  // 이번 실행은(처음부터 정상이었든, 재조회로 회복했든) 판정에 성공했다 — 직전까지 장애
+  // 알림을 보낸 상태였다면("판정 재개" 1통) 여기서 해소한다. 장애가 없었으면 조용히 아무
+  // 일도 하지 않는다.
+  await checkWeatherOutageRecovered(nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
 
   try {
     saveForecastHourlySnapshot(res, nowMs, icing);
@@ -2972,6 +3089,10 @@ module.exports = {
   loadAiModel, findPrevEveningGroundTs, buildRecentGroundTs, backfillActualGroundTemp,
   sleep, kakaoFetchWithTimeout, isRetryableKakaoError, withKakaoRetry,
   sendAnomalyAlert, anomalyAlreadySentToday, appendAnomalyMark,
+  checkWeatherOutageAlert, checkWeatherOutageRecovered,
+  countConsecutiveWeatherFailures, hoursSinceLastSuccessfulJudge,
+  loadWeatherOutageState, saveWeatherOutageState, WEATHER_OUTAGE_STATE_PATH,
+  WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD, WEATHER_OUTAGE_HOURS_THRESHOLD,
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
