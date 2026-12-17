@@ -1462,6 +1462,26 @@ function backfillActualGroundTemp(log, icing) {
   return changed;
 }
 
+/* 강수확률(POP) — 판정(judge())에는 전혀 반영되지 않는 참고 기록 전용 값. 핵심 구간(전날
+   12시~당일 09시, countCriticalMissingHours와 동일한 창)의 최대 강수확률만 남긴다. */
+function computeCorePeriodMaxPop(res, icing) {
+  if (!icing || !Array.isArray(res.forecast_hourly) || !res.forecast_hourly.length) return null;
+  const [ty, tm, td] = res.target.split('-').map(Number);
+  const d0 = icing.icingKstMs(ty, tm - 1, td, 0, 0);
+  const H = 3600000;
+  const start = d0 - 12 * H, end = d0 + 9 * H;
+  let max = null;
+  res.forecast_hourly.forEach(h => {
+    const m = String(h.dt || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if (!m) return;
+    const t = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (t < start || t >= end) return;
+    const pop = Number(h.POP);
+    if (!Number.isNaN(pop)) max = max === null ? pop : Math.max(max, pop);
+  });
+  return max;
+}
+
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -1482,6 +1502,8 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     morning_min_temp: res.morning_min_temp,
     night_min_temp: res.night_min_temp,
     last_rain_time: res.last_rain_time, last_rain_ms: res.last_rain_ms,
+    // [기상청 예보 활용 확대] 강수확률(POP) 참고 기록 — 판정에는 반영 안 됨
+    forecast_pop_max: computeCorePeriodMaxPop(res, icing),
     freeze_start_time: res.freeze_start_time, freeze_start_ms: res.freeze_start_ms,
     precip_start_time: res.precip_start_time, precip_start_ms: res.precip_start_ms,
     freeze_avg_wind: res.freeze_avg_wind,
@@ -2121,6 +2143,124 @@ async function checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kaka
 }
 const ICING_LEVEL_NAMES_FOR_REMINDER = ['정상', '관심', '주의', '위험'];
 
+/* ===================== 기상특보 알림(대설·한파) =====================
+   js/api.js의 fetchWeatherWarning()(이미 "일반 날씨 화면"에서 쓰고 있던 함수, 중복 구현
+   아님)을 그대로 가져와 선택 공항(기본 PUS=김해, wrnKeys가 부산서부·강서구·부산을 포함)
+   기준 특보를 조회한다. 결빙 판정(checks/level)에는 전혀 반영하지 않는 별도 알림 채널 —
+   대설·한파(또는 그 예비특보)가 새로 발표되면 1회, 해제되면 1회만 보낸다(같은 특보가
+   이어지는 동안은 반복 발송 없음). 조회·발송 실패는 판정을 막지 않고, 상태 파일도 갱신하지
+   않아(성공했을 때만 갱신) 다음 실행에서 자연히 다시 시도된다. mode=collect·judge 어느
+   쪽에서도(main()이 모드 분기 전에 부른다) 똑같이 동작해 특보 발표를 가장 빨리 알아챈다. */
+const WEATHER_WARNING_STATE_PATH = path.join(ROOT, 'data', 'weather-warning-state.json');
+const WEATHER_WARNING_TYPES = ['대설', '한파'];
+
+function loadWeatherWarningState(filePath) {
+  try { return JSON.parse(fs.readFileSync(filePath || WEATHER_WARNING_STATE_PATH, 'utf8')); } catch (e) { return {}; }
+}
+function saveWeatherWarningState(state, filePath) {
+  const p = filePath || WEATHER_WARNING_STATE_PATH;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(state, null, 1), 'utf8');
+}
+
+/* 현재 조회된 특보 목록(w.wrnTitle은 '대설주의보'처럼 유형+단계가 붙은 문자열, js/api.js
+   fetchWeatherWarning() 참고)에서 관심 유형(대설·한파)만 유형별 최신 1건으로 추린다. */
+function pickWeatherWarningsOfInterest(warnings) {
+  const byType = {};
+  (warnings || []).forEach(w => {
+    const type = WEATHER_WARNING_TYPES.find(t => String(w.wrnTitle || '').startsWith(t));
+    if (type) byType[type] = w;
+  });
+  return byType;
+}
+
+/* 상태(state)와 지금 조회값(nowByType)을 비교해 "새로 발표"·"해제" 이벤트 목록을 만든다.
+   같은 유형이 같은 wrnTitle+area로 이어지면 이벤트 없음(반복 발송 금지). wrnTitle이
+   달라지면(예: 대설주의보 → 대설경보) 새 통보로 보고 다시 1회 알린다. */
+function diffWeatherWarnings(state, nowByType) {
+  const events = [];
+  WEATHER_WARNING_TYPES.forEach(type => {
+    const prev = state[type];
+    const cur = nowByType[type];
+    if (cur && (!prev || prev.wrnTitle !== cur.wrnTitle || prev.area !== cur.area)) {
+      events.push({ kind: 'new', type, w: cur });
+    } else if (!cur && prev) {
+      events.push({ kind: 'cleared', type, prev });
+    }
+  });
+  return events;
+}
+
+function buildWeatherWarningMessage(ev, nowHHMM) {
+  if (ev.kind === 'cleared') {
+    return composeWithLimit([
+      { text: `[김해공항 노면결빙 예보] 기상특보 해제 (${nowHHMM} 확인)` },
+      { text: `·${ev.type} 특보(${ev.prev.wrnTitle}) 해제됨`, trimmable: true },
+    ]);
+  }
+  return composeWithLimit([
+    { text: `[김해공항 노면결빙 예보] 기상특보 발표 (${nowHHMM} 확인)` },
+    { text: `·${ev.w.wrnTitle} 발표(${ev.w.area})`, trimmable: true },
+    { text: '→ 결빙 위험이 커질 수 있음, 노면·제설 대비 확인' },
+  ]);
+}
+
+async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+  const o = opts || {};
+  let warnings;
+  try {
+    warnings = await (o.fetchWeatherWarning || fetchWeatherWarning)();
+  } catch (e) {
+    console.log(`기상특보 조회 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+    return;
+  }
+  const statePath = o.statePath;
+  const state = loadWeatherWarningState(statePath);
+  const nowByType = pickWeatherWarningsOfInterest(warnings);
+  const events = diffWeatherWarnings(state, nowByType);
+  if (!events.length) return;
+
+  const doRefreshKakaoToken = o.refreshKakaoToken || refreshKakaoToken;
+  const doSendKakaoFriendMessage = o.sendKakaoFriendMessage || sendKakaoFriendMessage;
+  const doSendKakaoMemo = o.sendKakaoMemo || sendKakaoMemo;
+
+  let accessToken;
+  try {
+    accessToken = await withKakaoRetry(
+      () => doRefreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken),
+      '카카오 토큰 갱신(기상특보)', () => {},
+    );
+  } catch (e) {
+    console.log(`기상특보 알림: 토큰 갱신 실패(다음 실행에서 재시도) — ${e.message}`);
+    return;
+  }
+  const excludeUuids = new Set(
+    String(process.env.KAKAO_EXCLUDE_UUIDS || '').split(',').map(s => s.trim()).filter(Boolean),
+  );
+  const sendToFriends = !isManual;
+
+  let stateChanged = false;
+  // eslint-disable-next-line no-restricted-syntax
+  for (const ev of events) {
+    const text = buildWeatherWarningMessage(ev, nowHHMM);
+    try {
+      if (sendToFriends) {
+        // eslint-disable-next-line no-await-in-loop
+        await withKakaoRetry(() => doSendKakaoFriendMessage(accessToken, text, '결빙예측 페이지', excludeUuids, LINK), '친구 발송(기상특보)', () => {});
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await withKakaoRetry(() => doSendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK), '나에게 발송(기상특보)', () => {});
+      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc };
+      else delete state[ev.type];
+      stateChanged = true;
+      console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}`);
+    } catch (e) {
+      console.log(`기상특보 알림(${ev.kind}, ${ev.type}) 발송 실패(다음 실행에서 재시도): ${e.message}`);
+    }
+  }
+  if (stateChanged) saveWeatherWarningState(state, statePath);
+}
+
 /* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
    판정 — 전부 운영 판정(icingRunJudge)·카톡 발송과 완전히 분리된 참고용 계산으로, 판정
    로직(checks/level)에는 전혀 반영되지 않는다. res·nowMs만으로 계산 결과가 정해지므로
@@ -2289,9 +2429,13 @@ function sixHourSnowOrFreezingRainUpgrade(forecastHourly, nowMs, icing) {
   if (!hits.length) return { trigger: false };
   const first = hits[0], last = hits[hits.length - 1];
   const isSnow = hits.some(h => SNOW_LIKE_PTY.includes(h.PTY || 0));
+  // 신적설(SNO) — 결빙 판정에는 전혀 반영하지 않고, 강설 알림 문구에 "눈 n cm 예상"으로만 덧붙인다.
+  // 값이 없거나(옛 자료·판정 미반영 경로) 0이면 문구에 추가하지 않는다.
+  const maxSno = hits.reduce((m, h) => Math.max(m, Number(h.SNO) || 0), 0);
   return {
     trigger: true, isSnow,
     startTime: first.dt, endTime: last.dt,
+    snoCm: isSnow && maxSno > 0 ? maxSno : null,
     reason: `앞으로 6시간 내 ${isSnow ? '눈·진눈깨비' : '1℃ 이하 비'} 예보(${first.dt.slice(11, 16)}~${last.dt.slice(11, 16)})`,
   };
 }
@@ -2323,7 +2467,7 @@ function buildResolvedMessage(res, nowHHMM) {
 function buildDaytimeSnowMessage(hit, nowHHMM) {
   return composeWithLimit([
     { text: `[김해공항 노면결빙 예보] 주간 강설 예보 안내 (${nowHHMM} 확인)` },
-    { text: `·${hit.reason}`, trimmable: true },
+    { text: `·${hit.reason}${hit.snoCm ? ` (눈 ${hit.snoCm}cm 예상)` : ''}`, trimmable: true },
     { text: '→ 운항·보행 노면에 눈이 쌓이거나 얼 수 있음, 제설 대비' },
   ]);
 }
@@ -2360,7 +2504,11 @@ async function main() {
   // 뒤에 이 실행이 "판정 자체는 건너뜀(ran=false)"으로 끝나더라도, data/pending-anomaly-alerts.json
   // 변경분만큼은 커밋 단계가 집어가야 한다(안 그러면 다음 실행에서 이월 알림이 통째로 사라짐).
   const pendingFlushChanged = loadPendingAnomalyAlerts().length !== pendingCountBefore;
-  const setRanOutput = (v) => setStepOutput('ran', (v === 'true' || pendingFlushChanged) ? 'true' : 'false');
+  // checkWeatherWarningAlert()가 data/weather-warning-state.json을 바꾸면(아래에서 갱신) —
+  // 판정 자체는 건너뛰는(ran=false) 실행이라도 그 변경분만큼은 커밋 단계가 집어가야 한다
+  // (pendingFlushChanged와 같은 이유).
+  let weatherWarningChanged = false;
+  const setRanOutput = (v) => setStepOutput('ran', (v === 'true' || pendingFlushChanged || weatherWarningChanged) ? 'true' : 'false');
 
   const icing = loadIcingModule(kmaKey);
   // ICING_NOW_MS: 운영 중엔 쓰지 않음. 감시 시간대 게이트·중복 실행 등을 실제 네트워크 호출 없이
@@ -2376,6 +2524,22 @@ async function main() {
     await checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
   } catch (e) {
     console.log(`점검 결과 미입력 알림 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+  }
+
+  // 기상특보(대설·한파) 알림 — 판정·발송 흐름과 완전히 분리된 최선 노력 작업, mode=collect여도
+  // 돈다(특보 발표를 가장 빨리 알아채야 하므로 판정 모드를 기다리지 않음).
+  let weatherWarningStateBefore;
+  try { weatherWarningStateBefore = fs.readFileSync(WEATHER_WARNING_STATE_PATH, 'utf8'); } catch (e) { weatherWarningStateBefore = null; }
+  try {
+    await checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+  } catch (e) {
+    console.log(`기상특보 알림 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
+  }
+  try {
+    const after = fs.readFileSync(WEATHER_WARNING_STATE_PATH, 'utf8');
+    weatherWarningChanged = after !== weatherWarningStateBefore;
+  } catch (e) {
+    weatherWarningChanged = weatherWarningStateBefore !== null;
   }
 
   // mode=collect — 감시 시간대(16:00~05:00) 밖에서도 매시 돌아 공항 METAR만 live_obs.json에
@@ -2774,7 +2938,10 @@ module.exports = {
   composeWithLimit, pickPrimaryType, hourRangeKo, tempRangeKo, formatBaseKo, snowRangeKo,
   build1Message, build2Message, buildCalmMessage, buildReassessMessage, buildReassessAction, describeChange,
   fmtHeaderDate, hourOnlyKo, precipPhrase, loadIcingModule,
-  computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog,
+  computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog, computeCorePeriodMaxPop,
+  checkWeatherWarningAlert, pickWeatherWarningsOfInterest, diffWeatherWarnings,
+  buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
+  WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,

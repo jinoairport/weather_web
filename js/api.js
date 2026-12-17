@@ -141,6 +141,12 @@ function parseVilageFcst(items) {
       const pcp    = pcpRaw === '강수없음' ? 0
                    : pcpRaw === '1mm 미만' ? 0.5
                    : parseFloat(pcpRaw) || 0;
+      // 신적설(SNO) — 그동안 파싱만 안 하고 버려지던 필드. 결빙 판정(judge())에는 넣지 않고
+      // 강설 알림 문구 표시 전용으로만 쓴다(icing.js res.forecast_hourly를 통해 전달).
+      const snoRaw = r.SNO || '적설없음';
+      const sno    = snoRaw === '적설없음' ? 0
+                   : snoRaw === '1.0cm 미만' ? 0.5
+                   : parseFloat(snoRaw) || 0;
 
       return {
         time:   t,
@@ -150,6 +156,8 @@ function parseVilageFcst(items) {
         pop:    parseInt(r.POP || '0'),
         pcpRaw,
         pcp,
+        snoRaw,
+        sno,
         vec:    parseInt(r.VEC || '180'),
         wsd:    parseFloat(r.WSD || '2'),
         reh:    parseInt(r.REH || '60'),

@@ -885,6 +885,96 @@ async function icingCollectHours(target, forecastHourlyRows, onProgress) {
   return Object.keys(hours).map(Number).sort((a, b) => a - b).map(ms => hours[ms]);
 }
 
+/* ===================== [그림자] 초단기예보 0~6시간 활용(2026-12-17) =====================
+   기본 off — 꺼져 있으면 icingRunJudge는 기존과 100% 동일하게 동작한다(초단기예보를 아예
+   호출하지 않음). 켜져도 실제 판정·알림에는 전혀 반영되지 않고, icingCollectHours가 만든
+   hours를 그대로 둔 채 "초단기예보로 가까운 6시간을 덮어썼다면 어떻게 달라졌을까"를 별도로
+   한 번 더 계산해 res.ultra_shadow에 기록만 한다(icing_rules.py의 judge() 자체는 입력이
+   같으면 결과도 같으므로 이 켜고 끔은 judge() 쪽엔 손댈 필요가 없다 — Python 포팅 대상 아님).
+   스위치를 켜 실제 판정에 반영하려면(= icingCollectHours의 반환값 자체를 덮어쓰려면) 별도
+   승인 후 진행. */
+const ULTRA_SRT_FCST_SHADOW_ENABLED = false;
+
+/* 강수형태(PTY) 결빙 위험도 순위 — 두 예보의 PTY가 다를 때 "결빙에 불리한 쪽"을 고르는 기준.
+   0=없음(0) < 1·4·5(비·소나기·빗방울, 1) < 2·6(비/눈 섞임, 2) < 3·7(눈·눈날림, 3) */
+const PTY_HAZARD_RANK = { 0: 0, 1: 1, 4: 1, 5: 1, 2: 2, 6: 2, 3: 3, 7: 3 };
+function ptyHazardRank(pty) {
+  return PTY_HAZARD_RANK[pty] !== undefined ? PTY_HAZARD_RANK[pty] : 0;
+}
+
+/* 초단기예보(getUltraSrtFcst) 조회 — 한 번의 호출로 그 시각 기준 가까운 6시간치가 전부 나온다
+   (초단기실황처럼 매 정시마다 따로 조회하지 않음). 실패해도 예외를 던지지 않고 빈 배열을
+   반환한다(그림자 계산 전용 — 운영 판정에 영향을 주면 안 되므로 조용히 "자료 없음"으로 처리). */
+async function icingFetchUltraSrtFcstHours() {
+  try {
+    const { base_date, base_time } = getNcstBaseTime();
+    const items = await kmaFetch('getUltraSrtFcst', { base_date, base_time });
+    const arr = Array.isArray(items) ? items : [items];
+    const byTime = {};
+    arr.forEach(i => {
+      const key = `${i.fcstDate}${i.fcstTime}`;
+      if (!byTime[key]) byTime[key] = {};
+      byTime[key][i.category] = i.fcstValue;
+      byTime[key].__fcstDate = i.fcstDate;
+      byTime[key].__fcstTime = i.fcstTime;
+    });
+    return Object.values(byTime).map(v => {
+      const y = +v.__fcstDate.slice(0, 4), mo = +v.__fcstDate.slice(4, 6), d = +v.__fcstDate.slice(6, 8);
+      const h = +v.__fcstTime.slice(0, 2);
+      const dt = icingKstMs(y, mo - 1, d, h, 0);
+      const pcpRaw = v.RN1;
+      const pcp = (pcpRaw === undefined || pcpRaw === '강수없음') ? 0
+        : pcpRaw === '1mm 미만' ? 0.5
+        : parseFloat(pcpRaw) || 0;
+      return {
+        dt,
+        T: v.T1H !== undefined ? parseFloat(v.T1H) : null,
+        RH: v.REH !== undefined ? parseFloat(v.REH) : null,
+        pty: parseInt(v.PTY || '0'),
+        pcp,
+        wsd: v.WSD !== undefined ? parseFloat(v.WSD) : null,
+        sky: v.SKY !== undefined ? parseInt(v.SKY) : null,
+        src: '초단기예보',
+      };
+    });
+  } catch (e) {
+    return [];
+  }
+}
+
+/* hours(icingCollectHours 결과)를 복사해, 초단기예보가 있는 가까운 미래 시간대만 그 값으로
+   덮어쓴 "그림자" 시간별 배열을 만든다. 이미 지난 시각(src==='실황')은 건드리지 않는다.
+   강수형태(pty)가 두 예보 간 다르면 결빙에 더 불리한(위험도 높은) 쪽을 채택하고, 강수량(pcp)도
+   그 선택에 맞춰 더 큰 값을 남긴다(덜 위험해 보이게 깎이지 않도록). 기온·습도·풍속·하늘상태는
+   초단기예보 값이 있으면 그대로 우선 적용한다. */
+function icingBuildUltraShadowHours(hours, ultraHours) {
+  const ultraByMs = {};
+  (ultraHours || []).forEach(u => { ultraByMs[u.dt] = u; });
+  const overrides = [];
+  const shadow = hours.map(h => {
+    const u = ultraByMs[h.dt];
+    if (!u || h.src === '실황') return h;
+    const baseRank = ptyHazardRank(h.pty);
+    const ultraRank = ptyHazardRank(u.pty);
+    const useUltraPty = ultraRank >= baseRank;
+    const chosenPty = useUltraPty ? u.pty : h.pty;
+    if (chosenPty !== h.pty) {
+      overrides.push({ dt: h.dt, base_pty: h.pty, ultra_pty: u.pty, chosen_pty: chosenPty });
+    }
+    return {
+      dt: h.dt,
+      T: u.T !== null ? u.T : h.T,
+      RH: u.RH !== null ? u.RH : h.RH,
+      pty: chosenPty,
+      pcp: Math.max(h.pcp || 0, u.pcp || 0),
+      wsd: u.wsd !== null ? u.wsd : h.wsd,
+      sky: u.sky !== null ? u.sky : h.sky,
+      src: '초단기예보(그림자)',
+    };
+  });
+  return { shadow, overrides };
+}
+
 /* ===================== 메인 진입점 ===================== */
 /* "■조치" 문구 — scripts/icing-notify.js의 build1Message()와 같은 결정 트리를 여기 한 곳에만
    둔다(알림 문구와 사이트 화면이 서로 다른 말을 하지 않게). 알림 스크립트는 이 함수를 그대로
@@ -940,9 +1030,40 @@ async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, recent
   // 못하는(이미 지난) 시각은 여기에 없다 — 호출부가 "그 시각 예보 없음"으로 처리한다.
   res.forecast_hourly = (data.hourlyRows || []).map(r => ({
     dt: icingFmtDateTime(icingMsFromLocalDate(r.time)), T: r.tmp, REH: r.reh, PTY: r.pty, PCP: r.pcp,
+    // POP(강수확률)·SNO(신적설)는 judge()에는 전혀 들어가지 않는 참조용 값이다.
+    // POP은 판정 기록에만 저장(화면·알림 미반영), SNO는 강설 알림 문구("눈 n cm 예상")에만 쓴다.
+    POP: r.pop, SNO: r.sno,
   }));
   res.forecast_base_date = data.base_date || null;
   res.forecast_base_time = data.base_time || null;
+
+  // [그림자] 초단기예보 0~6시간 덮어쓰기(기본 off) — 켜져도 res.level/res.types 등 실제 판정
+  // 결과에는 전혀 손대지 않고 res.ultra_shadow에만 별도로 남긴다.
+  if (ULTRA_SRT_FCST_SHADOW_ENABLED) {
+    try {
+      const ultraHours = await icingFetchUltraSrtFcstHours();
+      if (ultraHours.length) {
+        const { shadow, overrides } = icingBuildUltraShadowHours(hours, ultraHours);
+        const shadowRes = icingJudge(shadow, target, aiModels, prevEveningTs, recentGroundTs);
+        res.ultra_shadow = {
+          available: true,
+          window_hours: ultraHours.length,
+          level: shadowRes.level,
+          level_name: shadowRes.level_name,
+          types: shadowRes.types,
+          differs: shadowRes.level !== res.level
+            || JSON.stringify(shadowRes.types) !== JSON.stringify(res.types),
+          pty_overrides: overrides,
+        };
+      } else {
+        res.ultra_shadow = { available: false };
+      }
+    } catch (e) {
+      res.ultra_shadow = { available: false };
+    }
+  } else {
+    res.ultra_shadow = { available: false };
+  }
 
   return res;
 }
@@ -960,5 +1081,7 @@ if (typeof module !== 'undefined' && module.exports) {
     icingAiFeatureRow, icingAiPredictOne, icingAiPredictGroundTemps,
     icingCollectHours, icingFetchObsHour,
     icingRunJudge, icingActionText,
+    ULTRA_SRT_FCST_SHADOW_ENABLED, ptyHazardRank,
+    icingFetchUltraSrtFcstHours, icingBuildUltraShadowHours,
   };
 }
