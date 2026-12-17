@@ -12308,5 +12308,15 @@
   "ai_recent_ground_ts_source": "real",
   "ai_recent_ground_ts_value": 8.5,
   "ai_recent_ground_ts_age_hours": 1.4
+ },
+ {
+  "executed_at": "2026-12-17 08:53",
+  "is_manual": false,
+  "target": "2026-12-17",
+  "level": null,
+  "level_name": "조회 실패",
+  "reason": "목업·옛 예보 응답(base=⚠목업)(재조회 2회 모두 실패)",
+  "sent": false,
+  "alert_kind": null
  }
 ]
