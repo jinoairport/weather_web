@@ -2662,7 +2662,10 @@ async function main() {
     // 판정을 못 해도(res가 없어 그림자 판정 등 참고 계산은 할 수 없지만) 공항 METAR 누적은
     // 끊기면 안 되므로 끝내기 전에 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
     await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-    fail('기상청 자료 조회 실패');
+    // 기상청 쪽 일시적 장애는 GitHub 저장소 소유자에게 실패 메일이 가는 fail()로 끝내지
+    // 않는다 — 판정 기록(조회 실패 사유)과 이상 상황 카카오 알림(하루 1통)으로 이미
+    // 충분히 통지되므로, 실행 자체는 정상 종료(exit 0) 처리한다.
+    console.log('기상청 자료 조회 실패 — 정상 종료(기록·이상 알림 완료)');
     return;
   }
   try {
@@ -2731,7 +2734,10 @@ async function main() {
       // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
       // 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
       await collectLiveObsWithFailureCheck(nowMs, icing, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
-      fail(`기상청 조회 실패 — ${reason}(재조회 ${weatherRetryAttempts}회 실패)`);
+      // 재조회까지 모두 실패해도 일시적 기상청 장애는 fail()(실패 메일)로 끝내지 않는다 —
+      // 판정 기록(재조회 실패 사유)과 이상 상황 카카오 알림(하루 1통)으로 이미 통지했으므로
+      // 실행 자체는 정상 종료(exit 0) 처리한다.
+      console.log(`기상청 조회 실패 — ${reason}(재조회 ${weatherRetryAttempts}회 실패) — 정상 종료(기록·이상 알림 완료)`);
       return;
     }
   }
