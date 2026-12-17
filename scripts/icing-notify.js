@@ -1535,6 +1535,15 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     ai_recent_ground_ts_source: res.ai ? res.ai.recent_ground_ts_source : 'none',
     ai_recent_ground_ts_value: res.ai ? res.ai.recent_ground_ts_value : null,
     ai_recent_ground_ts_age_hours: res.ai ? res.ai.recent_ground_ts_age_hours : null,
+    // [그림자] 초단기예보 0~6시간 덮어쓰기(ULTRA_SRT_FCST_SHADOW_ENABLED) — 꺼져 있으면
+    // res.ultra_shadow.available은 항상 false. 켜져도 판정(level/types)에는 전혀 반영되지
+    // 않는 참고 기록 전용(icing.js 주석 참고). differs는 실제 판정과 그림자 판정이 달라졌는지.
+    ultra_shadow_available: res.ultra_shadow ? res.ultra_shadow.available : false,
+    ultra_shadow_level: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.level : null,
+    ultra_shadow_level_name: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.level_name : null,
+    ultra_shadow_types: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.types : [],
+    ultra_shadow_differs: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.differs : false,
+    ultra_shadow_pty_overrides: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.pty_overrides : [],
     // 기상청 재조회 횟수·최종 성공 여부 — weather_retry_count는 1차 조회가 처음부터 정상이면 0,
     // weather_retry_recovered는 재조회를 한 번이라도 했을 때만 true/false(안 했으면 null)
     weather_retry_count: weatherRetry ? weatherRetry.attempts : 0,

@@ -101,6 +101,55 @@ function check(name, cond, extra) {
   check('3b. forecast_hourly 없음 -> null', n.computeCorePeriodMaxPop(res, icing) === null);
 }
 
+// ===== 3c. res.ultra_shadow가 appendIcingLog의 ultra_shadow_* 필드로 그대로 기록되는지 =====
+// appendIcingLog는 실제 data/icing-log/*.json에 쓰므로, fs.writeFileSync·mkdirSync·readFileSync를
+// 이 프로세스 안에서만 잠깐 가로채 실제 파일을 전혀 건드리지 않고 기록될 내용만 캡처한다.
+{
+  const fs = require('fs');
+  function withCapturedWrite(fn) {
+    const origWrite = fs.writeFileSync, origMkdir = fs.mkdirSync, origRead = fs.readFileSync;
+    let captured = null;
+    fs.mkdirSync = () => {};
+    fs.readFileSync = () => '[]';
+    fs.writeFileSync = (file, content) => { captured = JSON.parse(content); };
+    try { fn(); } finally {
+      fs.writeFileSync = origWrite; fs.mkdirSync = origMkdir; fs.readFileSync = origRead;
+    }
+    return captured;
+  }
+  const baseRes = {
+    target: '2026-12-18', level: 0, level_name: '정상', types: [], downgrade_types: [],
+    base: '2026-12-17 20:00', morning_min_temp: 3, night_min_temp: 5,
+  };
+
+  // 스위치 꺼짐(또는 그림자 계산이 자료 부족으로 실패)일 때의 모양 — available:false
+  {
+    const res = Object.assign({}, baseRes, { ultra_shadow: { available: false } });
+    const log = withCapturedWrite(() => { n.appendIcingLog(res, false, null, false, '2026-12-17 20:21', null, null, icing); });
+    const e = log[log.length - 1];
+    check('3c. ultra_shadow 미가용 -> ultra_shadow_available=false, level/types는 null/[]',
+      e.ultra_shadow_available === false && e.ultra_shadow_level === null && JSON.stringify(e.ultra_shadow_types) === '[]');
+  }
+
+  // 켜져 있고 그림자 판정이 실제 판정과 달라진 경우
+  {
+    const res = Object.assign({}, baseRes, {
+      ultra_shadow: {
+        available: true, window_hours: 6, level: 2, level_name: '주의', types: ['서리'],
+        differs: true, pty_overrides: [{ dt: 123, base_pty: 0, ultra_pty: 3, chosen_pty: 3 }],
+      },
+    });
+    const log = withCapturedWrite(() => { n.appendIcingLog(res, false, null, false, '2026-12-17 20:21', null, null, icing); });
+    const e = log[log.length - 1];
+    check('3d. ultra_shadow 가용 + 실제 판정과 다름 -> 필드 그대로 기록',
+      e.ultra_shadow_available === true && e.ultra_shadow_level === 2 && e.ultra_shadow_level_name === '주의'
+      && JSON.stringify(e.ultra_shadow_types) === JSON.stringify(['서리']) && e.ultra_shadow_differs === true
+      && e.ultra_shadow_pty_overrides.length === 1);
+    // 판정 기록의 실제 level(res.level=0)은 그림자 값(2)과 다르게 그대로 유지되는지(미반영 확인)
+    check('3e. 실제 판정(level=0)은 그림자 값에 영향받지 않음', e.level === 0 && e.level_name === '정상');
+  }
+}
+
 // ===== 4. 기상특보(대설·한파) 알림 — 발표 1회·반복 없음·해제 1회 =====
 {
   check('4a. 유형 필터링: 대설경보 -> 대설', n.diffWeatherWarnings({}, n.pickWeatherWarningsOfInterest([{ wrnTitle: '대설경보', area: '부산서부', tmFc: 't1' }])).length === 1);

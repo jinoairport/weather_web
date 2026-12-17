@@ -886,14 +886,15 @@ async function icingCollectHours(target, forecastHourlyRows, onProgress) {
 }
 
 /* ===================== [그림자] 초단기예보 0~6시간 활용(2026-12-17) =====================
-   기본 off — 꺼져 있으면 icingRunJudge는 기존과 100% 동일하게 동작한다(초단기예보를 아예
-   호출하지 않음). 켜져도 실제 판정·알림에는 전혀 반영되지 않고, icingCollectHours가 만든
-   hours를 그대로 둔 채 "초단기예보로 가까운 6시간을 덮어썼다면 어떻게 달라졌을까"를 별도로
-   한 번 더 계산해 res.ultra_shadow에 기록만 한다(icing_rules.py의 judge() 자체는 입력이
-   같으면 결과도 같으므로 이 켜고 끔은 judge() 쪽엔 손댈 필요가 없다 — Python 포팅 대상 아님).
-   스위치를 켜 실제 판정에 반영하려면(= icingCollectHours의 반환값 자체를 덮어쓰려면) 별도
-   승인 후 진행. */
-const ULTRA_SRT_FCST_SHADOW_ENABLED = false;
+   2026-12-17 그림자 운영 전환(true) — 꺼도 icingRunJudge는 기존과 100% 동일하게 동작하지만
+   (초단기예보를 아예 호출하지 않음), 켜진 지금도 실제 판정·알림에는 전혀 반영되지 않는다.
+   icingCollectHours가 만든 hours를 그대로 둔 채 "초단기예보로 가까운 6시간을 덮어썼다면
+   어떻게 달라졌을까"를 별도로 한 번 더 계산해 res.ultra_shadow에 기록만 한다(scripts/
+   icing-notify.js의 appendIcingLog가 ultra_shadow_* 필드로 판정 기록에 남긴다 —
+   icing_rules.py의 judge() 자체는 입력이 같으면 결과도 같으므로 이 켜고 끔은 judge() 쪽엔
+   손댈 필요가 없다 — Python 포팅 대상 아님). 스위치를 꺼서 되돌리거나, 그림자 기록을 보고
+   실제 판정에 반영하려면(= icingCollectHours의 반환값 자체를 덮어쓰려면) 별도 승인 후 진행. */
+const ULTRA_SRT_FCST_SHADOW_ENABLED = true;
 
 /* 강수형태(PTY) 결빙 위험도 순위 — 두 예보의 PTY가 다를 때 "결빙에 불리한 쪽"을 고르는 기준.
    0=없음(0) < 1·4·5(비·소나기·빗방울, 1) < 2·6(비/눈 섞임, 2) < 3·7(눈·눈날림, 3) */

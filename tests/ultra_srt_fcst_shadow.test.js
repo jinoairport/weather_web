@@ -1,7 +1,8 @@
-/* [그림자] 초단기예보 0~6시간 활용(2026-12-17) 경계 시험.
+/* [그림자] 초단기예보 0~6시간 활용(2026-12-17 그림자 운영 전환) 경계 시험.
    icingBuildUltraShadowHours/ptyHazardRank는 순수 함수라 네트워크·파일 접근이 전혀 없다.
-   icingRunJudge 안의 스위치(ULTRA_SRT_FCST_SHADOW_ENABLED) 기본값이 false인지도 확인한다 —
-   꺼져 있으면 운영 판정·알림에는 이 기능이 전혀 관여하지 않는다(회귀 없음 보증). */
+   ULTRA_SRT_FCST_SHADOW_ENABLED가 켜져 있어도 res.ultra_shadow 기록 전용이고 judge()
+   호출(level/types) 자체에는 손대지 않으므로, 이 플래그 값과 무관하게 아래 순수 함수
+   시험들은 항상 같은 결과를 내야 한다(회귀 없음 보증). */
 const icing = require('../js/icing.js');
 
 let pass = 0, fail = 0;
@@ -10,7 +11,8 @@ function check(name, cond, extra) {
   else { fail++; console.log(`FAIL: ${name}${extra ? ' -> ' + extra : ''}`); }
 }
 
-check('0. 기본 스위치는 off(운영 판정·알림 무관)', icing.ULTRA_SRT_FCST_SHADOW_ENABLED === false);
+check('0. 그림자 운영 스위치는 켜짐(2026-12-17, 판정·알림엔 여전히 미반영 — icingRunJudge의 res.ultra_shadow 기록 전용)',
+  icing.ULTRA_SRT_FCST_SHADOW_ENABLED === true);
 
 // 1. PTY 위험도 순위: 없음 < 비류 < 비/눈 섞임 < 눈류
 check('1a. 없음(0) < 비(1)', icing.ptyHazardRank(0) < icing.ptyHazardRank(1));
