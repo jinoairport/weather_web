@@ -155,6 +155,7 @@ jobs:
           [ -d data/obs-cache ] && ADD_PATHS="$ADD_PATHS data/obs-cache/"
           [ -f data/key-expiry-state.json ] && ADD_PATHS="$ADD_PATHS data/key-expiry-state.json"
           [ -f data/report/hit_summary.json ] && ADD_PATHS="$ADD_PATHS data/report/hit_summary.json"
+          [ -f data/weather-warning-state.json ] && ADD_PATHS="$ADD_PATHS data/weather-warning-state.json"
           # 이월 이상 알림 파일은 "발송 성공으로 삭제"되는 경우도 커밋 대상이어야 하므로
           # (이미 git이 추적 중이거나 지금 존재하면) 넣고, 아래에서 add -A로 삭제까지 반영한다.
           if [ -f data/pending-anomaly-alerts.json ] || git ls-files --error-unmatch data/pending-anomaly-alerts.json >/dev/null 2>&1; then
