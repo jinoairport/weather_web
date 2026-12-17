@@ -57,15 +57,15 @@ const baseRes = {
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
 }
 
-// 3. 재조회 4회(확장된 전체 단계) 모두 실패
+// 3. 재조회 3회(확장된 전체 단계: 90초·3분·5분) 모두 실패
 {
   const log = withCapturedWrite(() => {
     n.appendIcingLog(baseRes, false, null, false, '2026-12-17 20:21', null, null, null, undefined,
-      { attempts: 4, recovered: false });
+      { attempts: 3, recovered: false });
   });
   const e = log[log.length - 1];
-  check('3. 재조회 4회 모두 실패 -> count=4, recovered=false',
-    e.weather_retry_count === 4 && e.weather_retry_recovered === false,
+  check('3. 재조회 3회 모두 실패 -> count=3, recovered=false',
+    e.weather_retry_count === 3 && e.weather_retry_recovered === false,
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
 }
 
@@ -79,6 +79,59 @@ const baseRes = {
   check('4. 예산 부족으로 2회만 시도 후 포기 -> count=2(4로 과대 기록 안 됨), recovered=false',
     e.weather_retry_count === 2 && e.weather_retry_recovered === false,
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
+}
+
+// 5. 시간 예산 시뮬레이션: WEATHER_RETRY_DELAYS_MS(90초·3분·5분) 3단계가 RUN_BUDGET_MS(15분)
+//    안에서 최악의 경우(초기 소모 60초, 매 재조회 호출 30초 worst-case)에도 전부 시도되는지,
+//    그리고 전체 경과 시간이 워크플로 job timeout(20분)보다 충분히 여유 있게 끝나는지 확인.
+//    (WEATHER_RETRY_DELAYS_MS·RUN_BUDGET_MS 자체는 모듈에서 export하지 않으므로, 실제 운영
+//    값과 다시 벌어지지 않도록 여기서 같은 상수를 그대로 재선언해 둔다 — 값이 바뀌면 이 시험도
+//    같이 고쳐야 한다는 뜻으로 일부러 중복시켰다.)
+{
+  const RUN_BUDGET_MS = n.RUN_BUDGET_MS; // 실제 export된 값 사용(15분)
+  const WEATHER_RETRY_DELAYS_MS = [90 * 1000, 180 * 1000, 300 * 1000]; // scripts/icing-notify.js와 동일해야 함
+  const WEATHER_CALL_CAP_MS = 30 * 1000;
+  const JOB_TIMEOUT_MS = 20 * 60 * 1000; // dist/.github/workflows/icing-notify.yml timeout-minutes
+
+  function simulate(initialMs, callCostMs) {
+    let remaining = RUN_BUDGET_MS - initialMs;
+    let attempts = 0;
+    let elapsedMs = initialMs;
+    for (const d of WEATHER_RETRY_DELAYS_MS) {
+      if (remaining < d + WEATHER_CALL_CAP_MS) break;
+      attempts++;
+      remaining -= (d + callCostMs);
+      elapsedMs += (d + callCostMs);
+    }
+    return { attempts, elapsedMs };
+  }
+
+  const worst = simulate(60 * 1000, WEATHER_CALL_CAP_MS); // 초기 소모 60초 + 매 호출 CAP 전체 소모 가정
+  check('5a. 최악의 경우에도 3단계(90초·3분·5분) 전부 시도됨',
+    worst.attempts === WEATHER_RETRY_DELAYS_MS.length,
+    `attempts=${worst.attempts}/${WEATHER_RETRY_DELAYS_MS.length}`);
+  check('5b. 4회 전부 실패(3번 재조회+최초 1회) 최악 시나리오도 job timeout(20분)보다 충분히 여유 있게 끝남',
+    worst.elapsedMs < JOB_TIMEOUT_MS - 5 * 60 * 1000, // 뒤 단계(hit_summary·커밋)용으로 최소 5분 여유
+    `elapsed=${(worst.elapsedMs / 60000).toFixed(1)}분, timeout=${JOB_TIMEOUT_MS / 60000}분`);
+
+  // 10분 단계를 넣었을 경우 현재 예산으로는 발동하지 않는다는 점도 회귀로 고정해 둔다
+  // (나중에 RUN_BUDGET_MS를 올리지 않고 실수로 10분 단계만 추가하는 것을 막기 위한 안전장치).
+  const with10min = simulate(20 * 1000, 10 * 1000 /* 평균적인, 관대한 호출 비용 */);
+  const with10minDelays = [...WEATHER_RETRY_DELAYS_MS, 600 * 1000];
+  function simulateWithDelays(delays, initialMs, callCostMs) {
+    let remaining = RUN_BUDGET_MS - initialMs;
+    let attempts = 0;
+    for (const d of delays) {
+      if (remaining < d + WEATHER_CALL_CAP_MS) break;
+      attempts++;
+      remaining -= (d + callCostMs);
+    }
+    return attempts;
+  }
+  const attemptsIf10minAdded = simulateWithDelays(with10minDelays, 20 * 1000, 10 * 1000);
+  check('5c. (회귀 안전장치) 현재 RUN_BUDGET_MS(15분)에서는 10분 단계를 추가해도 실제로 발동 안 함 — 그래서 뺐음',
+    attemptsIf10minAdded === 3,
+    `attemptsIf10minAdded=${attemptsIf10minAdded}(4면 10분 단계가 발동한 것이므로 이 가정이 깨진 것)`);
 }
 
 console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
