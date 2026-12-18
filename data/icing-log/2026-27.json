@@ -17041,5 +17041,12 @@
   "reason": "기상청 조회 실패(재조회 3회 실패)",
   "sent": false,
   "alert_kind": null
+ },
+ {
+  "executed_at": "2026-12-19 00:50",
+  "anomaly": true,
+  "anomaly_category": "기상청 조회 실패",
+  "reason": "00:24 기상청 조회 실패 — 알림 지연 발송",
+  "sent": true
  }
 ]
