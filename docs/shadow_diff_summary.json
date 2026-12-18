@@ -1,0 +1,14 @@
+{
+  "generated_at_note": "data/icing-log 전수 스캔(읽기 전용) 결과",
+  "total_log_entries": 343,
+  "ai_applied": {
+    "count": 0,
+    "dates": 0,
+    "by_date": {}
+  },
+  "ultra_shadow_differs": {
+    "count": 0,
+    "dates": 0,
+    "by_date": {}
+  }
+}
