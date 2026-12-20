@@ -21707,5 +21707,15 @@
   "ultra_shadow_pty_overrides": [],
   "weather_retry_count": 0,
   "weather_retry_recovered": null
+ },
+ {
+  "executed_at": "2026-12-20 14:23",
+  "is_manual": false,
+  "target": "2026-12-21",
+  "level": null,
+  "level_name": "조회 실패",
+  "reason": "기상청 조회 실패(재조회 3회 실패)",
+  "sent": false,
+  "alert_kind": null
  }
 ]
