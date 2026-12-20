@@ -46,11 +46,11 @@
     "rate_denominator": 0
    },
    "ai_only": {
-    "alert": 0,
+    "alert": 1,
     "hit": 0,
     "fa": 0,
     "unknown": 0,
-    "missing": 0,
+    "missing": 1,
     "hit_rate": null,
     "false_alarm_rate": null,
     "rate_denominator": 0
