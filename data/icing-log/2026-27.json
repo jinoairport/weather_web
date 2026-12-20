@@ -23254,5 +23254,109 @@
   ],
   "weather_retry_count": 0,
   "weather_retry_recovered": null
+ },
+ {
+  "executed_at": "2026-12-21 00:23",
+  "is_manual": false,
+  "target": "2026-12-21",
+  "level": 2,
+  "level_name": "주의",
+  "types": [
+   "증발냉각"
+  ],
+  "downgrade_types": [],
+  "caution_reason": "evap_cooling",
+  "forecast_base": "12/20 20:00 발표",
+  "morning_min_temp": 1,
+  "night_min_temp": 1,
+  "last_rain_time": "12/21 05시",
+  "last_rain_ms": 1797829200000,
+  "forecast_pop_max": 60,
+  "freeze_start_time": null,
+  "freeze_start_ms": null,
+  "precip_start_time": null,
+  "precip_start_ms": null,
+  "freeze_avg_wind": null,
+  "alert_kind": null,
+  "sent": false,
+  "me_sent": null,
+  "friends_sent": null,
+  "live_metar_t": 3,
+  "live_ground_ts": 4.6,
+  "live_ground_obs_time": "2026-12-20 22:00",
+  "grid9576": {
+   "level": 2,
+   "level_name": "주의",
+   "types": [
+    "증발냉각"
+   ],
+   "morning_min_temp": 1,
+   "last_rain_time": "12/21 05시",
+   "mismatch": false,
+   "diff_summary": {
+    "compared_hours": 16,
+    "max_temp_diff": 1,
+    "avg_temp_diff": 0.1,
+    "rain_hour_diff_count": 0
+   }
+  },
+  "shadow_metar": {
+   "level": 2,
+   "level_name": "주의",
+   "types": [
+    "증발냉각"
+   ],
+   "morning_min_temp": 1,
+   "last_rain_time": "12/21 05시",
+   "mismatch": false
+  },
+  "ai_model_version_v1": "ground_temp_v1",
+  "ai_model_version_v2": "ground_temp_v2",
+  "ai_theta": 0.5,
+  "ai_k_hours": 3,
+  "ai_available": true,
+  "ai_applied": false,
+  "ai_corrected_types": [],
+  "ai_min_pred_temp": 3.2,
+  "ai_min_pred_time": "12/21 07시",
+  "ai_actual_ground_temp_min": null,
+  "ai_recent_ground_ts_source": "real",
+  "ai_recent_ground_ts_value": 4.6,
+  "ai_recent_ground_ts_age_hours": 2.4,
+  "ultra_shadow_available": true,
+  "ultra_shadow_level": 2,
+  "ultra_shadow_level_name": "주의",
+  "ultra_shadow_types": [
+   "증발냉각"
+  ],
+  "ultra_shadow_differs": false,
+  "ultra_shadow_pty_overrides": [
+   {
+    "dt": 1797814800000,
+    "base_pty": 1,
+    "ultra_pty": 2,
+    "chosen_pty": 2
+   },
+   {
+    "dt": 1797818400000,
+    "base_pty": 1,
+    "ultra_pty": 2,
+    "chosen_pty": 2
+   },
+   {
+    "dt": 1797822000000,
+    "base_pty": 1,
+    "ultra_pty": 2,
+    "chosen_pty": 2
+   },
+   {
+    "dt": 1797825600000,
+    "base_pty": 1,
+    "ultra_pty": 2,
+    "chosen_pty": 2
+   }
+  ],
+  "weather_retry_count": 0,
+  "weather_retry_recovered": null
  }
 ]
