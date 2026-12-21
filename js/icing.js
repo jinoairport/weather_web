@@ -616,7 +616,7 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     model_version_v1: null, model_version_v2: null,
     min_pred_temp: null, min_pred_time: null,
     hours_below_theta_morning: 0, hours_below_theta_night: 0, hours_below_theta_evening: 0,
-    corrected_types: [],
+    corrected_types: [], corrected_detail: {},
     recent_ground_ts_source: (recentGroundTs && recentGroundTs.source) || "none",
     recent_ground_ts_value: (recentGroundTs && recentGroundTs.value !== undefined) ? recentGroundTs.value : null,
     recent_ground_ts_age_hours: (recentGroundTs && recentGroundTs.ageHours !== undefined) ? recentGroundTs.ageHours : null,
@@ -650,7 +650,10 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     const [gateMorning, cntMorning] = icingAiGate(aiPreds, d0, d0 + 9 * H, theta, k);
     const [gateNight, cntNight] = icingAiGate(aiPreds, d0 - 6 * H, d0 + 10 * H, theta, k);
     const kEve = Math.min(k, 3);
-    const [gateEvening, cntEvening] = icingAiGate(aiPreds, d0 - 4 * H, d0, theta, kEve);
+    // 저녁결빙(⑧)은 AI 보정 대상에서 제외(2026-12-21) — AI 검증은 새벽(00~08시, v1)
+    // 기준만 했고 저녁 20~24시는 v2 예측이라 미검증. hours_below_theta_evening은
+    // 기록·그림자 관찰용으로만 남겨둔다(판정에는 더 이상 쓰이지 않음).
+    const [, cntEvening] = icingAiGate(aiPreds, d0 - 4 * H, d0, theta, kEve);
     ai.hours_below_theta_morning = cntMorning;
     ai.hours_below_theta_night = cntNight;
     ai.hours_below_theta_evening = cntEvening;
@@ -670,15 +673,31 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     const wsAiHours = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H && aiPreds[t] <= c.WS_freeze_temp);
     const WARM_SURFACE_ai = !(A || A_ai) && eveRain.length >= c.A_min_rain_hours && lastHourOk
       && wsAiHours.length > 0;
-    const EVENING_ai = eveRain1220.length >= c.EVE_min_rain_hours && gateEvening;
 
     const aiHits = [
       ['결빙형', A_ai && !A], ['강수형', DS_ai && !DS], ['증발냉각', C3_ai && !C3],
       ['서리', FROST_ai && !FROST], ['재결빙', REFREEZE_ai && !REFREEZE],
       ['물고임', PUDDLE_ai && !PUDDLE], ['노면영하', WARM_SURFACE_ai && !WARM_SURFACE],
-      ['저녁결빙', EVENING_ai && !EVENING],
+      // 저녁결빙(⑧)은 AI 보정 대상 제외 — 위 주석 참고
     ];
     ai.corrected_types = aiHits.filter(([, hit]) => hit).map(([name]) => name);
+    // 화면에 "왜 해당인지"(AI 예측 지면온도 θ℃ 이하 n시간, 기준 k시간) 보여주기 위한
+    // 유형별 실제 시간 수·기준 — 유형마다 쓰는 게이트가 달라(결빙형 등은 새벽 gateMorning,
+    // 강수형은 전날 18시~09시 gateNight, 서리·노면영하는 각자의 시간 목록) 판정에 쓴 바로
+    // 그 수치를 그대로 노출한다(판정 로직 자체는 바뀌지 않음, 표시 전용).
+    const aiHoursByType = {
+      결빙형: cntMorning, 강수형: cntNight, 증발냉각: cntMorning,
+      서리: frostAiHours.length, 재결빙: cntMorning, 물고임: cntMorning,
+      노면영하: wsAiHours.length,
+    };
+    const aiThresholdByType = {
+      결빙형: k, 강수형: k, 증발냉각: k, 서리: k, 재결빙: k, 물고임: k,
+      노면영하: 1, // WARM_SURFACE_ai는 "1시간이라도 있으면" 조건(k와 무관)
+    };
+    ai.corrected_detail = {};
+    ai.corrected_types.forEach(name => {
+      ai.corrected_detail[name] = { hours: aiHoursByType[name], threshold: aiThresholdByType[name] };
+    });
     if (c.AI_RULE_ENABLED && ai.corrected_types.length && (level === 0 || level === 1)) {
       level = 2;
       ai.applied = true;
