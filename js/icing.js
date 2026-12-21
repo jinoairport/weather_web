@@ -995,6 +995,44 @@ function icingBuildUltraShadowHours(hours, ultraHours) {
   return { shadow, overrides };
 }
 
+/* ===================== [그림자] 지난 시간 METAR 실측 대체 판정(2026-12-21) =====================
+   기본 켜짐(그림자만, 실제 판정·발송 미반영) — 12/20~21 헛경보 점검 중 나온 요청: 판정 대상
+   시간 중 이미 지난 시간을 공항 METAR 실측(기온·이슬점에서 환산한 습도·강수형태)으로 바꿔
+   판정하면 결과가 달라지는지 별도로 기록해 본다. icingCollectHours가 이미 "지난 시각은
+   초단기실황으로 덮어씀"을 하고 있지만, 그 실황은 공항이 아닌 격자 기준값이라 공항 METAR와
+   다를 수 있다 — 이 그림자는 그 차이를 METAR 기준으로 한 번 더 확인하는 용도.
+   metarPastHours: scripts/icing-notify.js가 live_obs.json에서 모아 넘기는 {dt, T, RH, pty, sky}
+   배열(Td는 이미 RH로 환산된 값을 넘겨받으므로 여기서는 그대로 쓴다) — Node 전용 입력이라
+   icingRunJudge의 opts.metarPastHours로만 들어오고, 브라우저(icing.html)는 넘기지 않으므로
+   사이트 화면 동작에는 전혀 영향 없다. icing_rules.py(backtest)는 애초에 METAR 원본으로
+   돌리므로 이 그림자가 필요 없어 포팅 대상이 아니다(ultra_shadow와 같은 이유). */
+const METAR_PAST_HOURS_SHADOW_ENABLED = true;
+
+function icingBuildMetarPastShadowHours(hours, metarPastHours, nowMs) {
+  const metarByMs = {};
+  (metarPastHours || []).forEach(m => { metarByMs[m.dt] = m; });
+  const overrides = [];
+  const shadow = hours.map(h => {
+    if (h.dt >= nowMs) return h; // 미래 시각은 METAR가 없으므로 그대로 둔다
+    const m = metarByMs[h.dt];
+    if (!m || m.T === null || m.T === undefined) return h;
+    if (m.T !== h.T || m.pty !== h.pty) {
+      overrides.push({ dt: h.dt, base_T: h.T, metar_T: m.T, base_pty: h.pty, metar_pty: m.pty });
+    }
+    return {
+      dt: h.dt,
+      T: m.T,
+      RH: m.RH !== null && m.RH !== undefined ? m.RH : h.RH,
+      pty: m.pty !== null && m.pty !== undefined ? m.pty : h.pty,
+      pcp: h.pcp, // METAR는 강수량(mm)을 주지 않으므로 기존 값 유지(강수형태만 METAR 반영)
+      wsd: h.wsd,
+      sky: m.sky !== null && m.sky !== undefined ? m.sky : h.sky,
+      src: 'METAR(그림자)',
+    };
+  });
+  return { shadow, overrides };
+}
+
 /* ===================== 메인 진입점 ===================== */
 /* "■조치" 문구 — scripts/icing-notify.js의 build1Message()와 같은 결정 트리를 여기 한 곳에만
    둔다(알림 문구와 사이트 화면이 서로 다른 말을 하지 않게). 알림 스크립트는 이 함수를 그대로
@@ -1085,6 +1123,29 @@ async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, recent
     res.ultra_shadow = { available: false };
   }
 
+  // [그림자] 지난 시간 METAR 실측 대체 판정(기본 켜짐) — opts.metarPastHours가 있을 때만
+  // 계산한다(Node 전용 입력, 브라우저 호출은 그냥 넘어가 available:false로 남음).
+  if (METAR_PAST_HOURS_SHADOW_ENABLED && opts && Array.isArray(opts.metarPastHours) && opts.metarPastHours.length) {
+    try {
+      const { shadow, overrides } = icingBuildMetarPastShadowHours(hours, opts.metarPastHours, nowMs);
+      const shadowRes = icingJudge(shadow, target, aiModels, prevEveningTs, recentGroundTs);
+      res.metar_shadow = {
+        available: true,
+        hours_overridden: overrides.length,
+        level: shadowRes.level,
+        level_name: shadowRes.level_name,
+        types: shadowRes.types,
+        differs: shadowRes.level !== res.level
+          || JSON.stringify(shadowRes.types) !== JSON.stringify(res.types),
+        overrides,
+      };
+    } catch (e) {
+      res.metar_shadow = { available: false };
+    }
+  } else {
+    res.metar_shadow = { available: false };
+  }
+
   return res;
 }
 
@@ -1103,5 +1164,6 @@ if (typeof module !== 'undefined' && module.exports) {
     icingRunJudge, icingActionText,
     ULTRA_SRT_FCST_SHADOW_ENABLED, ptyHazardRank,
     icingFetchUltraSrtFcstHours, icingBuildUltraShadowHours,
+    METAR_PAST_HOURS_SHADOW_ENABLED, icingBuildMetarPastShadowHours,
   };
 }
