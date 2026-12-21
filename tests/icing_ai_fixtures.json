@@ -752,6 +752,7 @@
     "hours_below_theta_night": 15,
     "hours_below_theta_evening": 4,
     "corrected_types": [],
+    "corrected_detail": {},
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null
@@ -1513,6 +1514,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 4,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null
@@ -2274,6 +2281,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 9,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null
@@ -3035,6 +3048,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 9,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null
@@ -3796,9 +3815,8 @@
     "hours_below_theta_morning": 9,
     "hours_below_theta_night": 14,
     "hours_below_theta_evening": 3,
-    "corrected_types": [
-     "저녁결빙"
-    ],
+    "corrected_types": [],
+    "corrected_detail": {},
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null
@@ -4568,6 +4586,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 4,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "real",
     "recent_ground_ts_value": -6.0,
     "recent_ground_ts_age_hours": 1.0
@@ -5335,6 +5359,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 4,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "fallback",
     "recent_ground_ts_value": -6.0,
     "recent_ground_ts_age_hours": 5.0
@@ -6102,6 +6132,12 @@
     "corrected_types": [
      "서리"
     ],
+    "corrected_detail": {
+     "서리": {
+      "hours": 4,
+      "threshold": 3
+     }
+    },
     "recent_ground_ts_source": "none",
     "recent_ground_ts_value": null,
     "recent_ground_ts_age_hours": null

@@ -181,6 +181,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .mark{font-weight:800}
 .mark.y{color:var(--c)} .mark.n{color:#5b6b78} .mark.neutral{color:var(--sub)}
 .check li small{display:block;color:var(--sub);margin-top:2px;font-family:var(--mono);font-size:14px}
+.check li.ai-condition{color:#06b6d4;font-family:var(--mono);font-size:13px}
 .bar{height:5px;border-radius:3px;background:var(--panel2);margin-top:4px;position:relative;overflow:hidden}
 .bar-fill{height:100%;border-radius:3px}
 .bar-fill.y{background:var(--c)} .bar-fill.n{background:#4a5866} .bar-fill.neutral{background:#4a5866}
@@ -377,7 +378,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 <script src="js/config.js"></script>
 <script src="js/data.js?v=20261218a"></script>
 <script src="js/api.js?v=20261217a"></script>
-<script src="js/icing.js?v=20261217b"></script>
+<script src="js/icing.js?v=20261221a"></script>
 <script>
 const LV_COLOR = ["var(--lv0)","var(--lv1)","var(--lv2)","var(--lv3)"];
 /* 코드/이름/한 줄 설명 — 짧은 카드 설명이라 전문용어를 풀어쓰지 않고 쉬운 말로 바로 쓴다.
@@ -520,18 +521,26 @@ function isCheckNear(ck){
 
 /* 해당(met) 케이스 카드 1개 — 코드(EN)·국문 전문 명칭·쉬운 설명 3줄 구조.
    aiCorrectedTypes(j.ai.corrected_types)에 이 유형이 들어있으면 "AI 보정" 배지를 추가로 단다
-   (AI_RULE_ENABLED가 꺼져 있으면 아직 시험 운영이라는 말을 배지 옆에 덧붙인다). */
-function checkCardHtml(ck, levelColor, aiCorrectedTypes){
+   (AI_RULE_ENABLED가 꺼져 있으면 아직 시험 운영이라는 말을 배지 옆에 덧붙인다).
+   aiInfo(j.ai)가 있고 이 유형이 AI 보정으로 해당된 경우, icingJudge()가 계산해 둔
+   ai.corrected_detail[type]={hours, threshold}로 "AI 예측 지면온도 θ℃ 이하 n시간(기준 k시간)"
+   줄을 기온 기준 조건(✗) 바로 아래에 덧붙인다 — 기온만 보면 미해당인데 왜 해당인지 보여주는
+   표시 전용 줄(판정 로직에는 영향 없음). */
+function checkCardHtml(ck, levelColor, aiCorrectedTypes, aiInfo){
   const meta = ICE_META[ck.type] || { code:"", en:"", name:ck.type, desc:"" };
   const items = ck.items.map(it => itemLineHtml(ck, it)).join("");
   const aiHit = Array.isArray(aiCorrectedTypes) && aiCorrectedTypes.includes(ck.type);
   const trial = !ICING_CONFIG.AI_RULE_ENABLED;
   const aiBadge = aiHit ? `<span class="badge ${trial?'trial':'y'}">AI 보정${trial?'(시험 운영)':''}</span>` : "";
+  const detail = aiHit && aiInfo && aiInfo.corrected_detail ? aiInfo.corrected_detail[ck.type] : null;
+  const aiConditionLine = detail
+    ? `<li class="ai-condition">AI 예측 지면온도 ${aiInfo.theta}℃ 이하 ${detail.hours}시간(기준 ${detail.threshold}시간)</li>`
+    : "";
   return `<div class="check met" style="--c:${levelColor}">
     <div class="row1"><span class="idline">${meta.code} <span class="en">${meta.en}</span></span><span class="badge y">해당</span>${aiBadge}</div>
     <h3>${meta.name}</h3>
     <div class="desc">${meta.desc}</div>
-    <ul>${items}</ul>
+    <ul>${items}${aiConditionLine}</ul>
   </div>`;
 }
 
@@ -810,7 +819,7 @@ function icingAddDaysToTarget(baseMs, days){
   return { y: p.y, mo: p.mo, d: p.d };
 }
 
-async function computeDayStrip(){
+async function computeDayStrip(aiModels, liveObsForAi){
   const todayP = icingKstDateParts(icingKstNowMs());
   const todayMs = icingKstMs(todayP.y, todayP.mo, todayP.d, 0, 0);
   const data = await fetchWeatherData("normal");
@@ -819,7 +828,11 @@ async function computeDayStrip(){
     const t = icingAddDaysToTarget(todayMs, off);
     // eslint-disable-next-line no-await-in-loop
     const hours = await icingCollectHours(t, data.hourlyRows || []);
-    const res = icingJudge(hours, t);
+    // 본문(load())과 같은 AI 입력(aiModels·전날 18시 실측)으로 판정해야 탭 배지와 본문 단계가
+    // 어긋나지 않는다(2026-12-21 수정 전에는 AI 입력 없이 호출해 본문만 AI 보정으로 올라간
+    // 경우 탭이 더 낮은 단계로 보이는 불일치가 있었다).
+    const prevEveningGroundTs = findPrevEveningGroundTsFromLiveObs(liveObsForAi, icingTargetIso(t));
+    const res = icingJudge(hours, t, aiModels, prevEveningGroundTs);
     out.push({ offset: off, target: res.target, level: res.level, level_name: res.level_name, is_real: !!data.isReal });
   }
   return out;
@@ -958,7 +971,7 @@ async function load(t){
     // 비어 있다가, 위에서 이미 시작해둔 요청이 끝나는 대로 아래에서 그 줄만 채운다.
     render(j, null, null, null, false, null); pressButtons();
     maybeScrollToGraph(j);
-    computeDayStrip().then(renderDayStrip).catch(() => {
+    computeDayStrip(aiModels, liveObsForAi).then(renderDayStrip).catch(() => {
       const el = document.getElementById("day-strip");
       if (el) el.innerHTML = "";
     });
@@ -1434,7 +1447,7 @@ function render(j, log, liveObs, checkinRecords, checkinFailed, forecastHourly){
     const met = j.checks.filter(ck=>ck.met);
     const aiOnlyMet = aiRuleOn ? j.checks.filter(ck=>ck.met===false && aiCorrectedTypes.includes(ck.type)) : [];
     const unmet = j.checks.filter(ck=>!ck.met && !(aiRuleOn && aiCorrectedTypes.includes(ck.type)));
-    const metCards = met.concat(aiOnlyMet).map(ck=>checkCardHtml(ck, c, aiCorrectedTypes)).join("");
+    const metCards = met.concat(aiOnlyMet).map(ck=>checkCardHtml(ck, c, aiCorrectedTypes, j.ai)).join("");
     const nearCases = unmet.filter(isCheckNear);
     const unmetCases = unmet.map(ck=>unmetCaseHtml(ck, aiCorrectedTypes)).join("");
     const unmetHtml = unmet.length ? `<details class="unmet-wrap"><summary>유형별 판정 보기 (${unmet.length}개 유형 해당 없음)</summary>${unmetCases}</details>` : "";

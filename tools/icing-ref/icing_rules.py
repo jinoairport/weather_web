@@ -543,7 +543,7 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         "model_version_v1": None, "model_version_v2": None,
         "min_pred_temp": None, "min_pred_time": None,
         "hours_below_theta_morning": 0, "hours_below_theta_night": 0, "hours_below_theta_evening": 0,
-        "corrected_types": [],
+        "corrected_types": [], "corrected_detail": {},
         "recent_ground_ts_source": (recent_ground_ts or {}).get("source", "none"),
         "recent_ground_ts_value": (recent_ground_ts or {}).get("value"),
         "recent_ground_ts_age_hours": (recent_ground_ts or {}).get("age_hours"),
@@ -573,7 +573,10 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         gate_morning, cnt_morning, _ = ai_gate(ai_preds, d0, d0 + 9 * H, theta, k)          # 00~08시
         gate_night, cnt_night, _ = ai_gate(ai_preds, d0 - 6 * H, d0 + 10 * H, theta, k)      # 전날 18시~09시
         k_eve = min(k, 3)  # 저녁 결빙 감시 구간(20~24시)은 4시간뿐이라 k를 그대로 쓰면 항상 미충족일 수 있음
-        gate_evening, cnt_evening, _ = ai_gate(ai_preds, d0 - 4 * H, d0, theta, k_eve)
+        # 저녁결빙(⑧)은 AI 보정 대상에서 제외(2026-12-21) — AI 검증은 새벽(00~08시, v1)
+        # 기준만 했고 저녁 20~24시는 v2 예측이라 미검증. hours_below_theta_evening은
+        # 기록·그림자 관찰용으로만 남겨둔다(판정에는 더 이상 쓰이지 않음).
+        _, cnt_evening, _ = ai_gate(ai_preds, d0 - 4 * H, d0, theta, k_eve)
         ai["hours_below_theta_morning"] = cnt_morning
         ai["hours_below_theta_night"] = cnt_night
         ai["hours_below_theta_evening"] = cnt_evening
@@ -593,15 +596,31 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         ws_ai_hours = [t for t in ai_preds if d0 <= t < d0 + 9 * H and ai_preds[t] <= c["WS_freeze_temp"]]
         WARM_SURFACE_ai = (not (A or A_ai) and len(eve_rain) >= c["A_min_rain_hours"] and last_hour_ok
                             and len(ws_ai_hours) > 0)
-        EVENING_ai = len(eve_rain_1220) >= c["EVE_min_rain_hours"] and gate_evening
 
         ai_hits = [
             ("결빙형", A_ai and not A), ("강수형", DS_ai and not DS), ("증발냉각", C3_ai and not C3),
             ("서리", FROST_ai and not FROST), ("재결빙", REFREEZE_ai and not REFREEZE),
             ("물고임", PUDDLE_ai and not PUDDLE), ("노면영하", WARM_SURFACE_ai and not WARM_SURFACE),
-            ("저녁결빙", EVENING_ai and not EVENING),
+            # 저녁결빙(⑧)은 AI 보정 대상 제외 — 위 주석 참고
         ]
         ai["corrected_types"] = [name for name, hit in ai_hits if hit]
+        # 화면에 "왜 해당인지"(AI 예측 지면온도 θ℃ 이하 n시간, 기준 k시간) 보여주기 위한
+        # 유형별 실제 시간 수·기준 — 유형마다 쓰는 게이트가 달라(결빙형 등은 새벽 gate_morning,
+        # 강수형은 전날 18시~09시 gate_night, 서리·노면영하는 각자의 시간 목록) 판정에 쓴 바로
+        # 그 수치를 그대로 노출한다(판정 로직 자체는 바뀌지 않음, 표시 전용).
+        ai_hours_by_type = {
+            "결빙형": cnt_morning, "강수형": cnt_night, "증발냉각": cnt_morning,
+            "서리": len(frost_ai_hours), "재결빙": cnt_morning, "물고임": cnt_morning,
+            "노면영하": len(ws_ai_hours),
+        }
+        ai_threshold_by_type = {
+            "결빙형": k, "강수형": k, "증발냉각": k, "서리": k, "재결빙": k, "물고임": k,
+            "노면영하": 1,  # WARM_SURFACE_ai는 "1시간이라도 있으면" 조건(k와 무관)
+        }
+        ai["corrected_detail"] = {
+            name: {"hours": ai_hours_by_type[name], "threshold": ai_threshold_by_type[name]}
+            for name in ai["corrected_types"]
+        }
         if c["AI_RULE_ENABLED"] and ai["corrected_types"] and level in (0, 1):
             level = 2  # AI만으로는 '위험'에 도달 불가 — 시범 운영 상한은 '주의'로 고정
             ai["applied"] = True
