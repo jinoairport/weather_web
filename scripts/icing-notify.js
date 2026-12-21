@@ -2538,30 +2538,33 @@ function alertKindSentForTarget(log, targetIso, kind) {
   return log.some(e => e.target === targetIso && e.sent && !e.is_manual && e.alert_kind === kind);
 }
 
-/* [2026-12-21 수정] 05~11시 "결빙 지속/해소"는 이제 예보 판정(res.level)이 아니라 실측만으로
+/* [2026-12-21 수정, 2차] 05~11시 "결빙 지속/해소"는 예보 판정(res.level)이 아니라 실측만으로
    판단한다 — 2026-12-21 05:23 실측 지면 3.4℃·METAR 기온 2℃·이슬점 0℃(습구온도 영상)였는데도
    예보 판정(증발냉각 주의, res.level>=2)만으로 morning_persist가 나간 헛경보가 계기.
-   북부산 실측 지면온도 ≤0℃ 또는 최근 METAR 기온·이슬점으로 계산한 습구온도 ≤0℃ 중 하나라도
-   해당하면 true. 신선도 기준(real ≤2.5h, real_delayed 2.5~3.5h)은 buildRecentGroundTs·
-   buildRecentMetar가 이미 적용한 것을 그대로 쓴다(fallback/none은 "실측 있음"으로 치지 않음).
-   둘 다 실측이 없으면(ground·METAR 모두 none/fallback) null을 돌려줘 호출측이 기존 예보
-   판정(res.level>=2)으로 대체하게 한다 — "실측이 없을 때만 예보 판정으로 대체". */
+   북부산 실측 지면온도가 있으면(real/real_delayed) 그 값만으로 판단한다(≤0℃ 지속, 아니면
+   해소) — METAR 습구온도는 지면 실측이 없을 때만 보조로 쓴다. 1차 수정(지면·METAR를 OR로
+   같이 보는 방식)은 07~08시 지면 3.1·2.4℃(영상)인데 METAR(정수 T=2/Td=-2) 습구온도만
+   -0.14℃로 떨어져 '지속'으로 뒤집히는 또 다른 헛경보를 만들었다 — 지면 실측이 METAR보다
+   항상 우선한다(실제 노면 상태를 더 직접 반영). 신선도 기준(real ≤2.5h, real_delayed
+   2.5~3.5h)은 buildRecentGroundTs·buildRecentMetar가 이미 적용한 것을 그대로 쓴다. 지면·
+   METAR 둘 다 실측이 없으면 null을 돌려줘 호출측이 기존 예보 판정(res.level>=2)으로
+   대체하게 한다. */
 function morningStillIcyFromObs(recentGroundTs, recentMetar, icing) {
   const groundReal = recentGroundTs
     && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
     && typeof recentGroundTs.value === 'number';
+  if (groundReal) return recentGroundTs.value <= 0;
+
   const metarReal = recentMetar
     && (recentMetar.source === 'real' || recentMetar.source === 'real_delayed')
     && recentMetar.value && typeof recentMetar.value.T === 'number'
     && typeof recentMetar.value.RH === 'number'
     && icing && typeof icing.icingWetbulb === 'function';
-  if (!groundReal && !metarReal) return null; // 실측 없음 — 호출측에서 예보 판정으로 대체
-  if (groundReal && recentGroundTs.value <= 0) return true;
   if (metarReal) {
     const tw = icing.icingWetbulb(recentMetar.value.T, recentMetar.value.RH);
-    if (typeof tw === 'number' && tw <= 0) return true;
+    if (typeof tw === 'number') return tw <= 0;
   }
-  return false;
+  return null; // 실측 없음 — 호출측에서 예보 판정으로 대체
 }
 
 /* 감시 시간대 게이트 판단도 decideAlertKind와 같은 이유로 순수 함수로 분리(monitor24hEnabled를
@@ -2582,8 +2585,13 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   if (inMorningWindow && maxAlerted >= 2) {
     const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
     const stillIcy = obsIcy !== null ? obsIcy : res.level >= 2;
-    if (stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_persist')) return 'morning_persist';
-    if (!stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) return 'morning_resolved';
+    // [2026-12-21 2차 수정] 같은 대상일에 지속/해소 중 하나를 이미 보냈으면 반대쪽은 다시
+    // 보내지 않는다(하루 한 번만, 번복 금지) — 실측이 시간대별로 오르내리며(METAR 건조화 등)
+    // '해소'→'지속'→'해소'처럼 뒤집히는 반복 발송을 막는다.
+    const persistSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_persist');
+    const resolvedSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved');
+    if (stillIcy && !persistSent && !resolvedSent) return 'morning_persist';
+    if (!stillIcy && !resolvedSent && !persistSent) return 'morning_resolved';
     return null;
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
