@@ -1584,10 +1584,16 @@ function ciToArray(v){
 const HIT_SUMMARY_START = "2026-11-26";
 const HIT_ICE_FROZEN = ["일부 결빙", "넓은 결빙"];
 
+/* [2026-12-22 수정] 'AI 단독'은 그 대상일에 기존 기준(ai_applied=false)으로는 한 번도 주의
+   이상이 된 적 없고, AI 보정으로만 주의 이상 알림이 나간 날만 해당 — tools/icing-ref/
+   build_hit_summary.py의 day_alert_info()와 반드시 같은 정의를 유지한다(둘 중 하나만 고치면
+   화면 표와 data/report/hit_summary.json이 어긋남). 12/21(12/20 12:23 AI 보정 저녁결빙으로
+   첫 알림 → 이후 증발냉각 기존 기준으로 주의 유지·발송)처럼 하루 안에 둘 다 있으면 수정 전엔
+   같은 날이 '기존'과 'AI 단독' 양쪽에 중복 집계됐다. */
 function hitDayAlertInfo(entries) {
   const sentEntries = entries.filter(e => e.sent && !e.is_manual);
   const baseDay = sentEntries.some(e => e.level >= 2 && !e.ai_applied);
-  const aiOnlyDay = sentEntries.some(e => e.level >= 2 && e.ai_applied);
+  const aiOnlyDay = !baseDay && sentEntries.some(e => e.level >= 2 && e.ai_applied);
   return { baseDay, aiOnlyDay, isAlertDay: baseDay || aiOnlyDay };
 }
 
