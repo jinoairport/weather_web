@@ -160,9 +160,30 @@ function check(name, cond, detail) {
   check('5d. 지면 영상인데 METAR 습구만 영하 -> 지면 우선, morning_resolved', kind === 'morning_resolved', `kind=${kind}`);
 }
 
-// ---- 5e) 같은 대상일에 morning_resolved를 이미 보냈으면, 그 뒤 실측이 다시 영하로 바뀌어도
-//          morning_persist를 또 보내지 않는다(번복 금지, 하루 한 번만) — 반대 방향(persist
-//          먼저 보낸 뒤 resolved 금지)도 같은 가드로 동작한다.
+// ---- 5e) 정상 순서 '지속 → 해소'는 둘 다 발송된다(각자 하루 한 번) — 상호 배타 가드가
+//          반대 방향(해소 → 지속)에만 걸려야 하고, 정상적인 지속→해소 전환은 막으면 안 된다.
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  let seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const recentMetarIcy = { source: 'real', value: { T: -0.5, RH: 96 }, ageHours: 0.5 }; // Tw≈-0.96℃
+  const kind1 = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 5, maxAlerted: 2,
+    recentGroundTs: { byHour: {}, source: 'none', value: null, ageHours: null }, recentMetar: recentMetarIcy,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5e-1. 지속 → 해소 순서: 먼저 지속 발송', kind1 === 'morning_persist', `kind1=${kind1}`);
+  seasonLog = seasonLog.concat([{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: kind1 }]);
+  const kind2 = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: 2.5, ageHours: 0.5 },
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5e-2. 지속 → 해소 순서: 지면 영상 회복 후 해소도 발송', kind2 === 'morning_resolved', `kind2=${kind2}`);
+}
+
+// ---- 5f) '해소 → 지속'은 보통 막되(METAR만 영하인 번복), 북부산 실측 지면온도가 실제로
+//          ≤0℃로 내려간 경우(-0.5℃)는 진짜 재결빙으로 보고 1회 허용한다.
 {
   const res = loadFixtureRes(icing, '2026-02-11');
   const targetIso = icing.icingTargetIso(res.target);
@@ -170,12 +191,30 @@ function check(name, cond, detail) {
     { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
     { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_resolved' },
   ];
-  const recentGroundTs = { source: 'real', value: -0.3, ageHours: 0.5 }; // 다시 영하로 바뀜
+  const recentGroundTs = { source: 'real', value: -0.5, ageHours: 0.5 }; // 지면 실측이 실제로 영하
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
-  check('5e. 해소 이미 보냄 -> 다시 영하여도 persist 재발송 안 함(kind=null)', kind === null, `kind=${kind}`);
+  check('5f. 해소 후 지면 실측 -0.5℃ -> 진짜 재결빙으로 보고 지속 1회 허용', kind === 'morning_persist', `kind=${kind}`);
+}
+
+// ---- 5g) '해소 → 지속'이 METAR만으로 다시 영하가 된 경우(지면은 실측이 없거나 영상)는
+//          여전히 막혀야 한다(5e의 원래 취지 — 건조화 등으로 인한 번복 방지).
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_resolved' },
+  ];
+  const recentGroundTs = { byHour: {}, source: 'none', value: null, ageHours: null };
+  const recentMetar = { source: 'real', value: { T: 2, RH: 74.8 }, ageHours: 0.5 }; // Tw≈-0.14℃(METAR만 영하)
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs, recentMetar,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5g. 해소 후 METAR만 영하(지면 실측 없음) -> 재발송 안 함(kind=null)', kind === null, `kind=${kind}`);
 }
 
 // ---- 12/21 새벽 실제 재현: 05~09시 각 실행에서 지면 실측(real)이 매번 영상(4·3.4·3.1·2.4℃)

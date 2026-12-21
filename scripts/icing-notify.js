@@ -2585,13 +2585,23 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   if (inMorningWindow && maxAlerted >= 2) {
     const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
     const stillIcy = obsIcy !== null ? obsIcy : res.level >= 2;
-    // [2026-12-21 2차 수정] 같은 대상일에 지속/해소 중 하나를 이미 보냈으면 반대쪽은 다시
-    // 보내지 않는다(하루 한 번만, 번복 금지) — 실측이 시간대별로 오르내리며(METAR 건조화 등)
-    // '해소'→'지속'→'해소'처럼 뒤집히는 반복 발송을 막는다.
+    // [2026-12-21 3차 수정] '지속 → 해소'는 정상 순서이므로 둘 다 보낸다(각자 하루 한 번).
+    // '해소 → 지속'은 보통 METAR 건조화 등으로 습구온도만 잠깐 오르내려 생기는 번복이므로
+    // 막되, 북부산 실측 지면온도가 실제로 ≤0℃로 내려간 경우(groundReal 기준)만 진짜 재결빙으로
+    // 보고 1회 허용한다 — morningStillIcyFromObs는 지면 실측이 있으면 이미 그 값만으로
+    // stillIcy를 정하므로, 여기서 다시 groundReal을 보는 건 "그 stillIcy=true가 지면 실측
+    // 근거였는지"를 가리기 위함(metar만으로 다시 true가 된 경우는 허용하지 않음).
     const persistSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_persist');
     const resolvedSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved');
-    if (stillIcy && !persistSent && !resolvedSent) return 'morning_persist';
-    if (!stillIcy && !resolvedSent && !persistSent) return 'morning_resolved';
+    if (stillIcy && !persistSent) {
+      if (!resolvedSent) return 'morning_persist'; // 정상 순서: 지속이 먼저
+      const groundReal = recentGroundTs
+        && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
+        && typeof recentGroundTs.value === 'number';
+      if (groundReal && recentGroundTs.value <= 0) return 'morning_persist'; // 실제 재결빙만 허용
+      return null;
+    }
+    if (!stillIcy && !resolvedSent) return 'morning_resolved';
     return null;
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
