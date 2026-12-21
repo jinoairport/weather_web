@@ -135,6 +135,67 @@ function check(name, cond, detail) {
   check('3f. 앞 기록에 구간 종료 시각 없음 -> 재알림 안 함(kind=null)', kind === null, `kind=${kind}`);
 }
 
+// ---- 3g) [2026-12-22 수정 확인] 같은 강설이 끊기지 않고 이어지는 중, 실행 시각이 흐르면서
+//          예보 구간이 1~2시간 밀리거나 늘어나는 경우 — 현재 시각 기준이었다면(수정 전) 실행
+//          시각이 나중일수록 "경과 3시간"을 넘겨 오경보성 재발송이 났겠지만, 새 구간 시작을
+//          기준으로 보면 앞 구간 종료(15시)와 새 구간 시작(16시) 사이가 1시간뿐이라 재발송 안 함.
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  res.level = 0; res.level_name = '정상';
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{
+    target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow',
+    snow_window_start: '2025-12-14 14:00', snow_window_end: '2025-12-14 15:00',
+  }];
+  // 실제 실행 시각(nowMs)은 앞 구간 종료로부터 5시간 넘게 지났지만(수정 전 기준이면 재발송
+  // 조건을 만족), 새 구간 시작은 16시(앞 구간 종료 1시간 뒤)뿐이라 아직 같은 강설로 본다.
+  const nowMs = icing.icingKstMs(2025, 11, 14, 20, 30);
+  const snowHit2 = { trigger: true, startTime: '2025-12-14 16:00', endTime: '2025-12-14 21:00', reason: '재탐지(구간 밀림·연장)' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 20, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3g. 구간이 밀리거나 늘어나도(새 구간 시작-앞 구간 종료 <3h) 추가 발송 없음(kind=null)', kind === null, `kind=${kind}`);
+}
+
+// ---- 3h) 같은 구간이 그대로 다시 판정됨(새 강설 없이 매 실행 반복 탐지) -> 추가 발송 없음
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  res.level = 0; res.level_name = '정상';
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{
+    target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow',
+    snow_window_start: '2025-12-14 14:00', snow_window_end: '2025-12-14 15:00',
+  }];
+  const nowMs = icing.icingKstMs(2025, 11, 14, 14, 30);
+  const snowHit2 = { trigger: true, startTime: '2025-12-14 14:00', endTime: '2025-12-14 15:00', reason: '같은 구간 반복 판정' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 14, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3h. 같은 구간 반복 판정 -> 추가 발송 없음(kind=null)', kind === null, `kind=${kind}`);
+}
+
+// ---- 3i) 앞 구간이 끝난 뒤 실제로 그쳤다가(강설 없는 공백) 3시간 뒤 새 구간이 시작되면
+//          1회 재발송한다 — 새 구간을 실행 시각보다 한참 뒤(18시 30분)에 포착해도, 비교는
+//          "새 구간 시작 − 앞 구간 종료"이므로 실행 시각과 무관하게 정상 작동해야 한다.
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  res.level = 0; res.level_name = '정상';
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{
+    target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow',
+    snow_window_start: '2025-12-14 14:00', snow_window_end: '2025-12-14 15:00',
+  }];
+  const nowMs = icing.icingKstMs(2025, 11, 14, 18, 30); // 실행 시각은 구간 시작보다 늦음(이미 진행 중 포착)
+  const snowHit2 = { trigger: true, startTime: '2025-12-14 18:00', endTime: '2025-12-14 20:00', reason: '그쳤다 다시 시작' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 18, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3i. 실제로 그쳤다가 3시간 뒤 새 구간 시작 -> 1회 재발송', kind === 'daytime_snow', `kind=${kind}`);
+}
+
 // ---- 4) 같은 상태 반복(same-state-repeat): 이미 morning_persist를 보낸 날 — 다시 보내면 안 됨
 {
   const res = loadFixtureRes(icing, '2026-02-11');

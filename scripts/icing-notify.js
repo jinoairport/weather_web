@@ -2548,14 +2548,18 @@ function alertKindSentForTarget(log, targetIso, kind) {
    종료 시각(snow_window_end, appendIcingLog가 snowHit.endTime을 그대로 저장)을 ms로 돌려준다
    — 재알림 여부를 판단할 "앞 구간이 언제 끝났는지"의 기준. 기록이 없으면(구버전 기록 등) null. */
 const DAYTIME_SNOW_REALERT_GAP_MS = 3 * 3600000; // 앞 구간 종료 후 3시간 이상
+function parseKstDisplayMs(s, icing) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!m) return null;
+  return icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+}
+
 function lastDaytimeSnowWindowEndMs(log, targetIso, icing) {
   const sent = log.filter(e => e.target === targetIso && e.sent && !e.is_manual
     && e.alert_kind === 'daytime_snow' && e.snow_window_end);
   if (!sent.length) return null;
   const last = sent[sent.length - 1];
-  const m = String(last.snow_window_end).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
-  if (!m) return null;
-  return icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  return parseKstDisplayMs(last.snow_window_end, icing);
 }
 
 /* [2026-12-21 수정, 2차] 05~11시 "결빙 지속/해소"는 예보 판정(res.level)이 아니라 실측만으로
@@ -2596,17 +2600,24 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
 
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
-function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, nowMs }) {
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
   if (monitor24hEnabled && snowHit && snowHit.trigger) {
     const alreadySent = alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow');
     if (!alreadySent) return 'daytime_snow';
-    // [강설 재알림] 같은 대상일 안에서도, 앞서 알린 강설 구간이 끝난 지 3시간 이상 지난 뒤
-    // 새 강설 구간이 다시 잡히면 1회 더 보낸다 — 강설이 끊겼다 다시 오는 경우를 첫 알림
-    // 하나로 뭉개지 않기 위함. 구간 종료 후 3시간이 안 지났으면(같은 구간의 연장·재탐지로
-    // 본다) 추가 발송하지 않는다.
+    // [강설 재알림, 2026-12-22 수정] 같은 대상일 안에서도, 앞서 알린 강설 구간이 끝난 지
+    // 3시간 이상 지난 뒤 새 강설 구간이 다시 잡히면 1회 더 보낸다 — 강설이 끊겼다 다시
+    // 오는 경우를 첫 알림 하나로 뭉개지 않기 위함.
+    // 기준은 "새 구간의 시작 − 앞 구간의 종료"다(현재 시각 − 앞 구간 종료가 아님) — 현재
+    // 시각을 기준으로 삼으면, 눈이 예보보다 길게 이어져 실행마다 endTime이 계속 뒤로 밀리는
+    // 같은 강설을(끊긴 적이 없는데도) 실행 시각이 3시간 넘게 지났다는 이유만으로 새 강설로
+    // 오인해 재발송하는 문제가 있었다. 구간 시작끼리 비교하면, 같은 강설이 이어지는 동안은
+    // snowHit.startTime이 "지금부터 6시간 안"의 가장 이른 적중 시각으로 앞 구간 종료 전후에
+    // 계속 가깝게 잡혀 재발송되지 않고, 실제로 그쳤다 다시 시작할 때만 새 시작 시각이
+    // 앞 구간 종료보다 3시간 이상 뒤로 벌어진다.
     const prevEndMs = lastDaytimeSnowWindowEndMs(seasonLog, targetIso, icing);
-    if (prevEndMs !== null && typeof nowMs === 'number' && nowMs - prevEndMs >= DAYTIME_SNOW_REALERT_GAP_MS) {
+    const newStartMs = parseKstDisplayMs(snowHit.startTime, icing);
+    if (prevEndMs !== null && newStartMs !== null && newStartMs - prevEndMs >= DAYTIME_SNOW_REALERT_GAP_MS) {
       return 'daytime_snow';
     }
   }
@@ -3015,7 +3026,7 @@ async function main() {
   // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
-    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, nowMs,
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing,
   });
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
