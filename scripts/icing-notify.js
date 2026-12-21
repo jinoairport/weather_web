@@ -1527,7 +1527,7 @@ function computeCorePeriodMaxPop(res, icing) {
   return max;
 }
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry) {
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
@@ -1597,6 +1597,12 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     metar_shadow_types: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.types : [],
     metar_shadow_differs: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.differs : false,
     metar_shadow_hours_overridden: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.hours_overridden : 0,
+    // [강설 재알림] daytime_snow 알림의 근거가 된 강설 구간 시작·종료 시각 — 다음 번 같은
+    // 대상일에 또 강설이 감지됐을 때 "앞 구간이 끝난 지 3시간 이상 지났는지"를 가리는 데 쓴다
+    // (lastDaytimeSnowWindowEndMs). alert_kind가 daytime_snow가 아니어도(snowHit만 true인
+    // 실행도) 기록해 두면 분석에 쓸 수 있어 조건 없이 남긴다.
+    snow_window_start: snowHit && snowHit.trigger ? snowHit.startTime : null,
+    snow_window_end: snowHit && snowHit.trigger ? snowHit.endTime : null,
     // 기상청 재조회 횟수·최종 성공 여부 — weather_retry_count는 1차 조회가 처음부터 정상이면 0,
     // weather_retry_recovered는 재조회를 한 번이라도 했을 때만 true/false(안 했으면 null)
     weather_retry_count: weatherRetry ? weatherRetry.attempts : 0,
@@ -2538,6 +2544,20 @@ function alertKindSentForTarget(log, targetIso, kind) {
   return log.some(e => e.target === targetIso && e.sent && !e.is_manual && e.alert_kind === kind);
 }
 
+/* [강설 재알림] 그 대상일에 가장 최근 발송된 daytime_snow 알림이 기록해 둔 강설 구간의
+   종료 시각(snow_window_end, appendIcingLog가 snowHit.endTime을 그대로 저장)을 ms로 돌려준다
+   — 재알림 여부를 판단할 "앞 구간이 언제 끝났는지"의 기준. 기록이 없으면(구버전 기록 등) null. */
+const DAYTIME_SNOW_REALERT_GAP_MS = 3 * 3600000; // 앞 구간 종료 후 3시간 이상
+function lastDaytimeSnowWindowEndMs(log, targetIso, icing) {
+  const sent = log.filter(e => e.target === targetIso && e.sent && !e.is_manual
+    && e.alert_kind === 'daytime_snow' && e.snow_window_end);
+  if (!sent.length) return null;
+  const last = sent[sent.length - 1];
+  const m = String(last.snow_window_end).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!m) return null;
+  return icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+}
+
 /* [2026-12-21 수정, 2차] 05~11시 "결빙 지속/해소"는 예보 판정(res.level)이 아니라 실측만으로
    판단한다 — 2026-12-21 05:23 실측 지면 3.4℃·METAR 기온 2℃·이슬점 0℃(습구온도 영상)였는데도
    예보 판정(증발냉각 주의, res.level>=2)만으로 morning_persist가 나간 헛경보가 계기.
@@ -2576,11 +2596,19 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
 
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
-function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing }) {
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, nowMs }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
-  if (monitor24hEnabled && snowHit && snowHit.trigger
-    && !alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow')) {
-    return 'daytime_snow';
+  if (monitor24hEnabled && snowHit && snowHit.trigger) {
+    const alreadySent = alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow');
+    if (!alreadySent) return 'daytime_snow';
+    // [강설 재알림] 같은 대상일 안에서도, 앞서 알린 강설 구간이 끝난 지 3시간 이상 지난 뒤
+    // 새 강설 구간이 다시 잡히면 1회 더 보낸다 — 강설이 끊겼다 다시 오는 경우를 첫 알림
+    // 하나로 뭉개지 않기 위함. 구간 종료 후 3시간이 안 지났으면(같은 구간의 연장·재탐지로
+    // 본다) 추가 발송하지 않는다.
+    const prevEndMs = lastDaytimeSnowWindowEndMs(seasonLog, targetIso, icing);
+    if (prevEndMs !== null && typeof nowMs === 'number' && nowMs - prevEndMs >= DAYTIME_SNOW_REALERT_GAP_MS) {
+      return 'daytime_snow';
+    }
   }
   if (inMorningWindow && maxAlerted >= 2) {
     const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
@@ -2987,7 +3015,7 @@ async function main() {
   // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
-    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing,
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, nowMs,
   });
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
@@ -3039,7 +3067,7 @@ async function main() {
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
     const ref0 = await maybeCollectReferenceData();
-    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing, undefined, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered });
+    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing, undefined, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
     return;
   }
 
@@ -3071,7 +3099,7 @@ async function main() {
   } catch (e) {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 토큰 갱신 실패: ${e.message}`, nowDisplay);
     const refF = await maybeCollectReferenceData();
-    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered });
+    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
     fail(`카카오 토큰 갱신 실패: ${e.message}`);
     return;
   }
@@ -3139,7 +3167,7 @@ async function main() {
   const sentOverall = meSent || (sendToFriends && friendsSent ? friendsSent.successCount > 0 : false);
 
   // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다.
-  appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered });
+  appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
 
   // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로 처리한다.
   if (!meSent) {
@@ -3189,6 +3217,7 @@ module.exports = {
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
+  lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
   isInMonitorWindow, MONITOR_24H_ENABLED,
   buildAiCorrectedMessage,

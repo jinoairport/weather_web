@@ -12,7 +12,7 @@ const mod = require(path.join(ROOT, 'scripts', 'icing-notify.js'));
 const {
   loadIcingModule, loadFixtureRes, decideAlertKind, sixHourSnowOrFreezingRainUpgrade,
   buildMorningPersistMessage, buildResolvedMessage, buildDaytimeSnowMessage,
-  buildAiCorrectedMessage,
+  buildAiCorrectedMessage, DAYTIME_SNOW_REALERT_GAP_MS,
 } = mod;
 
 const icing = loadIcingModule('dummy-key-for-test');
@@ -80,6 +80,59 @@ function check(name, cond, detail) {
     const msg = buildDaytimeSnowMessage(snowHit, '13:00');
     check('3c. 강설 메시지에 시작~종료 시각 포함', msg.includes('14:00') && msg.includes('15:00'));
   }
+}
+
+// ---- 3d) [강설 재알림] 같은 대상일에 이미 daytime_snow를 1회 보냈고(앞 구간 14~15시),
+//          그 구간이 끝난 지 정확히 3시간 지난 뒤(18시) 새 강설 구간이 다시 잡히면 1회 더 보낸다.
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{
+    target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow',
+    snow_window_start: '2025-12-14 14:00', snow_window_end: '2025-12-14 15:00',
+  }];
+  const nowMs = icing.icingKstMs(2025, 11, 14, 18, 0); // 15시 종료 + 정확히 3시간
+  const snowHit2 = { trigger: true, startTime: '2025-12-14 18:00', endTime: '2025-12-14 19:00', reason: '재탐지' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 18, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3d. 앞 구간 종료 후 정확히 3시간 지나 새 구간 -> daytime_snow 재알림', kind === 'daytime_snow', `kind=${kind}`);
+}
+
+// ---- 3e) 앞 구간이 끝난 지 2시간만 지났으면(3시간 미달) 같은 구간의 연장·재탐지로 보고
+//          재발송하지 않는다.
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  res.level = 0; res.level_name = '정상'; // daytime_snow 분기만 따로 보기 위해 다른 분기(initial 등)를 비활성화
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{
+    target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow',
+    snow_window_start: '2025-12-14 14:00', snow_window_end: '2025-12-14 15:00',
+  }];
+  const nowMs = icing.icingKstMs(2025, 11, 14, 17, 0); // 15시 종료 + 2시간
+  const snowHit2 = { trigger: true, startTime: '2025-12-14 17:00', endTime: '2025-12-14 18:00', reason: '재탐지' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 17, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3e. 앞 구간 종료 후 2시간만 경과 -> 재발송 안 함(kind=null)', kind === null, `kind=${kind}`);
+}
+
+// ---- 3f) 앞선 daytime_snow 기록에 snow_window_end가 없는 구버전 로그라면(안전하게) 재알림을
+//          허용하지 않는다 — lastDaytimeSnowWindowEndMs가 null을 돌려주는 경우의 회귀 확인.
+{
+  const res = loadFixtureRes(icing, '2025-12-14');
+  res.level = 0; res.level_name = '정상';
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, alert_kind: 'daytime_snow' }]; // snow_window_end 없음
+  const nowMs = icing.icingKstMs(2025, 11, 15, 12, 0); // 하루 뒤, 시간상 충분히 지났어도
+  const snowHit2 = { trigger: true, startTime: '2025-12-15 12:00', endTime: '2025-12-15 13:00', reason: '재탐지' };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: snowHit2, icing, nowMs,
+  });
+  check('3f. 앞 기록에 구간 종료 시각 없음 -> 재알림 안 함(kind=null)', kind === null, `kind=${kind}`);
 }
 
 // ---- 4) 같은 상태 반복(same-state-repeat): 이미 morning_persist를 보낸 날 — 다시 보내면 안 됨
