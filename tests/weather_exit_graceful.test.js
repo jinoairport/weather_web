@@ -33,7 +33,7 @@ function stripLineComments(block) {
 
 // 1) 즉시 예외(icingRunJudge 1차 호출 자체가 throw) 경로
 const immediateBlock = extractBlock(
-  "res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs);\n  } catch (e) {",
+  "res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { metarPastHours });\n  } catch (e) {",
   "console.log('기상청 자료 조회 실패 — 정상 종료(기록·이상 알림 완료)');\n    return;\n  }"
 );
 check('즉시 예외 블록 추출', !!immediateBlock);
@@ -88,7 +88,7 @@ check('실제 fail( 호출 횟수가 예상(8 = 함수 선언 1 + 실제 호출 
 // 5) ran 출력은 icingRunJudge 호출 이전에 이미 true로 설정돼 있어 — 기상청 실패로 조기 return해도
 //    커밋 단계(always() && ran=='true')가 판정 기록·실황 캐시를 그대로 집어간다.
 const setRanTrueIdx = SRC.indexOf("setRanOutput('true'); // live_obs.json");
-const judgeCallIdx = SRC.indexOf('res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs);');
+const judgeCallIdx = SRC.indexOf('res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { metarPastHours });');
 check('ran=true 설정이 기상청 판정 호출보다 앞선다(조기 return에도 기록 커밋됨)', setRanTrueIdx > 0 && judgeCallIdx > setRanTrueIdx);
 
 console.log(`\n합계: ${pass} 통과, ${fail} 실패`);

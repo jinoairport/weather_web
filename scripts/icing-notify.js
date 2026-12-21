@@ -328,6 +328,51 @@ function buildRecentGroundTs(nowMs, icing) {
   return { byHour, source, value: latestTs, ageHours };
 }
 
+/* [2026-12-21 수정] 아침(05~11시) "결빙 지속" 판단을 실측만으로 하기 위한 최근 METAR(기온·이슬점).
+   buildRecentGroundTs와 같은 신선도 기준(real ≤2.5h, real_delayed ≤3.5h, 그 외 none)을 그대로
+   쓴다 — METAR는 매 실행 hourMs 칸에 저장되므로(collectLiveObs) 보통 age 0~0.5h지만, 수집 실패
+   회차가 있을 수 있어 과거 몇 시간을 역탐색한다. */
+function buildRecentMetar(nowMs, icing) {
+  const H = 3600000;
+  const obs = loadLiveObs();
+  let latestMs = null;
+  let latestMetar = null;
+  for (let back = 0; back <= 6; back += 1) {
+    const hourMs = Math.floor((nowMs - back * H) / H) * H;
+    const entry = obs[String(hourMs)];
+    if (entry && entry.metar && entry.metar.T !== null && entry.metar.T !== undefined) {
+      latestMs = hourMs; latestMetar = entry.metar;
+      break; // 가장 가까운 정시 하나만 필요(ground처럼 전 구간을 모을 필요 없음)
+    }
+  }
+  if (latestMs === null) {
+    return { source: 'none', value: null, ageHours: null };
+  }
+  const ageHours = Math.round(((nowMs - latestMs) / H) * 10) / 10;
+  const source = ageHours <= 2.5 ? 'real' : (ageHours <= 3.5 ? 'real_delayed' : 'fallback');
+  return { source, value: latestMetar, ageHours };
+}
+
+/* [그림자] 지난 시간 METAR 실측 대체 판정(2026-12-21)에 넘길 입력 — live_obs.json에 쌓인
+   METAR(공항, hourMs 칸) 항목을 icing.icingBuildMetarPastShadowHours가 바로 쓸 수 있는
+   {dt, T, RH, pty, sky} 모양으로 바꾼다. icingCollectHours의 재결빙(48시간) 판정 창과 같은
+   범위(최근 49시간, 지금 포함)만 모으면 충분하다(그보다 먼 과거는 애초에 판정 창 밖). */
+function buildMetarPastHours(nowMs, icing) {
+  const H = 3600000;
+  const obs = loadLiveObs();
+  const out = [];
+  for (let back = 0; back <= 48; back += 1) {
+    const hourMs = Math.floor((nowMs - back * H) / H) * H;
+    const entry = obs[String(hourMs)];
+    if (entry && entry.metar && entry.metar.T !== null && entry.metar.T !== undefined) {
+      out.push({
+        dt: hourMs, T: entry.metar.T, RH: entry.metar.RH, pty: entry.metar.pty, sky: entry.metar.sky,
+      });
+    }
+  }
+  return out;
+}
+
 /* [A] icing.html의 "예보-실측 차이 경고"가 지난 시각에도 "그 시각 직전에 실제로 나왔던 단기예보"를
    찾을 수 있도록, 매 실행 시 받은 단기예보(res.forecast_hourly, icingRunJudge()가 표시용으로 덧붙인
    값 — judge() 판정 자체와는 무관)를 시각별로 저장해둔다. 판정·알림과 완전히 분리된 참고자료라
@@ -1544,6 +1589,14 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     ultra_shadow_types: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.types : [],
     ultra_shadow_differs: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.differs : false,
     ultra_shadow_pty_overrides: res.ultra_shadow && res.ultra_shadow.available ? res.ultra_shadow.pty_overrides : [],
+    // [그림자] 지난 시간 METAR 실측 대체 판정(METAR_PAST_HOURS_SHADOW_ENABLED, 2026-12-21,
+    // 기본 켜짐) — 역시 판정(level/types)에는 전혀 반영되지 않는 참고 기록 전용.
+    metar_shadow_available: res.metar_shadow ? res.metar_shadow.available : false,
+    metar_shadow_level: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.level : null,
+    metar_shadow_level_name: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.level_name : null,
+    metar_shadow_types: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.types : [],
+    metar_shadow_differs: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.differs : false,
+    metar_shadow_hours_overridden: res.metar_shadow && res.metar_shadow.available ? res.metar_shadow.hours_overridden : 0,
     // 기상청 재조회 횟수·최종 성공 여부 — weather_retry_count는 1차 조회가 처음부터 정상이면 0,
     // weather_retry_recovered는 재조회를 한 번이라도 했을 때만 true/false(안 했으면 null)
     weather_retry_count: weatherRetry ? weatherRetry.attempts : 0,
@@ -2485,14 +2538,30 @@ function alertKindSentForTarget(log, targetIso, kind) {
   return log.some(e => e.target === targetIso && e.sent && !e.is_manual && e.alert_kind === kind);
 }
 
-/* 05~11시 "결빙 지속/해소" 판단에 북부산 실측 지면온도(recentGroundTs, stage 3에서 연결)를
-   보조 근거로 쓴다 — buildRecentGroundTs()가 이미 적용한 신선도 기준(real ≤2.5h, real_delayed
-   2.5~3.5h, 그 외 fallback/none)을 그대로 재사용(새 기준 만들지 않음). 신뢰 못 할 값(fallback·
-   none)은 "여전히 언 상태"의 근거로 쓰지 않는다(과다 지속 방지 — METAR 기반 res.level만 본다). */
-function morningGroundStillFreezing(recentGroundTs) {
-  if (!recentGroundTs) return false;
-  if (recentGroundTs.source !== 'real' && recentGroundTs.source !== 'real_delayed') return false;
-  return typeof recentGroundTs.value === 'number' && recentGroundTs.value <= 0;
+/* [2026-12-21 수정] 05~11시 "결빙 지속/해소"는 이제 예보 판정(res.level)이 아니라 실측만으로
+   판단한다 — 2026-12-21 05:23 실측 지면 3.4℃·METAR 기온 2℃·이슬점 0℃(습구온도 영상)였는데도
+   예보 판정(증발냉각 주의, res.level>=2)만으로 morning_persist가 나간 헛경보가 계기.
+   북부산 실측 지면온도 ≤0℃ 또는 최근 METAR 기온·이슬점으로 계산한 습구온도 ≤0℃ 중 하나라도
+   해당하면 true. 신선도 기준(real ≤2.5h, real_delayed 2.5~3.5h)은 buildRecentGroundTs·
+   buildRecentMetar가 이미 적용한 것을 그대로 쓴다(fallback/none은 "실측 있음"으로 치지 않음).
+   둘 다 실측이 없으면(ground·METAR 모두 none/fallback) null을 돌려줘 호출측이 기존 예보
+   판정(res.level>=2)으로 대체하게 한다 — "실측이 없을 때만 예보 판정으로 대체". */
+function morningStillIcyFromObs(recentGroundTs, recentMetar, icing) {
+  const groundReal = recentGroundTs
+    && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
+    && typeof recentGroundTs.value === 'number';
+  const metarReal = recentMetar
+    && (recentMetar.source === 'real' || recentMetar.source === 'real_delayed')
+    && recentMetar.value && typeof recentMetar.value.T === 'number'
+    && typeof recentMetar.value.RH === 'number'
+    && icing && typeof icing.icingWetbulb === 'function';
+  if (!groundReal && !metarReal) return null; // 실측 없음 — 호출측에서 예보 판정으로 대체
+  if (groundReal && recentGroundTs.value <= 0) return true;
+  if (metarReal) {
+    const tw = icing.icingWetbulb(recentMetar.value.T, recentMetar.value.RH);
+    if (typeof tw === 'number' && tw <= 0) return true;
+  }
+  return false;
 }
 
 /* 감시 시간대 게이트 판단도 decideAlertKind와 같은 이유로 순수 함수로 분리(monitor24hEnabled를
@@ -2504,14 +2573,15 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
 
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
-function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, monitor24hEnabled, snowHit }) {
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
   if (monitor24hEnabled && snowHit && snowHit.trigger
     && !alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow')) {
     return 'daytime_snow';
   }
   if (inMorningWindow && maxAlerted >= 2) {
-    const stillIcy = res.level >= 2 || morningGroundStillFreezing(recentGroundTs);
+    const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
+    const stillIcy = obsIcy !== null ? obsIcy : res.level >= 2;
     if (stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_persist')) return 'morning_persist';
     if (!stillIcy && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) return 'morning_resolved';
     return null;
@@ -2751,6 +2821,8 @@ async function main() {
   const aiModel = loadAiModel();
   const prevEveningGroundTs = findPrevEveningGroundTs(targetIso, icing);
   const recentGroundTs = buildRecentGroundTs(nowMs, icing);
+  const recentMetar = buildRecentMetar(nowMs, icing);
+  const metarPastHours = buildMetarPastHours(nowMs, icing);
 
   // 이번 실행에서 네트워크 문제(기상청 재조회·카카오 재시도 어느 쪽이든)를 한 번이라도 봤으면
   // true — 뒤의 참고자료 수집(METAR 실측 외의 95,76 시험 판정 등)을 건너뛸지 판단하는 데 쓴다.
@@ -2761,7 +2833,7 @@ async function main() {
 
   let res;
   try {
-    res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs);
+    res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { metarPastHours });
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
@@ -2817,7 +2889,7 @@ async function main() {
       let retryOk = false;
       try {
         // eslint-disable-next-line no-await-in-loop
-        const res2 = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { bypassCache: true });
+        const res2 = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { bypassCache: true, metarPastHours });
         const stale2 = !res2.is_real || String(res2.base || '').startsWith('⚠');
         const criticalMissing2 = countCriticalMissingHours(icing, res2);
         if (!stale2 && criticalMissing2 < 3) {
@@ -2891,12 +2963,13 @@ async function main() {
   // (이전 코드는 else if(res.level > maxAlerted)를 level>=2 조건 없이 걸어둬서, 관심(1)·
   // maxAlerted=0일 때도 "상향(escalate)"으로 걸려 "[정상]→[관심] 상향 / 조치: 해제"처럼
   // 모순된 메시지가 나갔다.)
-  // [24시간 감시 확대 — 05~11시] 간밤에 이미 주의 이상으로 알린 날이면, 지금도 여전히
-  // 주의 이상이거나(METAR 기준) 북부산 실측 지면온도가 아직 영하면(신뢰 가능한 신선도일 때만)
-  // "결빙 지속", 아니면 "결빙 해소" — 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
+  // [24시간 감시 확대 — 05~11시, 2026-12-21 실측 전용으로 수정] 간밤에 이미 주의 이상으로
+  // 알린 날이면, 지금 북부산 실측 지면온도 또는 METAR 기온·이슬점(습구온도)이 아직 영하면
+  // "결빙 지속", 영상이면 "결빙 해소" — 실측이 전혀 없을 때만 예보 판정(res.level)으로 대체.
+  // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
-    res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs,
-    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit,
+    res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing,
   });
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
@@ -3086,7 +3159,8 @@ module.exports = {
   kmaTempOrNull, kmaNonNegOrNull, isTransientFetchFailure, collectReferenceData,
   collectLowPriorityReferenceData, shouldAttemptMetarCollection, shouldAttemptLowPriorityReferenceData,
   METAR_MIN_BUDGET_MS, REFERENCE_DATA_MIN_BUDGET_MS,
-  loadAiModel, findPrevEveningGroundTs, buildRecentGroundTs, backfillActualGroundTemp,
+  loadAiModel, findPrevEveningGroundTs, buildRecentGroundTs, buildRecentMetar, buildMetarPastHours,
+  backfillActualGroundTemp,
   sleep, kakaoFetchWithTimeout, isRetryableKakaoError, withKakaoRetry,
   sendAnomalyAlert, anomalyAlreadySentToday, appendAnomalyMark,
   checkWeatherOutageAlert, checkWeatherOutageRecovered,
@@ -3097,7 +3171,7 @@ module.exports = {
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
-  buildDaytimeSnowMessage, alertKindSentForTarget, morningGroundStillFreezing, decideAlertKind,
+  buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
   isInMonitorWindow, MONITOR_24H_ENABLED,
   buildAiCorrectedMessage,
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,

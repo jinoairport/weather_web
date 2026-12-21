@@ -97,8 +97,8 @@ function check(name, cond, detail) {
   check('4. 같은 상태 반복 -> 발송 안 함(kind=null)', kind === null, `kind=${kind}`);
 }
 
-// ---- 5) 실측 지면온도 자료 없음(no-observation-available): recentGroundTs가 없어도
-//         METAR 기준 res.level>=2이면 그것만으로 지속 판단(오류 없이 동작)
+// ---- 5) 실측 자료 전혀 없음(no-observation-available): recentGroundTs·recentMetar 둘 다
+//         없으면 예보 판정(res.level>=2)으로 대체(오류 없이 동작)
 {
   const res = loadFixtureRes(icing, '2026-02-11');
   const targetIso = icing.icingTargetIso(res.target);
@@ -106,9 +106,42 @@ function check(name, cond, detail) {
   const recentGroundTs = { byHour: {}, source: 'none', value: null, ageHours: null };
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 6, maxAlerted: 2, recentGroundTs,
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
-  check('5. 실측 없음(METAR만으로 판단) -> morning_persist', kind === 'morning_persist', `kind=${kind}`);
+  check('5. 실측 없음(예보 판정으로 대체) -> morning_persist', kind === 'morning_persist', `kind=${kind}`);
+}
+
+// ---- 5b) [2026-12-21 헛경보 재현] 예보 판정은 아직 '주의'(res.level>=2)인데, 실측(북부산
+//          지면 3.4℃·METAR 기온 2℃/이슬점 0℃ → 습구온도 약 +0.8℃)은 둘 다 영상 — 실측만으로
+//          판단하면 '지속'이 아니라 '해소'여야 한다(수정 전 코드는 res.level>=2만으로
+//          morning_persist를 냈던 실제 헛경보 사례).
+{
+  const res = loadFixtureRes(icing, '2026-02-11'); // res.level=2('주의') 그대로 둔다
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const recentGroundTs = { source: 'real', value: 3.4, ageHours: 0.5 };
+  const recentMetar = { source: 'real', value: { T: 2, RH: 87 }, ageHours: 0.5 }; // Td=0℃ 상당 RH
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 5, maxAlerted: 2, recentGroundTs, recentMetar,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5b. 예보=주의지만 실측(지면·습구) 둘 다 영상 -> morning_resolved', kind === 'morning_resolved', `kind=${kind}`);
+}
+
+// ---- 5c) 지면 실측 없이 METAR 습구온도만으로 '지속' 판단(예보 판정은 오히려 '해소'로 뒤집어
+//          실측 단독 근거임을 확인) — T=-0.5℃·Td=-1℃ → 습구온도 약 -0.96℃
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  res.level = 0; res.level_name = '정상'; // 예보 판정만 보면 '해소'일 상황
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const recentGroundTs = { byHour: {}, source: 'none', value: null, ageHours: null };
+  const recentMetar = { source: 'real', value: { T: -0.5, RH: 96 }, ageHours: 0.3 };
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2, recentGroundTs, recentMetar,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5c. 예보=해소지만 METAR 습구온도 영하 -> morning_persist', kind === 'morning_persist', `kind=${kind}`);
 }
 
 // ---- 회귀: MONITOR_24H_ENABLED=false(실제 운영값)과 동등한 monitor24hEnabled:false를 주면
