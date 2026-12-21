@@ -94,6 +94,36 @@ function entry(level, aiApplied) {
   check('7b. AI 단독 행에 적중 1, 기존 판정 행은 0', /<td>AI 단독<\/td><td>1<\/td><td>1<\/td>/.test(html2) && /<td>기존 판정<\/td><td>0<\/td><td>0<\/td>/.test(html2));
 }
 
+// ---- 9) [2026-12-22 수정] 12/21형: 같은 날 안에서 AI 보정으로 먼저 주의가 됐다가
+//          (ai_applied=true), 이후 기존 기준으로도 주의가 된 경우(ai_applied=false) —
+//          그 날은 '기존'에만 집계되고 'AI 단독'에는 중복 집계되지 않아야 한다.
+{
+  const entries = [entry(2, true), entry(2, false)]; // 12/20 12:23 AI 보정 저녁결빙 -> 이후 증발냉각(기존)
+  const info = hitDayAlertInfo(entries);
+  check('9a. 12/21형: baseDay=true', info.baseDay === true);
+  check('9b. 12/21형: aiOnlyDay=false(기존에 흡수, 중복 집계 안 함)', info.aiOnlyDay === false);
+  const byDate = { '2026-12-21': { entries } };
+  const checkinByDate = { '2026-12-21': [{ ice: '없음' }] };
+  const html2 = buildHitSummaryHtml(byDate, checkinByDate, false);
+  check('9c. 기존 판정 행에만 오경보 1, AI 단독 행은 0',
+    /<td>기존 판정<\/td><td>1<\/td><td>0<\/td><td>1<\/td>/.test(html2)
+    && /<td>AI 단독<\/td><td>0<\/td><td>0<\/td><td>0<\/td>/.test(html2));
+}
+
+// ---- 10) AI로만 주의가 된 날(기존 기준으로는 한 번도 주의 이상이 된 적 없음) -> AI단독 1·기존 0
+{
+  const entries = [entry(2, true), entry(1, false)]; // 기존 기준은 끝까지 관심(level<2)에 머묾
+  const info = hitDayAlertInfo(entries);
+  check('10. AI로만 주의 -> aiOnlyDay=true, baseDay=false', info.aiOnlyDay === true && info.baseDay === false);
+}
+
+// ---- 11) 기존 기준만으로 주의가 된 날(AI 보정 전혀 없음) -> 기존 1
+{
+  const entries = [entry(2, false)];
+  const info = hitDayAlertInfo(entries);
+  check('11. 기존만 -> baseDay=true, aiOnlyDay=false', info.baseDay === true && info.aiOnlyDay === false);
+}
+
 // ---- 8) checkinFailed=true -> 계산 자체를 건너뛰고 안내 문구만
 {
   const html2 = buildHitSummaryHtml({}, {}, true);

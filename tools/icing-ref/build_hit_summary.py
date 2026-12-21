@@ -71,9 +71,15 @@ def fetch_checkin_records():
 
 
 def day_alert_info(entries):
+    """[2026-12-22 수정] 'AI 단독'은 그 대상일에 기존 기준(ai_applied=false)으로는 한 번도
+       주의 이상이 된 적 없고, AI 보정으로만 주의 이상 알림이 나간 날만 해당한다 — 수정 전에는
+       같은 날 안에서 base_day와 ai_only_day를 독립적으로 판단해, 12/21(12/20 12:23 AI 보정
+       저녁결빙으로 첫 알림 → 이후 증발냉각 기존 기준으로 주의 유지·발송)처럼 하루 안에 둘 다
+       있으면 '기존 오경보 1'과 'AI 단독 오경보 1'로 같은 날이 두 번 집계되는 문제가 있었다.
+       기존 기준으로 한 번이라도 주의 이상이면 그 날은 전부 '기존'으로만 집계한다. """
     sent = [e for e in entries if e.get("sent") and not e.get("is_manual")]
     base_day = any((e.get("level") or 0) >= 2 and not e.get("ai_applied") for e in sent)
-    ai_only_day = any((e.get("level") or 0) >= 2 and e.get("ai_applied") for e in sent)
+    ai_only_day = (not base_day) and any((e.get("level") or 0) >= 2 and e.get("ai_applied") for e in sent)
     return base_day, ai_only_day, (base_day or ai_only_day)
 
 
