@@ -36,11 +36,11 @@
   },
   "2026-12": {
    "base": {
-    "alert": 1,
+    "alert": 2,
     "hit": 0,
     "fa": 1,
     "unknown": 0,
-    "missing": 0,
+    "missing": 1,
     "hit_rate": 0.0,
     "false_alarm_rate": 100.0,
     "rate_denominator": 1
