@@ -47,6 +47,9 @@ CONFIG = {
     "RF_window_hours": 24,
     "RF_min_consecutive_hours": 3,
     "RF_snow_precip_mm": 1.0,
+    # [2026-12-22 추가] (가)·(나) 집계에 넣을 눈·진눈깨비 시간의 기온 상한 — 2026-12-21 09시
+    # 진눈깨비 1시간(기온 +2.3℃)만으로 강수량 합(나)이 채워져 헛경보가 났던 사례 대응.
+    "RF_snow_temp_max": 1.0,
     "RF_max_dep": 4.5,
     "RF_freeze_temp": 0.0,
     # 물고임 잔류(주의) — 최근 많은 비가 배수 안 되는 구간에 남아 있다가 어는 경우
@@ -459,12 +462,21 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
     # 하나만 맞아도 "쌓였을 가능성"으로 본다. sno는 과거 관측(METAR) 재현에는 없는 값이라
     # 백테스트에서는 (다)가 항상 거짓으로 평가된다(해당 분기 자체가 사라지는 게 아니라
     # 자료가 없어 실행이 안 되는 것 — 운영에서는 단기예보가 매시간 sno를 주므로 정상 동작).
+    # [2026-12-22 추가 수정] (가)·(나)는 기온 <= RF_snow_temp_max인 시간만 센다 — 2026-12-21
+    # 09시 진눈깨비 1시간(기온 +2.3℃)만으로 강수량 합(나)이 1mm를 채워 헛경보가 났던 사례
+    # 대응(과거 METAR는 pcp=0이라 이 조합이 재현 검증에서 걸러지지 못했었다). (다) 신적설은
+    # 그대로 기온 조건 없이 본다(실시간 예보값 자체가 "쌓인 눈"을 직접 말해주므로).
     window24 = sorted(rng(d0 - c["RF_window_hours"] * H, d0), key=lambda h: h["dt"])
     snow_hours = [h for h in window24 if (h.get("pty") or 0) in (2, 3)]
+
+    def _cold_snow(h):
+        return (h.get("pty") or 0) in (2, 3) and h.get("T") is not None and h["T"] <= c["RF_snow_temp_max"]
+
+    cold_snow_hours = [h for h in window24 if _cold_snow(h)]
     snow_deps = [h["dep"] for h in snow_hours if h["dep"] is not None]
     snow_dep_min = min(snow_deps) if snow_deps else None
-    snow_run_hours = longest_consecutive_run(window24, lambda h: (h.get("pty") or 0) in (2, 3))
-    snow_precip_sum = sum(h.get("pcp") or 0 for h in snow_hours)
+    snow_run_hours = longest_consecutive_run(window24, _cold_snow)
+    snow_precip_sum = sum(h.get("pcp") or 0 for h in cold_snow_hours)
     snow_sno_seen = any((h.get("sno") or 0) > 0 for h in snow_hours)
     snow_accumulated = (snow_run_hours >= c["RF_min_consecutive_hours"]
                         or snow_precip_sum >= c["RF_snow_precip_mm"] or snow_sno_seen)
@@ -476,7 +488,7 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         "type": "재결빙", "met": bool(REFREEZE),
         "items": [
             ("최근 눈·진눈깨비(쌓였을 가능성)", snow_accumulated,
-             f"최근 {c['RF_window_hours']}시간 중 연속 {snow_run_hours}시간"
+             f"최근 {c['RF_window_hours']}시간 중 기온 {c['RF_snow_temp_max']}℃ 이하일 때만 연속 {snow_run_hours}시간"
              f"(기준 {c['RF_min_consecutive_hours']}시간)·강수량 합 {snow_precip_sum:.1f}mm"
              f"(기준 {c['RF_snow_precip_mm']}mm)" + ("·신적설 관측" if snow_sno_seen else "")),
             ("녹을 만큼 습함", snow_dep_min is not None and snow_dep_min <= c["RF_max_dep"],

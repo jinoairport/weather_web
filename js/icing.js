@@ -39,6 +39,9 @@ const ICING_CONFIG = {
   RF_window_hours: 24,
   RF_min_consecutive_hours: 3,
   RF_snow_precip_mm: 1.0,
+  // [2026-12-22 추가] (가)·(나) 집계에 넣을 눈·진눈깨비 시간의 기온 상한 — 2026-12-21 09시
+  // 진눈깨비 1시간(기온 +2.3℃)만으로 강수량 합(나)이 채워져 헛경보가 났던 사례 대응.
+  RF_snow_temp_max: 1.0,
   RF_max_dep: 4.5,
   RF_freeze_temp: 0.0,
   PD_window_hours: 36,
@@ -523,12 +526,18 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
   // 이상이거나, (다) (실시간 단기예보에만 있는 값) 신적설(sno)이 찍힌 시간이 있으면 — 셋 중
   // 하나만 맞아도 "쌓였을 가능성"으로 본다. sno는 과거 METAR 재현에는 없는 값이라 backtest.py
   // 재현에서는 (다)가 항상 거짓으로 평가된다(사이트·알림의 실제 단기예보 입력은 sno를 그대로 줌).
+  // [2026-12-22 추가 수정] (가)·(나)는 기온 ≤ RF_snow_temp_max인 시간만 센다 — 2026-12-21
+  // 09시 진눈깨비 1시간(기온 +2.3℃)만으로 강수량 합(나)이 1mm를 채워 헛경보가 났던 사례
+  // 대응(과거 METAR는 pcp=0이라 이 조합이 재현 검증에서 걸러지지 못했었다). (다) 신적설은
+  // 그대로 기온 조건 없이 본다(실시간 예보값 자체가 "쌓인 눈"을 직접 말해주므로).
   const window24 = rng(d0 - c.RF_window_hours * H, d0);
   const snowHours = window24.filter(h => [2, 3].includes(h.pty || 0));
+  const coldSnowPred = h => [2, 3].includes(h.pty || 0) && h.T !== null && h.T !== undefined && h.T <= c.RF_snow_temp_max;
+  const coldSnowHours = window24.filter(coldSnowPred);
   const snowDeps = snowHours.map(h => h.dep).filter(v => v !== null && v !== undefined);
   const snowDepMin = snowDeps.length ? Math.min(...snowDeps) : null;
-  const snowRunHours = icingLongestConsecutiveRun(window24, h => [2, 3].includes(h.pty || 0));
-  const snowPrecipSum = snowHours.reduce((s, h) => s + (h.pcp || 0), 0);
+  const snowRunHours = icingLongestConsecutiveRun(window24, coldSnowPred);
+  const snowPrecipSum = coldSnowHours.reduce((s, h) => s + (h.pcp || 0), 0);
   const snowSnoSeen = snowHours.some(h => (h.sno || 0) > 0);
   const snowAccumulated = snowRunHours >= c.RF_min_consecutive_hours
     || snowPrecipSum >= c.RF_snow_precip_mm || snowSnoSeen;
@@ -539,8 +548,8 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     type: '재결빙', met: !!REFREEZE,
     items: [
       ['최근 눈·진눈깨비(쌓였을 가능성)', snowAccumulated,
-        `최근 ${c.RF_window_hours}시간 중 연속 ${snowRunHours}시간(기준 ${c.RF_min_consecutive_hours}시간)`
-        + `·강수량 합 ${icingPyFixed(snowPrecipSum, 1)}mm(기준 ${c.RF_snow_precip_mm}mm)`
+        `최근 ${c.RF_window_hours}시간 중 기온 ${c.RF_snow_temp_max}℃ 이하일 때만 연속 ${snowRunHours}시간`
+        + `(기준 ${c.RF_min_consecutive_hours}시간)·강수량 합 ${icingPyFixed(snowPrecipSum, 1)}mm(기준 ${c.RF_snow_precip_mm}mm)`
         + (snowSnoSeen ? '·신적설 관측' : '')],
       ['녹을 만큼 습함', snowDepMin !== null && snowDepMin <= c.RF_max_dep,
         snowDepMin !== null ? `기온-이슬점 차 ${icingPyFixed(snowDepMin, 1)}℃ (기준 ${c.RF_max_dep}℃ 이하)` : '해당 강수 없음'],
