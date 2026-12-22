@@ -1411,6 +1411,17 @@ function loadSeasonLog(targetIso) {
   }
 }
 
+/* alreadyRanThisHour·findLatestSuccessInWindow·appendFetchFailureLog(병합)가 함께 쓰는
+   "같은 시/30분 구간" 키 계산. halfHourGranularity 없으면(또는 false) 기존 1시간 단위,
+   있으면(:00~:29 / :30~:59) 30분 구간 단위. */
+function windowKeyOf(executedAt, halfHourGranularity) {
+  const s = executedAt || '';
+  const hourKey = s.slice(0, 13); // "YYYY-MM-DD HH"
+  if (!halfHourGranularity) return hourKey;
+  const minute = Number(s.slice(14, 16));
+  return `${hourKey}:${minute < 30 ? '0' : '3'}`;
+}
+
 /* 같은 시(hour)에 이미 실행된 기록이 있으면 중복 실행 — nowDisplay: "YYYY-MM-DD HH:MM".
    수동(is_manual) 기록과 조회 실패 기록(level null, appendFetchFailureLog)은 세지 않는다 —
    그래야 수동 시험이 그 시의 정기 판정을 막지 않고, 조회 실패 뒤 같은 시 보조 실행이
@@ -1418,14 +1429,68 @@ function loadSeasonLog(targetIso) {
    halfHourGranularity(=MONITOR_24H_ENABLED일 때만 true로 호출)를 주면 "시" 대신 "30분 구간"
    (:00~:29 / :30~:59) 단위로 비교한다 — false/미지정이면 기존 1시간 단위 그대로. */
 function alreadyRanThisHour(log, nowDisplay, halfHourGranularity) {
-  const keyOf = (s) => {
-    const hourKey = s.slice(0, 13); // "YYYY-MM-DD HH"
-    if (!halfHourGranularity) return hourKey;
-    const minute = Number(s.slice(14, 16));
-    return `${hourKey}:${minute < 30 ? '0' : '3'}`;
-  };
-  const nowKey = keyOf(nowDisplay);
-  return log.some(e => !e.is_manual && e.level != null && keyOf(e.executed_at || '') === nowKey);
+  const nowKey = windowKeyOf(nowDisplay, halfHourGranularity);
+  return log.some(e => !e.is_manual && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey);
+}
+
+/* [10분 간격 전환, ②] 같은 구간 안에 이미 성공 판정(alreadyRanThisHour=true)이 있을 때,
+   그 판정이 실제로 어떤 단기예보(forecast_base_date/time)를 썼는지 찾는다 — 그 뒤 새 발표가
+   공개됐으면 같은 구간이라도 재판정해야 하므로(hasNewerForecastPublished) 비교 기준이 된다.
+   같은 구간에 여러 건이 있으면 가장 나중 것(배열 뒤쪽)을 쓴다. */
+function findLatestSuccessInWindow(log, nowDisplay, halfHourGranularity) {
+  const nowKey = windowKeyOf(nowDisplay, halfHourGranularity);
+  let best = null;
+  (log || []).forEach(e => {
+    if (!e.is_manual && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey) best = e;
+  });
+  return best;
+}
+
+/* 단기예보 발표 스케줄(02,05,08,11,14,17,20,23시) 기준으로 "지금 시점에 이미 공개됐을
+   가장 최근 발표 시각"을 구한다 — js/api.js의 getBaseTime()과 같은 스케줄이지만 버퍼가
+   다르다(여기 15분은 "재판정이 필요한가"를 보수적으로 판단하기 위한 값일 뿐, 실제 조회
+   자체의 재시도 버퍼(5분)는 그대로 getBaseTime()이 따로 쓴다). */
+function latestPublishedForecastBaseTime(nowMs, icing) {
+  const dp = icing.icingKstDateParts(nowMs);
+  const totalMin = dp.h * 60 + dp.mi;
+  const baseHours = [2, 5, 8, 11, 14, 17, 20, 23];
+  const BUF = 15;
+  let base = 23;
+  for (const bh of baseHours) {
+    if (totalMin >= bh * 60 + BUF) base = bh;
+  }
+  const pad2 = (n) => String(n).padStart(2, '0');
+  let dayMs = nowMs;
+  if (base === 23 && dp.h < 3) dayMs -= 86400000;
+  const dp2 = icing.icingKstDateParts(dayMs);
+  return { base_date: `${dp2.y}${pad2(dp2.mo + 1)}${pad2(dp2.d)}`, base_time: `${pad2(base)}00` };
+}
+
+/* 직전 성공 판정이 쓴 단기예보보다 새 발표가 이미 공개됐는지 — 과거 기록(이 필드를 추가하기
+   전)처럼 forecast_base_date/time이 비어 있으면 안전하게 "새 발표 없음"(false)으로 본다
+   (정보가 없다고 과도하게 재실행하지 않기 위함). */
+function hasNewerForecastPublished(prevEntry, nowMs, icing) {
+  if (!prevEntry || !prevEntry.forecast_base_date || !prevEntry.forecast_base_time) return false;
+  const latest = latestPublishedForecastBaseTime(nowMs, icing);
+  const prevKey = String(prevEntry.forecast_base_date) + String(prevEntry.forecast_base_time);
+  const latestKey = latest.base_date + latest.base_time;
+  return latestKey > prevKey;
+}
+
+/* [10분 간격 전환, 2026-12-22] main()의 "중복 실행인가" 판단을 테스트 가능한 순수 함수로
+   분리. 호출 전에 isManual을 먼저 걸러야 한다(수동 실행은 이 함수를 아예 부르지 않음).
+   반환: { skip:true } 면 건너뛰어야 함. { skip:false, rerun:false } 면 이번 구간에 아직
+   성공 판정이 없어 그냥 실행(①). { skip:false, rerun:true, latestBase } 면 이미 성공
+   판정이 있었지만 새 단기예보가 공개돼 재판정(②, latestBase는 로그 문구용). */
+function shouldSkipDuplicateJudge(seasonLog, nowDisplay, nowMs, icing, halfHourGranularity) {
+  if (!alreadyRanThisHour(seasonLog, nowDisplay, halfHourGranularity)) {
+    return { skip: false, rerun: false };
+  }
+  const prevSuccess = findLatestSuccessInWindow(seasonLog, nowDisplay, halfHourGranularity);
+  if (!hasNewerForecastPublished(prevSuccess, nowMs, icing)) {
+    return { skip: true, rerun: false };
+  }
+  return { skip: false, rerun: true, latestBase: latestPublishedForecastBaseTime(nowMs, icing) };
 }
 
 /* 오늘(대상일) 실제로 알림을 보낸 기록 중 최고 단계 — 수동 테스트 발송은 집계에서 뺀다(통계 오염 방지) */
@@ -1544,6 +1609,11 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     types: res.types, downgrade_types: res.downgrade_types,
     caution_reason: cautionReasonTag(res),
     forecast_base: res.base,
+    // [10분 간격 전환, ②] 이번 판정이 실제로 쓴 단기예보 발표시각 — hasNewerForecastPublished가
+    // "그 뒤 새 발표가 나왔는지" 비교하는 기준(forecast_base는 "⚠12/17 20:00 발표" 같은 표시용
+    // 문자열이라 기계적으로 비교하기 어려워 구조화된 값을 따로 둔다).
+    forecast_base_date: res.forecast_base_date || null,
+    forecast_base_time: res.forecast_base_time || null,
     morning_min_temp: res.morning_min_temp,
     night_min_temp: res.night_min_temp,
     last_rain_time: res.last_rain_time, last_rain_ms: res.last_rain_ms,
@@ -1616,16 +1686,31 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
 
 /* 기상청 조회 실패(또는 목업·캐시된 옛 예보로만 응답되어 신뢰할 수 없는 경우) — 판정값 없이 기록만 남긴다.
    target을 모르는 경우(icingRunJudge가 아예 예외를 던진 경우)도 있어 target을 별도로 받는다. */
-function appendFetchFailureLog(targetIso, reason, nowDisplay) {
+function appendFetchFailureLog(targetIso, reason, nowDisplay, halfHourGranularity) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(targetIso)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
   try { log = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log = []; }
-  log.push({
-    executed_at: nowDisplay, is_manual: false, target: targetIso,
-    level: null, level_name: '조회 실패', reason,
-    sent: false, alert_kind: null,
-  });
+  // [10분 간격 전환, 2026-12-22] 같은 구간(halfHourGranularity=true면 30분, 아니면 1시간) 안에서
+  // 실패가 반복되면(①에 따라 다음 10분 신호가 자동 재시도) 매번 새 항목을 추가하지 않고 마지막
+  // 항목을 갱신한다 — 안 그러면 장애가 길어질 때 기록이 최대 3배로 불어나고,
+  // countConsecutiveWeatherFailures(연속 실패 4회=2시간 가정)도 훨씬 빨리 임계값에 도달해
+  // 이상 알림이 너무 일찍(10분 간격이면 최악 40분 만에) 나간다 — 이 병합으로 "기록 1건=구간
+  // 1개"가 유지되어 기존 임계값(4회=2시간) 그대로 쓸 수 있다.
+  const last = log[log.length - 1];
+  if (last && !last.is_manual && last.level_name === '조회 실패'
+    && windowKeyOf(last.executed_at, halfHourGranularity) === windowKeyOf(nowDisplay, halfHourGranularity)) {
+    last.executed_at = nowDisplay;
+    last.reason = reason;
+    last.retry_count_this_window = (last.retry_count_this_window || 1) + 1;
+  } else {
+    log.push({
+      executed_at: nowDisplay, is_manual: false, target: targetIso,
+      level: null, level_name: '조회 실패', reason,
+      sent: false, alert_kind: null,
+      retry_count_this_window: 1,
+    });
+  }
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
 
@@ -2043,7 +2128,10 @@ async function sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshTok
    정상 대응하도록 — 하루 단위가 아니라 "지금 장애가 진행 중인가"를 직접 추적하는
    상태 파일(in_outage)로 관리한다(sendAnomalyAlert의 날짜별 category 제한과는 무관). */
 const WEATHER_OUTAGE_STATE_PATH = path.join(ROOT, 'data', 'weather-outage-state.json');
-const WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD = 4; // 30분 간격 실행 기준 4회 = 2시간
+// [10분 간격 전환, 2026-12-22] appendFetchFailureLog가 같은 30분 구간의 반복 실패를 1건으로
+// 병합하므로("기록 1건=구간 1개"), Apps Script 트리거가 10분 간격이 돼도 이 값은 그대로 둔다
+// (바꾸지 않으면 4회=2시간이 깨지지 않는다 — 병합이 없었다면 최악 40분 만에 도달했을 것).
+const WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD = 4; // 30분 구간 기준 4회 = 2시간
 const WEATHER_OUTAGE_HOURS_THRESHOLD = 2;
 
 function loadWeatherOutageState(statePath) {
@@ -2848,11 +2936,23 @@ async function main() {
 
   // 1) 같은 시(hour)에 이미 실행된 기록이 있으면 아무것도 하지 않고 종료(수동 실행은 항상 진행)
   //    MONITOR_24H_ENABLED면 30분 간격 실행이므로 "시" 대신 "30분 구간" 단위로 중복을 본다.
-  if (!isManual && alreadyRanThisHour(seasonLog, nowDisplay, MONITOR_24H_ENABLED)) {
-    const dupLabel = MONITOR_24H_ENABLED ? `${nowDisplay.slice(0, 13)}시 ${Number(nowDisplay.slice(14, 16)) < 30 ? '전반(:00~:29)' : '후반(:30~:59)'}` : `${nowDisplay.slice(0, 13)}시`;
-    console.log(`건너뜀: 중복 실행 — ${dupLabel}에 이미 실행된 기록이 있어 종료합니다.`);
-    setRanOutput('false');
-    return;
+  //    [10분 간격 전환, 2026-12-22] Apps Script 트리거가 30분 → 10분으로 바뀌어도 이 자체는
+  //    그대로 둔다 — 같은 구간에 성공 판정이 없으면(실패만 있었거나 아직 한 번도 안 돌았으면)
+  //    alreadyRanThisHour가 false를 반환해 아래로 내려가 그대로 실행된다(① 실패 구간은 다음
+  //    10분 신호가 자동 재시도). 여기서 새로 추가하는 것은 "성공 판정이 이미 있어도, 그 뒤
+  //    새 단기예보가 공개됐으면 그래도 실행"(②)뿐이다 — 판단 자체는 shouldSkipDuplicateJudge로
+  //    분리해 테스트 가능하게 한다(tests/judge_10min_cadence.test.js).
+  const dupLabel = MONITOR_24H_ENABLED ? `${nowDisplay.slice(0, 13)}시 ${Number(nowDisplay.slice(14, 16)) < 30 ? '전반(:00~:29)' : '후반(:30~:59)'}` : `${nowDisplay.slice(0, 13)}시`;
+  if (!isManual) {
+    const decision = shouldSkipDuplicateJudge(seasonLog, nowDisplay, nowMs, icing, MONITOR_24H_ENABLED);
+    if (decision.skip) {
+      console.log(`건너뜀: 중복 실행 — ${dupLabel}에 이미 성공 판정이 있고 새 단기예보 공개도 없어 종료합니다.`);
+      setRanOutput('false');
+      return;
+    }
+    if (decision.rerun) {
+      console.log(`실행: ${dupLabel}에 이미 성공 판정이 있었지만 새 단기예보(${decision.latestBase.base_date} ${decision.latestBase.base_time}) 공개 — 재판정합니다.`);
+    }
   }
 
   setRanOutput('true');
@@ -2906,7 +3006,7 @@ async function main() {
     res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { metarPastHours });
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
-    appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay);
+    appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay, MONITOR_24H_ENABLED);
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
     await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     try {
@@ -2987,7 +3087,7 @@ async function main() {
         ? `목업·옛 예보 응답(base=${res.base})`
         : `핵심 구간 ${criticalMissing}시간 누락`;
       const kindsSummary = weatherRetryDetails.map(d => `${d.attempt === 0 ? '최초' : d.attempt + '회'}:${d.kind}`).join(', ');
-      appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패, getVilageFcst — ${kindsSummary})`, nowDisplay);
+      appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패, getVilageFcst — ${kindsSummary})`, nowDisplay, MONITOR_24H_ENABLED);
       await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
       await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
       // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
@@ -3223,6 +3323,8 @@ module.exports = {
   buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
   WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
+  windowKeyOf, findLatestSuccessInWindow, latestPublishedForecastBaseTime, hasNewerForecastPublished,
+  shouldSkipDuplicateJudge, appendFetchFailureLog,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,
   loadFixtureRes, buildSampleReassessUp, prefixSampleTag, SAMPLE_SPECS,
   collectLiveObs, loadLiveObs, liveObsFailureNote, liveObsForDisplay, parseMetarIwxxm,
