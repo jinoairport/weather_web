@@ -525,9 +525,15 @@ function getAccumPcpToday() {
    같은 프로세스 안에서 다른 격자로 한 번 더 조회할 때(예: 결빙 판정의 (95,76) 시험 조회)
    그대로 두면 실패 시 "방금 다른 격자로 받은 성공값"이 섞여 나올 수 있다 — 그래서
    그런 임시/시험 조회는 반드시 bypassCache:true로 불러 완전히 격리한다. 기본값(false)은
-   기존 동작과 100% 동일 — 사이트·결빙 판정 본 조회는 전혀 영향받지 않는다. */
+   기존 동작과 100% 동일 — 사이트·결빙 판정 본 조회는 전혀 영향받지 않는다.
+   opts.forIcing: true면(2026-12-22 추가) 결빙 판정 쪽(icing.html·scripts/icing-notify.js)
+   에서만 쓰는 호출이라는 뜻 — 결과를 결빙 판정이 전혀 읽지 않는 세 가지(누적강수량 원장
+   backfillPcpLedger, 현재 초단기실황 fetchUltraNcst, 이 함수 안의 fetchWeatherWarning —
+   특보는 icing-notify.js가 이미 별도로 직접 조회해 쓰고 있어 여기 결과는 버려지고 있었다)를
+   건너뛴다. index.html(js/app.js)은 이 플래그를 주지 않으므로 기존 동작과 100% 동일하다. */
 async function fetchWeatherData(mode, opts) {
   const bypassCache = !!(opts && opts.bypassCache);
+  const forIcing = !!(opts && opts.forIcing);
   if (!CONFIG.API_KEY) {
     console.info('API 키 없음 → 목업 데이터 사용');
     return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '목업', weatherWarnings: [] };
@@ -551,16 +557,19 @@ async function fetchWeatherData(mode, opts) {
 
     const baseTimeDisplay = `${base_date.slice(4,6)}/${base_date.slice(6,8)} ${base_time.slice(0,2)}:00 발표`;
 
-    const [warnings, ncst] = await Promise.allSettled([
-      fetchWeatherWarning(),
-      fetchUltraNcst(),
-    ]);
+    const [warnings, ncst] = forIcing
+      ? [{ status: 'fulfilled', value: [] }, { status: 'fulfilled', value: null }]
+      : await Promise.allSettled([
+          fetchWeatherWarning(),
+          fetchUltraNcst(),
+        ]);
 
     const { dailyRows, hourlyRows } = parseVilageFcst(vilageItems);
     // 누적강수량 원장(_PCP_LEDGER_KEY)은 날짜로만 구분되고 격자로 구분되지 않는다 —
     // bypassCache 호출(다른 격자로 잠깐 조회하는 시험 경로)이 그 사이 빈 시간대를
     // 엉뚱한 격자 값으로 채워버리지 않도록 이 경로에서는 백필을 건너뛴다.
-    if (!bypassCache) {
+    // forIcing도 건너뛴다(결빙 판정은 누적강수량을 전혀 읽지 않음 — 위 주석 참고).
+    if (!bypassCache && !forIcing) {
       try { await backfillPcpLedger(); } catch (e) { console.warn('[누적강수량 백필 실패]', e.message); }
     }
     const weatherWarnings = warnings.status === 'fulfilled' ? warnings.value : [];

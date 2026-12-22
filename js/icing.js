@@ -1106,7 +1106,7 @@ async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, recent
   target = target || icingDefaultTarget(nowMs);
 
   const bypassCache = !!(opts && opts.bypassCache);
-  const data = await fetchWeatherData('normal', bypassCache ? { bypassCache: true } : undefined);
+  const data = await fetchWeatherData('normal', { bypassCache, forIcing: true });
   const hours = await icingCollectHours(target, data.hourlyRows || [], onProgress);
   const res = icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs);
   res.base = data.baseTimeDisplay || '-';
