@@ -434,7 +434,7 @@ async function runGrid9576Test(icing, target, res96) {
     // 격자로 구분되지 않으므로, 끄지 않으면 이 조회가 실패했을 때 방금 (96,76)으로 받은
     // 성공값이 "(95,76) 결과"인 것처럼 섞여 나올 수 있다 — 그래서 이 시험 조회만은 그
     // 폴백을 아예 읽지도 쓰지도 않게 한다(운영 (96,76) 조회·캐시는 전혀 건드리지 않음).
-    data9576 = await global.fetchWeatherData('normal', { bypassCache: true });
+    data9576 = await global.fetchWeatherData('normal', { bypassCache: true, forIcing: true });
   } finally {
     global.CONFIG.NX = savedNX;
     global.CONFIG.NY = savedNY;
@@ -1607,6 +1607,9 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     // weather_retry_recovered는 재조회를 한 번이라도 했을 때만 true/false(안 했으면 null)
     weather_retry_count: weatherRetry ? weatherRetry.attempts : 0,
     weather_retry_recovered: weatherRetry ? weatherRetry.recovered : null,
+    // 시도별 실패 상세(API 이름·오류 종류·몇 번째 시도) — 재조회가 한 번도 없었으면 빈 배열.
+    // 키·토큰·URL은 담지 않는다(weatherErrorKind는 timeout/network/http/code 등 분류값만 담음).
+    weather_retry_details: (weatherRetry && weatherRetry.details) || [],
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -2887,6 +2890,16 @@ async function main() {
   // 기상청 재조회 횟수·최종 성공 여부(재조회로 살아난 경우 포함) — 판정 기록에 그대로 남긴다.
   let weatherRetryAttempts = 0;
   let weatherRetryRecovered = null; // null=재조회 자체가 없었음(1차에서 바로 정상)
+  // 시도별 실패 상세(API 이름·오류 종류·몇 번째 시도) — 키·토큰·URL은 절대 담지 않는다.
+  // fetchWeatherData(forIcing:true)의 유일한 호출은 getVilageFcst(단기예보)뿐이므로 API 이름은
+  // 항상 이것이고, kind는 js/api.js kmaFetch가 붙이는 timeout/network/http/code 중 하나다.
+  // 실패 원인이 기상청 호출 자체의 오류가 아니라(예: 정상 응답인데 핵심 구간이 비어 있음)
+  // errorKind가 없을 수도 있다 — 그 경우 'critical_missing_no_error'로 구분해 남긴다.
+  const weatherRetryDetails = [];
+  function weatherErrorKind(r, staleFlag) {
+    if (r && r.errorKind) return r.errorKind;
+    return staleFlag ? 'stale_no_error_kind' : 'critical_missing_no_error';
+  }
 
   let res;
   try {
@@ -2929,6 +2942,7 @@ async function main() {
   let criticalMissing = countCriticalMissingHours(icing, res);
   if (stale || criticalMissing >= 3) {
     networkIssueDetected = true;
+    weatherRetryDetails.push({ attempt: 0, api: 'getVilageFcst', kind: weatherErrorKind(res, stale) });
     let recovered = false;
     for (let attempt = 0; attempt < WEATHER_RETRY_DELAYS_MS.length; attempt += 1) {
       const reasonNow = stale
@@ -2954,9 +2968,12 @@ async function main() {
           res = res2;
           stale = stale2;
           criticalMissing = criticalMissing2;
+        } else {
+          weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: weatherErrorKind(res2, stale2) });
         }
       } catch (e) {
         console.log(`기상청 재조회 ${attempt + 1}회차: 예외(${e && e.message ? e.message : e})`);
+        weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: (e && e.kind) || 'exception' });
       }
       console.log(`기상청 재조회 ${attempt + 1}회차: ${retryOk ? '성공' : '실패'}`);
       if (retryOk) {
@@ -2969,7 +2986,8 @@ async function main() {
       const reason = stale
         ? `목업·옛 예보 응답(base=${res.base})`
         : `핵심 구간 ${criticalMissing}시간 누락`;
-      appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패)`, nowDisplay);
+      const kindsSummary = weatherRetryDetails.map(d => `${d.attempt === 0 ? '최초' : d.attempt + '회'}:${d.kind}`).join(', ');
+      appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패, getVilageFcst — ${kindsSummary})`, nowDisplay);
       await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
       await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
       // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
@@ -3078,7 +3096,7 @@ async function main() {
   if (!messages) {
     console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
     const ref0 = await maybeCollectReferenceData();
-    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing, undefined, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing, undefined, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
     return;
   }
 
@@ -3110,7 +3128,7 @@ async function main() {
   } catch (e) {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 토큰 갱신 실패: ${e.message}`, nowDisplay);
     const refF = await maybeCollectReferenceData();
-    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
+    appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
     fail(`카카오 토큰 갱신 실패: ${e.message}`);
     return;
   }
@@ -3178,7 +3196,7 @@ async function main() {
   const sentOverall = meSent || (sendToFriends && friendsSent ? friendsSent.successCount > 0 : false);
 
   // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다.
-  appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered }, snowHit);
+  appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
 
   // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로 처리한다.
   if (!meSent) {

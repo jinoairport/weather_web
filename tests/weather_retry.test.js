@@ -45,28 +45,59 @@ const baseRes = {
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
 }
 
-// 2. 재조회 2회 후 성공
+// 2. 재조회 2회 후 성공 — 시도별 상세(최초 실패 + 1회차 실패, API 이름·오류 종류 포함)도 그대로 기록
 {
+  const details2 = [
+    { attempt: 0, api: 'getVilageFcst', kind: 'timeout' },
+    { attempt: 1, api: 'getVilageFcst', kind: 'network' },
+  ];
   const log = withCapturedWrite(() => {
     n.appendIcingLog(baseRes, false, null, false, '2026-12-17 20:21', null, null, null, undefined,
-      { attempts: 2, recovered: true });
+      { attempts: 2, recovered: true, details: details2 });
   });
   const e = log[log.length - 1];
   check('2. 재조회 2회 후 성공 -> count=2, recovered=true',
     e.weather_retry_count === 2 && e.weather_retry_recovered === true,
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
+  check('2b. 시도별 상세 기록(API 이름·오류 종류·시도 번호) 그대로 저장됨',
+    JSON.stringify(e.weather_retry_details) === JSON.stringify(details2),
+    JSON.stringify(e.weather_retry_details));
 }
 
-// 3. 재조회 3회(확장된 전체 단계: 90초·3분·5분) 모두 실패
+// 3. 재조회 3회(확장된 전체 단계: 90초·3분·5분) 모두 실패 — 4건(최초+3회차) 상세 전부 기록
 {
+  const details3 = [
+    { attempt: 0, api: 'getVilageFcst', kind: 'http' },
+    { attempt: 1, api: 'getVilageFcst', kind: 'http' },
+    { attempt: 2, api: 'getVilageFcst', kind: 'code' },
+    { attempt: 3, api: 'getVilageFcst', kind: 'critical_missing_no_error' },
+  ];
   const log = withCapturedWrite(() => {
     n.appendIcingLog(baseRes, false, null, false, '2026-12-17 20:21', null, null, null, undefined,
-      { attempts: 3, recovered: false });
+      { attempts: 3, recovered: false, details: details3 });
   });
   const e = log[log.length - 1];
   check('3. 재조회 3회 모두 실패 -> count=3, recovered=false',
     e.weather_retry_count === 3 && e.weather_retry_recovered === false,
     `count=${e.weather_retry_count} recovered=${e.weather_retry_recovered}`);
+  check('3b. 4건(최초+재조회 3회) 상세 전부 기록, 몇 번째 시도인지 포함',
+    e.weather_retry_details.length === 4 && e.weather_retry_details[3].attempt === 3,
+    JSON.stringify(e.weather_retry_details));
+  check('3c. 상세 기록에 키·토큰·URL 패턴이 전혀 없음(허용된 분류값만)',
+    !/https?:\/\/|serviceKey|token|secret/i.test(JSON.stringify(e.weather_retry_details)),
+    JSON.stringify(e.weather_retry_details));
+}
+
+// 3d. weatherRetry.details 자체가 없을 때(details 미전달)도 빈 배열로 안전하게 기본값 처리
+{
+  const log = withCapturedWrite(() => {
+    n.appendIcingLog(baseRes, false, null, false, '2026-12-17 20:21', null, null, null, undefined,
+      { attempts: 1, recovered: true });
+  });
+  const e = log[log.length - 1];
+  check('3d. details 미전달 -> weather_retry_details=[](회귀 없음)',
+    Array.isArray(e.weather_retry_details) && e.weather_retry_details.length === 0,
+    JSON.stringify(e.weather_retry_details));
 }
 
 // 4. 예산 부족으로 중간(2회)에 포기한 경우도 실제 시도 횟수 그대로 기록(4가 아니라 2)
