@@ -41,8 +41,12 @@ CONFIG = {
     "FROST_dep_max": 1.5,           # 기온-이슬점 차 이하(℃)
     "FROST_min_hours": 2,
     # 재결빙(주의) — 최근 내린 눈·진눈깨비가 녹지 않고 남았다가 다시 어는 경우
-    "RF_window_hours": 48,
-    "RF_min_snow_hours": 2,
+    # [2026-12-22 수정] 48h/시간수 기준 → 24h/연속시간(또는 실시간 적설 신호) 기준으로 변경.
+    # 적설 여부와 무관하게 "눈·진눈깨비 2시간 이상"만 보던 것을, 실제로 쌓였을 가능성이 있는
+    # 경우(한 번에 오래 이어졌거나, 강수량·신적설이 찍힘)로 좁힌다.
+    "RF_window_hours": 24,
+    "RF_min_consecutive_hours": 3,
+    "RF_snow_precip_mm": 1.0,
     "RF_max_dep": 4.5,
     "RF_freeze_temp": 0.0,
     # 물고임 잔류(주의) — 최근 많은 비가 배수 안 되는 구간에 남아 있다가 어는 경우
@@ -114,6 +118,24 @@ def sunrise(d, lat=CONFIG["lat"], lon=CONFIG["lon"]):
 
 def is_precip(h):
     return (h.get("pty") or 0) > 0 or (h.get("pcp") or 0) > 0
+
+
+def longest_consecutive_run(hours_sorted, pred):
+    """시간순 정렬된 hours_sorted 중 조건 pred를 만족하는 시간이 '끊기지 않고(1시간 간격)'
+    이어진 가장 긴 구간의 길이(시간). 재결빙(⑥)의 '연속 n시간 이상' 판정에 쓴다 — 적설량
+    자료가 없는 과거 관측으로는 "산발적 트레이스"와 "한동안 이어진 눈"을 구분할 수 없어
+    대신 쓰는 지표."""
+    best = cur = 0
+    prev_dt = None
+    H = timedelta(hours=1)
+    for h in hours_sorted:
+        if pred(h):
+            cur = cur + 1 if (prev_dt is not None and h["dt"] == prev_dt + H) else 1
+            best = max(best, cur)
+        else:
+            cur = 0
+        prev_dt = h["dt"]
+    return best
 
 
 PTY_NAME = {0: "", 1: "비", 2: "비/눈", 3: "눈", 4: "소나기"}
@@ -430,26 +452,40 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
         }})
 
     # ---- 재결빙(주의) — 최근 내린 눈·진눈깨비가 녹지 않고 남았다가 다시 어는 경우
-    window48 = rng(d0 - c["RF_window_hours"] * H, d0)
-    snow_hours = [h for h in window48 if (h.get("pty") or 0) in (2, 3)]
+    # [2026-12-22 수정] "48시간 중 눈 2시간 이상"(적설 여부 무관)이던 기준을, 실제로 쌓였을
+    # 가능성이 있는 경우로 좁혔다: 24시간 이내에 (가) 눈·진눈깨비가 끊기지 않고 연속
+    # RF_min_consecutive_hours시간 이상 이어졌거나, (나) 그 시간 강수량 합이 RF_snow_precip_mm
+    # 이상이거나, (다) (실시간 단기예보에만 있는 값) 신적설(sno)이 찍힌 시간이 있으면 — 셋 중
+    # 하나만 맞아도 "쌓였을 가능성"으로 본다. sno는 과거 관측(METAR) 재현에는 없는 값이라
+    # 백테스트에서는 (다)가 항상 거짓으로 평가된다(해당 분기 자체가 사라지는 게 아니라
+    # 자료가 없어 실행이 안 되는 것 — 운영에서는 단기예보가 매시간 sno를 주므로 정상 동작).
+    window24 = sorted(rng(d0 - c["RF_window_hours"] * H, d0), key=lambda h: h["dt"])
+    snow_hours = [h for h in window24 if (h.get("pty") or 0) in (2, 3)]
     snow_deps = [h["dep"] for h in snow_hours if h["dep"] is not None]
     snow_dep_min = min(snow_deps) if snow_deps else None
+    snow_run_hours = longest_consecutive_run(window24, lambda h: (h.get("pty") or 0) in (2, 3))
+    snow_precip_sum = sum(h.get("pcp") or 0 for h in snow_hours)
+    snow_sno_seen = any((h.get("sno") or 0) > 0 for h in snow_hours)
+    snow_accumulated = (snow_run_hours >= c["RF_min_consecutive_hours"]
+                        or snow_precip_sum >= c["RF_snow_precip_mm"] or snow_sno_seen)
     rf_morning_min = min((h["T"] for h in morning), default=None)
-    REFREEZE = (len(snow_hours) >= c["RF_min_snow_hours"] and snow_dep_min is not None
+    REFREEZE = (snow_accumulated and snow_dep_min is not None
                 and snow_dep_min <= c["RF_max_dep"] and rf_morning_min is not None
                 and rf_morning_min <= c["RF_freeze_temp"])
     checks.append({
         "type": "재결빙", "met": bool(REFREEZE),
         "items": [
-            ("최근 눈·진눈깨비", len(snow_hours) >= c["RF_min_snow_hours"],
-             f"최근 {c['RF_window_hours']}시간 중 {len(snow_hours)}시간 (기준 {c['RF_min_snow_hours']}시간 이상)"),
+            ("최근 눈·진눈깨비(쌓였을 가능성)", snow_accumulated,
+             f"최근 {c['RF_window_hours']}시간 중 연속 {snow_run_hours}시간"
+             f"(기준 {c['RF_min_consecutive_hours']}시간)·강수량 합 {snow_precip_sum:.1f}mm"
+             f"(기준 {c['RF_snow_precip_mm']}mm)" + ("·신적설 관측" if snow_sno_seen else "")),
             ("녹을 만큼 습함", snow_dep_min is not None and snow_dep_min <= c["RF_max_dep"],
              f"기온-이슬점 차 {snow_dep_min:.1f}℃ (기준 {c['RF_max_dep']}℃ 이하)" if snow_dep_min is not None else "해당 강수 없음"),
             ("새벽 영하", rf_morning_min is not None and rf_morning_min <= c["RF_freeze_temp"],
              f"00~08시 최저 {rf_morning_min:.0f}℃ (기준 {c['RF_freeze_temp']:.0f}℃ 이하)" if rf_morning_min is not None else "자료 없음"),
         ],
         "metrics": {
-            "최근 눈·진눈깨비": {"cur": len(snow_hours), "thr": c["RF_min_snow_hours"], "unit": "시간", "dir": "gte"},
+            "최근 눈·진눈깨비(쌓였을 가능성)": {"cur": snow_run_hours, "thr": c["RF_min_consecutive_hours"], "unit": "시간", "dir": "gte"},
             "녹을 만큼 습함": {"cur": snow_dep_min, "thr": c["RF_max_dep"], "unit": "℃", "dir": "lte"},
             "새벽 영하": {"cur": rf_morning_min, "thr": c["RF_freeze_temp"], "unit": "℃", "dir": "lte"},
         }})
@@ -590,7 +626,7 @@ def judge(hours, target, ai_models=None, prev_evening_ts=None, recent_ground_ts=
                            and by[t]["wsd"] < c["FROST_wind_max"] and ai_preds[t] <= theta
                            and by[t].get("Td") is not None and ai_preds[t] <= by[t]["Td"]]
         FROST_ai = len(frost_ai_hours) >= k
-        REFREEZE_ai = (len(snow_hours) >= c["RF_min_snow_hours"] and snow_dep_min is not None
+        REFREEZE_ai = (snow_accumulated and snow_dep_min is not None
                         and snow_dep_min <= c["RF_max_dep"] and gate_morning)
         PUDDLE_ai = total_pcp >= c["PD_min_mm"] and gate_morning
         ws_ai_hours = [t for t in ai_preds if d0 <= t < d0 + 9 * H and ai_preds[t] <= c["WS_freeze_temp"]]

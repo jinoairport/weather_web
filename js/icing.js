@@ -33,8 +33,12 @@ const ICING_CONFIG = {
   FROST_dew_max: 0.0,
   FROST_dep_max: 1.5,
   FROST_min_hours: 2,
-  RF_window_hours: 48,
-  RF_min_snow_hours: 2,
+  // [2026-12-22 수정] 48h/시간수 기준 → 24h/연속시간(또는 실시간 적설 신호) 기준으로 변경.
+  // 적설 여부와 무관하게 "눈·진눈깨비 2시간 이상"만 보던 것을, 실제로 쌓였을 가능성이 있는
+  // 경우(한 번에 오래 이어졌거나, 강수량·신적설이 찍힘)로 좁힌다 — RF_snow_accumulated_* 참고.
+  RF_window_hours: 24,
+  RF_min_consecutive_hours: 3,
+  RF_snow_precip_mm: 1.0,
   RF_max_dep: 4.5,
   RF_freeze_temp: 0.0,
   PD_window_hours: 36,
@@ -183,6 +187,23 @@ function icingPyFixed(x, digits) {
 
 function icingIsPrecip(h) {
   return (h.pty || 0) > 0 || (h.pcp || 0) > 0;
+}
+
+/* 시간순 정렬된 hoursSorted 중 pred를 만족하는 시간이 끊기지 않고(1시간 간격) 이어진 가장 긴
+   구간의 길이(시간) — icing_rules.py longest_consecutive_run()과 동일, 재결빙(⑥) 전용. */
+function icingLongestConsecutiveRun(hoursSorted, pred) {
+  let best = 0, cur = 0, prevDt = null;
+  const H = 3600000;
+  hoursSorted.forEach(h => {
+    if (pred(h)) {
+      cur = (prevDt !== null && h.dt === prevDt + H) ? cur + 1 : 1;
+      best = Math.max(best, cur);
+    } else {
+      cur = 0;
+    }
+    prevDt = h.dt;
+  });
+  return best;
 }
 
 /* Stull(2011) 근사식으로 습구온도 계산 (RH는 5~99%로 제한) — icing_rules.py wetbulb()와 동일 */
@@ -496,25 +517,38 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
   });
 
   // ---- 재결빙(주의) — 최근 내린 눈·진눈깨비가 녹지 않고 남았다가 다시 어는 경우
-  const window48 = rng(d0 - c.RF_window_hours * H, d0);
-  const snowHours = window48.filter(h => [2, 3].includes(h.pty || 0));
+  // [2026-12-22 수정] "48시간 중 눈 2시간 이상"(적설 여부 무관)이던 기준을, 실제로 쌓였을
+  // 가능성이 있는 경우로 좁혔다: 24시간 이내에 (가) 눈·진눈깨비가 끊기지 않고 연속
+  // RF_min_consecutive_hours시간 이상 이어졌거나, (나) 그 시간 강수량 합이 RF_snow_precip_mm
+  // 이상이거나, (다) (실시간 단기예보에만 있는 값) 신적설(sno)이 찍힌 시간이 있으면 — 셋 중
+  // 하나만 맞아도 "쌓였을 가능성"으로 본다. sno는 과거 METAR 재현에는 없는 값이라 backtest.py
+  // 재현에서는 (다)가 항상 거짓으로 평가된다(사이트·알림의 실제 단기예보 입력은 sno를 그대로 줌).
+  const window24 = rng(d0 - c.RF_window_hours * H, d0);
+  const snowHours = window24.filter(h => [2, 3].includes(h.pty || 0));
   const snowDeps = snowHours.map(h => h.dep).filter(v => v !== null && v !== undefined);
   const snowDepMin = snowDeps.length ? Math.min(...snowDeps) : null;
+  const snowRunHours = icingLongestConsecutiveRun(window24, h => [2, 3].includes(h.pty || 0));
+  const snowPrecipSum = snowHours.reduce((s, h) => s + (h.pcp || 0), 0);
+  const snowSnoSeen = snowHours.some(h => (h.sno || 0) > 0);
+  const snowAccumulated = snowRunHours >= c.RF_min_consecutive_hours
+    || snowPrecipSum >= c.RF_snow_precip_mm || snowSnoSeen;
   const rfMorningMin = morning.length ? Math.min(...morning.map(h => h.T)) : null;
-  const REFREEZE = snowHours.length >= c.RF_min_snow_hours && snowDepMin !== null
+  const REFREEZE = snowAccumulated && snowDepMin !== null
     && snowDepMin <= c.RF_max_dep && rfMorningMin !== null && rfMorningMin <= c.RF_freeze_temp;
   checks.push({
     type: '재결빙', met: !!REFREEZE,
     items: [
-      ['최근 눈·진눈깨비', snowHours.length >= c.RF_min_snow_hours,
-        `최근 ${c.RF_window_hours}시간 중 ${snowHours.length}시간 (기준 ${c.RF_min_snow_hours}시간 이상)`],
+      ['최근 눈·진눈깨비(쌓였을 가능성)', snowAccumulated,
+        `최근 ${c.RF_window_hours}시간 중 연속 ${snowRunHours}시간(기준 ${c.RF_min_consecutive_hours}시간)`
+        + `·강수량 합 ${icingPyFixed(snowPrecipSum, 1)}mm(기준 ${c.RF_snow_precip_mm}mm)`
+        + (snowSnoSeen ? '·신적설 관측' : '')],
       ['녹을 만큼 습함', snowDepMin !== null && snowDepMin <= c.RF_max_dep,
         snowDepMin !== null ? `기온-이슬점 차 ${icingPyFixed(snowDepMin, 1)}℃ (기준 ${c.RF_max_dep}℃ 이하)` : '해당 강수 없음'],
       ['새벽 영하', rfMorningMin !== null && rfMorningMin <= c.RF_freeze_temp,
         rfMorningMin !== null ? `00~08시 최저 ${icingPyFixed(rfMorningMin, 0)}℃ (기준 ${icingPyFixed(c.RF_freeze_temp, 0)}℃ 이하)` : '자료 없음'],
     ],
     metrics: {
-      '최근 눈·진눈깨비': { cur: snowHours.length, thr: c.RF_min_snow_hours, unit: '시간', dir: 'gte' },
+      '최근 눈·진눈깨비(쌓였을 가능성)': { cur: snowRunHours, thr: c.RF_min_consecutive_hours, unit: '시간', dir: 'gte' },
       '녹을 만큼 습함': { cur: snowDepMin, thr: c.RF_max_dep, unit: '℃', dir: 'lte' },
       '새벽 영하': { cur: rfMorningMin, thr: c.RF_freeze_temp, unit: '℃', dir: 'lte' },
     },
@@ -667,7 +701,7 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
       && by[t].wsd < c.FROST_wind_max && aiPreds[t] <= theta
       && by[t].Td !== null && by[t].Td !== undefined && aiPreds[t] <= by[t].Td);
     const FROST_ai = frostAiHours.length >= k;
-    const REFREEZE_ai = snowHours.length >= c.RF_min_snow_hours && snowDepMin !== null
+    const REFREEZE_ai = snowAccumulated && snowDepMin !== null
       && snowDepMin <= c.RF_max_dep && gateMorning;
     const PUDDLE_ai = totalPcp >= c.PD_min_mm && gateMorning;
     const wsAiHours = aiPredKeys.filter(t => t >= d0 && t < d0 + 9 * H && aiPreds[t] <= c.WS_freeze_temp);
@@ -834,8 +868,10 @@ async function icingFetchObsHour(ms) {
 async function icingCollectHours(target, forecastHourlyRows, onProgress) {
   const H = 3600000;
   const d0 = icingTargetToMs(target);
-  // 재결빙(48시간)·물고임 잔류(36시간) 판정에 필요한 과거 구간까지 확보
-  const winStart = d0 - 48 * H;
+  // 재결빙(24시간, 2026-12-22 48→24 축소)·물고임 잔류(36시간) 판정에 필요한 과거 구간까지 확보 —
+  // 둘 중 더 긴 쪽만큼만 거슬러 올라가면 되므로(짧게 잡을수록 아래 초단기실황 재조회 건수도
+  // 줄어든다), 하드코딩하지 않고 CONFIG 값으로 계산한다.
+  const winStart = d0 - Math.max(ICING_CONFIG.RF_window_hours, ICING_CONFIG.PD_window_hours) * H;
   const winEnd = d0 + 24 * H;
   const nowMs = icingKstNowMs();
 
@@ -845,7 +881,9 @@ async function icingCollectHours(target, forecastHourlyRows, onProgress) {
   (forecastHourlyRows || []).forEach(r => {
     const ms = icingMsFromLocalDate(r.time);
     if (ms >= winStart && ms < winEnd) {
-      hours[ms] = { dt: ms, T: r.tmp, RH: r.reh, pty: r.pty, pcp: r.pcp, wsd: r.wsd, sky: r.sky, src: '예보' };
+      // sno(신적설, cm): 재결빙(⑥) 판정에서만 쓰는 실시간 전용 신호 — 과거 실황(초단기실황)
+      // 덮어쓰기 단계에는 값이 없으므로 그 시간은 undefined로 남는다(판정 쪽이 falsy로 처리).
+      hours[ms] = { dt: ms, T: r.tmp, RH: r.reh, pty: r.pty, pcp: r.pcp, wsd: r.wsd, sky: r.sky, sno: r.sno, src: '예보' };
     }
   });
 

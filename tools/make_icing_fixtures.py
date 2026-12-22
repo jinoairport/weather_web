@@ -28,8 +28,15 @@ TARGETS = [
 # 강수량(p01i)을 아예 보고하지 않아 검증 불가 — 아래 참고). 규칙 자체의 파이썬·JS
 # 일치만 확인하기 위해 손으로 만든 가상 시간별 자료를 쓴다(대상일을 2030년대로 표시해
 # 실제 관측일과 혼동되지 않게 한다).
-def hr(dt, T, RH, pty=0, pcp=0.0, wsd=2.0, sky=3):
-    return {"dt": dt, "T": T, "RH": RH, "pty": pty, "pcp": pcp, "wsd": wsd, "sky": sky, "src": "SYN"}
+# [2026-12-22] 재결빙도 같은 이유로 2030년대 가상 자료를 쓴다 — 실제 METAR(2025-02-13 등)는
+# 강수량(p01i)·신적설(sno) 모두 기록이 없어 새 기준의 '강수량 합'·'신적설' 분기를 검증할
+# 방법이 없고, '연속 시간' 분기만 METAR의 pty로 확인 가능하다(그래서 그 분기도 가상으로 만듦 —
+# 실제 사례는 기존처럼 window()로 뽑되 더는 재결빙 대표일로 쓰지 않는다. 아래 참고).
+def hr(dt, T, RH, pty=0, pcp=0.0, wsd=2.0, sky=3, sno=None):
+    out = {"dt": dt, "T": T, "RH": RH, "pty": pty, "pcp": pcp, "wsd": wsd, "sky": sky, "src": "SYN"}
+    if sno is not None:
+        out["sno"] = sno
+    return out
 
 
 def synthetic_fixtures():
@@ -50,6 +57,37 @@ def synthetic_fixtures():
         + [hr(datetime(2030, 2, 19, h), -1, 90, pty=0, pcp=0, wsd=1.5, sky=4) for h in (20, 21, 22, 23)]
     )
     out[d] = (d, hours)
+
+    # 재결빙(2026-12-22 24h/연속시간 기준) — 세 분기를 각각 단독으로 충족시키는 대표일.
+    # 대상일 d0 기준 24시간 창(d0-24h~d0-12h, 즉 전전날 00~11시)에만 눈·진눈깨비를 넣고
+    # 그 외(d0-12h~d0+6h, A·C3 창 / d0~ 당일, DS 창)는 전부 건조하게 비워 다른 유형과
+    # 섞이지 않게 한다. 배경(그 외 시간)은 맑지 않은 하늘(sky=3)로 서리(FROST, sky=1 조건)도
+    # 피한다. 대상일 새벽(00~08시)은 한 시간만 영하로 둔다(RF_freeze_temp 충족용).
+    def refreeze_fixture(d, snow_overrides):
+        """snow_overrides: {전전날 0시 기준 시 오프셋: (pty, pcp, sno)}"""
+        d0 = datetime.strptime(d, "%Y-%m-%d")
+        hours = [hr(d0 - timedelta(hours=24) + timedelta(hours=h), 3, 50, pty=0, pcp=0, sky=3)
+                 for h in range(0, 24)]
+        for h_idx, (pty, pcp, sno) in snow_overrides.items():
+            hours[h_idx] = hr(d0 - timedelta(hours=24) + timedelta(hours=h_idx), 0, 90,
+                               pty=pty, pcp=pcp, sky=3, sno=sno)
+        for h in range(0, 9):
+            T = -1 if h == 3 else 1
+            hours.append(hr(d0 + timedelta(hours=h), T, 60, pty=0, pcp=0, sky=3))
+        return hours
+
+    # (가) 연속 3시간 이상(강수량·신적설 없이도 충족)
+    d = "2030-03-10"
+    out[d] = (d, refreeze_fixture(d, {5: (3, 0, None), 6: (3, 0, None), 7: (3, 0, None)}))
+
+    # (나) 연속 1시간씩 2번(최장 연속 1시간, 3시간 미달)이지만 강수량 합 1.2mm(기준 1mm 이상)
+    d = "2030-03-11"
+    out[d] = (d, refreeze_fixture(d, {4: (2, 0.6, None), 8: (3, 0.6, None)}))
+
+    # (다) 연속 1시간·강수량 0(기준 미달)이지만 신적설(sno) 1.0cm 관측(실시간 단기예보 전용 값 —
+    # 과거 METAR 재현에는 없는 값이라 가상 자료로만 검증 가능)
+    d = "2030-03-12"
+    out[d] = (d, refreeze_fixture(d, {6: (2, 0, 1.0)}))
 
     return out
 
