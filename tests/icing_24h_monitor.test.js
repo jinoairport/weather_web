@@ -390,5 +390,73 @@ function check(name, cond, detail) {
   check('7d. 200자 제한 준수', msg.length <= 200, `len=${msg.length}`);
 }
 
+// ---- 8) [아침 창 지난 뒤 경보 억제, 2026-12-22] 2026-12-22 09:23 재결빙 initial 헛경보 재현
+{
+  const res = { level: 2, level_name: '주의', types: ['재결빙'] };
+  const targetIso = '2026-12-22';
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 9, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
+  });
+  check('8. 09:23 재결빙 initial 재현 -> 억제', kind === 'suppressed_after_morning', `kind=${kind}`);
+}
+
+// ---- 8b) 같은 상황, 07시(아침 창 안)라면 그대로 initial 발송
+{
+  const res = { level: 2, level_name: '주의', types: ['재결빙'] };
+  const targetIso = '2026-12-22';
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 7, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
+  });
+  check('8b. 07시 첫 주의 -> 발송(initial)', kind === 'initial', `kind=${kind}`);
+}
+
+// ---- 8c) 09시 이후라도 ⑧저녁결빙이 섞여 있으면 시각 무관하게 기존대로 발송
+{
+  const res = { level: 2, level_name: '주의', types: ['저녁결빙'] };
+  const targetIso = '2026-12-22';
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 10, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
+  });
+  check('8c. 10시 저녁결빙 -> 발송(initial, 억제 안 됨)', kind === 'initial', `kind=${kind}`);
+}
+
+// ---- 8d) 대상일이 "내일"(정오 이후 computeTarget이 넘어간 경우)이면 09시 이후라도 억제하지 않음
+{
+  const res = { level: 2, level_name: '주의', types: ['재결빙'] };
+  const targetIso = '2026-12-23'; // 오늘(todayIso)과 다름 -> 이미 다음날을 보는 판정
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 13, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
+  });
+  check('8d. 대상일=내일이면 09시 이후라도 발송(initial)', kind === 'initial', `kind=${kind}`);
+}
+
+// ---- 8e) 단계 상향(escalate)도 같은 조건이면 억제(아침 창 05~11시 밖, 11~16시 구간에서 확인 —
+//      05~11시는 maxAlerted>=2면 지속·해소 분기가 먼저 걸려 escalate 자체가 안 나온다)
+{
+  const res = { level: 3, level_name: '위험', types: ['재결빙', '결빙형'] };
+  const targetIso = '2026-12-22';
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 14, maxAlerted: 2, recentGroundTs: null, recentMetar: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
+  });
+  check('8e. 09시 이후 단계 상향 -> 억제', kind === 'suppressed_after_morning', `kind=${kind}`);
+}
+
+// ---- 8f) todayIso를 넘기지 않는 기존 호출 방식(레거시 테스트)은 영향받지 않음(회귀)
+{
+  const res = loadFixtureRes(icing, '2025-01-06'); // 위험 fixture
+  const targetIso = icing.icingTargetIso(res.target);
+  const kind = decideAlertKind({
+    res, seasonLog: [], targetIso, kstHour: 10, maxAlerted: 0, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, // todayIso 생략
+  });
+  check('8f. todayIso 생략 -> 억제 조건(targetIso===todayIso) 성립 안 해 기존대로 initial', kind === 'initial', `kind=${kind}`);
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);

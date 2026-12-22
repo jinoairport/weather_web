@@ -1622,7 +1622,7 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     freeze_start_time: res.freeze_start_time, freeze_start_ms: res.freeze_start_ms,
     precip_start_time: res.precip_start_time, precip_start_ms: res.precip_start_ms,
     freeze_avg_wind: res.freeze_avg_wind,
-    alert_kind: alertKind, // 'initial' | 'escalate' | 'cleanup' | null(발송 없음)
+    alert_kind: alertKind, // 'initial' | 'escalate' | 'cleanup' | 'suppressed_after_morning' | null(발송 없음)
     sent, // 친구·나에게 어느 한쪽이라도 성공하면 true(둘 다 독립 시도 — 아래 me_sent/friends_sent 참고)
     me_sent: sendDetail ? sendDetail.meSent : null, // true/false/null(발송 시도 자체가 없었음)
     friends_sent: sendDetail ? sendDetail.friendsSent : null, // {total, successCount, failCount} | null
@@ -2691,7 +2691,7 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
 
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
-function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing }) {
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, todayIso }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
   if (monitor24hEnabled && snowHit && snowHit.trigger) {
     const alreadySent = alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow');
@@ -2733,6 +2733,20 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     }
     if (!stillIcy && !resolvedSent) return 'morning_resolved';
     return null;
+  }
+  // [아침 창 지난 뒤 새 경보 억제, 2026-12-22] 아침 기준 유형(①~⑦, 00~08시 조건)은 대상일이
+  // 바뀌기 전(정오 이전, computeTarget 기준 "오늘")이라도 09시 이후면 그 아침은 이미 지나간
+  // 뒤라 현장에서 지금 취할 수 있는 조치가 없다 — 2026-12-22 09:23 재결빙 initial(그 전날
+  // 저녁 예보가 실측과 달랐던 탓)처럼, 이미 끝난 아침에 대해 뒤늦게 "위험"이라고 알리는 혼란을
+  // 막는다. ⑧저녁결빙(그날 저녁을 내다보는 유형)이 조금이라도 섞여 있으면 시각과 무관하게
+  // 기존대로 보낸다(res.types에 '저녁결빙'이 있으면 억제하지 않음). 지속·해소·강설·특보 등
+  // 다른 알림 종류는 이 블록보다 위에서 이미 처리됐거나(daytime_snow) 이 조건(level>=2 &&
+  // maxAlerted<2 또는 상향)과 모양이 달라 영향받지 않는다.
+  const pastMorningWindowToday = monitor24hEnabled && targetIso === todayIso && kstHour >= 9
+    && !(Array.isArray(res.types) && res.types.includes('저녁결빙'));
+  if (pastMorningWindowToday
+    && ((res.level >= 2 && maxAlerted < 2) || (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2))) {
+    return 'suppressed_after_morning';
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
   if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
@@ -3144,7 +3158,7 @@ async function main() {
   // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
-    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing,
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, todayIso: nowDisplay.slice(0, 10),
   });
 
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
@@ -3194,7 +3208,11 @@ async function main() {
   };
 
   if (!messages) {
-    console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
+    if (kind === 'suppressed_after_morning') {
+      console.log(`발송: 아침 창(00~08시) 지난 뒤 새 경보 억제(단계 ${res.level_name}) — 기록만 남기고 보내지 않음`);
+    } else {
+      console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
+    }
     const ref0 = await maybeCollectReferenceData();
     appendIcingLog(res, isManual, kind, false, nowDisplay, ref0.grid9576, ref0.shadowMetar, icing, undefined, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
     return;
