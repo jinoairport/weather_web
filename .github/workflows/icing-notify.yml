@@ -83,12 +83,16 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # 수집(collect) 실행과 판정(judge) 실행을 서로 다른 concurrency 그룹으로 분리한다 —
-    # 매시 정각 전후로 두 종류가 겹쳐 돌아도 수집 실행이 판정 실행을 큐에서 막지(또는
-    # 취소하지) 않는다. 같은 그룹 안에서는 겹치면 뒤 실행이 대기(취소하지 않음 — 둘 다
-    # 끝까지 돈 뒤 "같은 시 중복 실행" 자체 판별로 정리됨).
+    # [2026-12-23까지] 수집(collect)·판정(judge) 실행을 서로 다른 concurrency 그룹으로 분리해
+    # 뒀었다 — 매시 정각 전후로 두 종류가 겹쳐 돌아도 수집 실행이 판정 실행을 큐에서 막지(또는
+    # 취소하지) 않게 하려는 의도였다. 하지만 두 그룹 모두 같은 파일(data/obs-cache/*)에
+    # 커밋·push를 할 수 있어서, 그룹을 나눠 "동시 실행"을 허용한 것 자체가 push 경합(Run
+    # failed)의 원인이 될 수 있다는 게 확인됐다(판정 기록·실황 캐시 커밋 단계는 collect·judge
+    # 모두에 있다). 기록을 커밋하는 실행끼리는 겹치면 안 되므로 그룹을 하나로 통일한다 —
+    # collect가 judge 뒤에서 잠깐 대기하는 정도는, push 실패로 기록이 아예 유실되는 것보다 훨씬
+    # 가볍다. cancel-in-progress: false는 그대로(취소하지 않고 대기만 — 둘 다 끝까지 돈다).
     concurrency:
-      group: icing-notify-${{ ((github.event_name == 'schedule' && github.event.schedule == '17 * * * *') || github.event.inputs.mode == 'collect') && 'collect' || 'judge' }}
+      group: icing-notify-writer
       cancel-in-progress: false
     env:
       # 러너 기본 시간대(UTC)와 무관하게 동작하도록 js/icing.js 쪽에서 이미 KST 자체 계산으로
@@ -182,14 +186,71 @@ jobs:
             exit 0
           fi
           git commit -m "chore: 결빙 판정 결과·실황 캐시 자동 기록"
-          for i in 1 2 3; do
-            if git pull --rebase origin master && git push origin HEAD:master; then
-              echo "push 성공(시도 $i/3)"
-              exit 0
+
+          # [push 경합 복구 강화] 3회·5초 고정 → 6회·5~20초 무작위 대기. data/icing-log·
+          # data/obs-cache처럼 이번 실행이 스스로 만든 "자동 생성 파일"에서만 충돌이 나면
+          # rebase를 중단하고 원격 최신으로 맞춘 뒤, 이번 실행이 새로 쓴 내용만
+          # merge_auto_json.js로 다시 덧붙여 커밋한다(원격에 이미 올라간 기록은 절대 지우지
+          # 않는다). 사람이 만든 파일(코드 등)에서 충돌이 나면 지금처럼 실패 처리한다.
+          AUTO_PATHS_REGEX='^(data/icing-log/|data/obs-cache/)'
+          MAX_TRIES=6
+          try=1
+          while [ "$try" -le "$MAX_TRIES" ]; do
+            if git pull --rebase origin master >pull_out.log 2>&1; then
+              rm -f pull_out.log
+              if git push origin HEAD:master >push_out.log 2>&1; then
+                echo "push 성공(시도 $try/$MAX_TRIES)"
+                rm -f push_out.log
+                exit 0
+              fi
+              echo "push 실패(시도 $try/$MAX_TRIES) — 사유: $(tail -c 500 push_out.log | tr '\n' ' ')"
+              rm -f push_out.log
+            else
+              CONFLICTS="$(git diff --name-only --diff-filter=U 2>/dev/null || true)"
+              echo "git pull --rebase 실패(시도 $try/$MAX_TRIES) — 충돌 파일: ${CONFLICTS:-없음(네트워크·기타 오류)} / 사유: $(tail -c 500 pull_out.log | tr '\n' ' ')"
+              rm -f pull_out.log
+              if [ -n "$CONFLICTS" ]; then
+                NON_AUTO="$(printf '%s\n' "$CONFLICTS" | grep -vE "$AUTO_PATHS_REGEX" || true)"
+                if [ -z "$NON_AUTO" ]; then
+                  echo "충돌이 전부 자동 생성 파일 — 원격 최신으로 맞추고 이번 실행 기록만 다시 병합합니다"
+                  rm -rf /tmp/icing_merge_ours
+                  # 충돌 중인 작업 트리 파일에는 <<<<<<</=======/>>>>>>> 마커가 섞여 있어 그대로
+                  # 백업하면 안 된다 — rebase 시작 전 우리 커밋을 가리키던 ORIG_HEAD에서 깨끗한
+                  # 내용을 꺼낸다(git pull --rebase가 내부적으로 호출하는 git rebase가 설정해 둠).
+                  for f in $CONFLICTS; do
+                    mkdir -p "/tmp/icing_merge_ours/$(dirname "$f")"
+                    git show ORIG_HEAD:"$f" > "/tmp/icing_merge_ours/$f" 2>/dev/null || true
+                  done
+                  git rebase --abort
+                  git fetch origin master
+                  git reset --hard origin/master
+                  for f in $CONFLICTS; do
+                    node tools/icing-ref/merge_auto_json.js "$f" "/tmp/icing_merge_ours/$f"
+                  done
+                  rm -rf /tmp/icing_merge_ours
+                  git add -A -- $ADD_PATHS
+                  if git diff --cached --quiet; then
+                    echo "병합 후 변경 없음(원격에 이미 반영됨) — 성공으로 종료"
+                    exit 0
+                  fi
+                  git commit -m "chore: 결빙 판정 결과·실황 캐시 자동 기록(충돌 자동 병합)"
+                else
+                  echo "::error::사람이 만든 파일에서 충돌(${NON_AUTO}) — 자동 병합하지 않고 실패 처리합니다."
+                  git rebase --abort 2>/dev/null || true
+                  node -e "require('./scripts/icing-notify.js').sendAnomalyAlertCli('기록 push 실패(코드 충돌)').catch(e => console.error(e))" || true
+                  exit 1
+                fi
+              else
+                git rebase --abort 2>/dev/null || true
+              fi
             fi
-            echo "push 실패(시도 $i/3)"
-            sleep 5
+            try=$((try + 1))
+            if [ "$try" -le "$MAX_TRIES" ]; then
+              WAIT=$(( (RANDOM % 16) + 5 ))
+              echo "다음 재시도까지 ${WAIT}초 대기"
+              sleep "$WAIT"
+            fi
           done
-          echo "::error::판정 기록 push 3회 재시도 후에도 실패 — 카카오 발송 결과와는 별개로 이 실행은 실패 처리합니다."
+          echo "::error::판정 기록 push ${MAX_TRIES}회 재시도 후에도 실패 — 카카오 발송 결과와는 별개로 이 실행은 실패 처리합니다."
           node -e "require('./scripts/icing-notify.js').sendAnomalyAlertCli('기록 push 실패').catch(e => console.error(e))" || true
           exit 1
