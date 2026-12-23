@@ -1918,6 +1918,40 @@ async function fetchRoad15212Recent(apiHubKey, nowMs, icing) {
   };
 }
 
+/* [노면온도 측정 비교] fetchRoad15212Recent과 같은 API를 임의의 과거 시각(centerMs) 기준
+   ±2분 창으로 조회한다 — "최근"이 아니라 "측정 시각에 가장 가까운 1분 자료 한 줄"이 필요한
+   경우(현장 측정값과의 비교)에 쓴다. */
+async function fetchRoad15212AtTime(apiHubKey, centerMs, icing) {
+  const pad2 = n => String(n).padStart(2, '0');
+  const fmt = ms => {
+    const p = icing.icingKstDateParts(ms);
+    return `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}${pad2(p.mi)}`;
+  };
+  const tm1 = fmt(centerMs - 2 * 60000);
+  const tm2 = fmt(centerMs + 2 * 60000);
+  const url = `https://apihub.kma.go.kr/api/typ01/url/road_stn_obs.php?mode=1&var=${ROAD15212_STN_ID}&tm1=${tm1}&tm2=${tm2}&help=2&disp=1&authKey=${apiHubKey}`;
+  const r = await fetchRef(url);
+  const text = await r.text();
+  const lines = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  if (!lines.length) return null;
+  let best = null, bestDiffMs = Infinity;
+  for (const line of lines) {
+    const cols = line.split(',').map(s => s.trim());
+    const m = String(cols[0]).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+    if (!m) continue;
+    const ms = icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    const diff = Math.abs(ms - centerMs);
+    if (diff < bestDiffMs) { bestDiffMs = diff; best = cols; }
+  }
+  if (!best) return null;
+  return {
+    obs_time: best[0],
+    sfs_raw: Number(best[8]),
+    tr1_raw: road15212ValueOrNull(Number(best[9])),
+    ta_raw: road15212ValueOrNull(Number(best[14])),
+  };
+}
+
 /* ZIP 파일 최소 파서(의존성 없음) — road_file_down.php가 주는 zip에서 이름이 suffix로
    끝나는 항목 하나만 꺼낸다(method 0=저장, 8=deflate만 지원 — KMA 산출물은 둘 중 하나). */
 function unzipFindEntryBySuffix(buf, suffix) {
@@ -2114,6 +2148,146 @@ async function collectRoad15212Shadow(icing, nowMs) {
 
   return { tr1_result: tr1Result, ice_result: iceResult };
 }
+
+/* ===================== [노면온도 측정 입력·비교] — 현장 측정값(icing.html "노면온도 입력")을
+   덕천(15212) 노면온도·북부산(296) 지면온도/기온·공항 METAR 기온/이슬점과 맞대어 기록한다.
+   판정·알림과 전혀 무관(검증용 참고자료). Apps Script(kind=surface_temp)에서 저장된 레코드를
+   읽어와 아직 처리하지 않은 건만(source_at으로 중복 판별) data/surface-temp/<동절기>.json에
+   추가한다 — 이미 처리한 건은 재조회하지 않는다(한 번 시도하면 결과가 일부 null이어도 다시
+   시도하지 않음, 다른 저우선 참고자료와 같은 최선노력 원칙). */
+const SURFACE_TEMP_DIR = path.join(ROOT, 'data', 'surface-temp');
+
+function surfaceTempFilePath(targetIso) {
+  return path.join(SURFACE_TEMP_DIR, `${winterSeasonLabel(targetIso)}.json`);
+}
+
+function loadSurfaceTempFile(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return []; }
+}
+
+function saveSurfaceTempFile(file, arr) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(arr, null, 1), 'utf8');
+}
+
+async function fetchSurfaceTempRecords() {
+  const resp = await kakaoFetchWithTimeout(`${CHECKIN_URL}?kind=surface_temp`, { redirect: 'follow', cache: 'no-store' }, 8000);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const json = await resp.json();
+  if (!json.ok) throw new Error(json.error || '조회 실패');
+  return json.records || [];
+}
+
+/* "yyyy-MM-dd HH:mm"(우리가 저장할 때 쓰는 형식)을 우선 시도하고, 실패하면 일반 Date 파싱으로
+   대체한다(Apps Script 시트 셀 타입에 따라 Date.toString()으로 돌아올 수도 있어 — 기존 점검
+   기록의 ciParseRecordDate와 같은 이유의 방어적 처리). */
+function parseSurfaceTempMeasuredAtMs(s, icing) {
+  const direct = parseKstDisplayMs(s, icing);
+  if (direct !== null) return direct;
+  const dt = new Date(String(s || ''));
+  if (isNaN(dt.getTime())) return null;
+  const p = icing.icingKstDateParts(dt.getTime() + 9 * 3600000);
+  return icing.icingKstMs(p.y, p.mo, p.d, p.h, p.mi);
+}
+
+/* at(저장 시각) 하나만으로는 같은 분에 두 묶음(이동지역/보도동선)을 연달아 저장한 경우를
+   구분하지 못할 수 있어(저장 시각 해상도 문제), bundle·measured_at·t1·t2까지 합쳐 식별한다. */
+function surfaceTempDedupeKey(sourceAt, rec) {
+  return JSON.stringify([
+    sourceAt,
+    (rec && rec.bundle) || null,
+    (rec && rec.measured_at) || null,
+    (rec && rec.t1 === undefined) ? null : (rec && rec.t1),
+    (rec && rec.t2 === undefined) ? null : (rec && rec.t2),
+  ]);
+}
+
+function collectSurfaceTempMatches(icing, nowMs, overrides) {
+  const o = overrides || {};
+  const fetchRecords = o.fetchRecords || fetchSurfaceTempRecords;
+  const apiHubKey = o.apiHubKey !== undefined ? o.apiHubKey : cleanSecret(process.env.KMA_APIHUB_KEY);
+  return (async () => {
+    if (!apiHubKey) { console.log('노면온도 측정 비교: KMA_APIHUB_KEY 없음 — 건너뜀'); return; }
+    let raw;
+    try {
+      raw = await fetchRecords();
+    } catch (e) {
+      console.log(`노면온도 측정 비교: 기록 조회 실패(${e && e.message ? e.message : e})`);
+      return;
+    }
+    if (!Array.isArray(raw) || !raw.length) return;
+
+    const byFile = new Map(); // filePath -> { arr, seen:Set }
+    let added = 0;
+    for (const rec of raw) {
+      const sourceAt = String((rec && rec.at) || '');
+      if (!sourceAt) continue;
+      const measuredMs = parseSurfaceTempMeasuredAtMs(rec && rec.measured_at, icing);
+      if (measuredMs === null) continue;
+      // 같은 분(at)에 두 묶음(이동지역/보도동선)을 연달아 저장하면 at만으로는 하나로
+      // 뭉개질 수 있어 — bundle·measured_at·t1·t2까지 합쳐 서로 다른 저장을 구분한다.
+      const dedupeKey = surfaceTempDedupeKey(sourceAt, rec);
+      const file = surfaceTempFilePath(icing.icingFmtDateTime(measuredMs).slice(0, 10));
+      let bucket = byFile.get(file);
+      if (!bucket) {
+        const arr = loadSurfaceTempFile(file);
+        bucket = { arr, seen: new Set(arr.map(x => surfaceTempDedupeKey(x.source_at, x))) };
+        byFile.set(file, bucket);
+      }
+      if (bucket.seen.has(dedupeKey)) continue; // 이미 처리한 건 — 재조회 안 함
+
+      const road = await (async () => {
+        try {
+          const f = await fetchRoad15212AtTime(apiHubKey, measuredMs, icing);
+          if (!f) return null;
+          return { tr1: f.tr1_raw, ta: f.ta_raw, sfs: f.sfs_raw, obs_time: f.obs_time };
+        } catch (e) {
+          console.log(`노면온도 측정 비교: 덕천(15212) 조회 실패(${e && e.message ? e.message : e})`);
+          return null;
+        }
+      })();
+
+      const buk = await (async () => {
+        try {
+          const g = await fetchBukbusanGround(apiHubKey, measuredMs, icing);
+          return { TS: g.TS, TA: g.TA, obs_time: g.obs_time };
+        } catch (e) {
+          console.log(`노면온도 측정 비교: 북부산(296) 조회 실패(${e && e.message ? e.message : e})`);
+          return null;
+        }
+      })();
+
+      const metar = (() => {
+        const H = 3600000;
+        const hourMs = Math.floor(measuredMs / H) * H;
+        const obs = loadLiveObs();
+        const entry = obs[String(hourMs)];
+        if (!entry || !entry.metar) return null;
+        return { T: entry.metar.T, Td: entry.metar.Td, obs_time_utc: entry.metar.obs_time_utc || null };
+      })();
+
+      bucket.arr.push({
+        source_at: sourceAt,
+        measured_at: rec.measured_at || null,
+        bundle: rec.bundle || null,
+        mat1: rec.mat1 || null, t1: (rec.t1 === undefined ? null : rec.t1),
+        mat2: rec.mat2 || null, t2: (rec.t2 === undefined ? null : rec.t2),
+        state: rec.state || null,
+        road15212: road,
+        bukbusan: buk,
+        metar,
+        processed_at: icing.icingFmtDateTime(nowMs),
+      });
+      bucket.seen.add(dedupeKey);
+      added += 1;
+    }
+    for (const [file, bucket] of byFile) {
+      saveSurfaceTempFile(file, bucket.arr);
+    }
+    if (added) console.log(`노면온도 측정 비교: 신규 ${added}건 기록`);
+  })();
+}
+
 
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
@@ -3151,6 +3325,14 @@ async function collectLowPriorityReferenceData(icing, target, res, nowMs) {
     console.log(`덕천종점(15212) 도로기상 그림자 기록 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
   }
 
+  // [노면온도 측정 입력·비교] 현장 측정값(Apps Script, kind=surface_temp)을 읽어 미처리분만
+  // 덕천·북부산·METAR와 맞대어 data/surface-temp/에 기록 — 판정·알림과 전혀 무관.
+  try {
+    await collectSurfaceTempMatches(icing, nowMs);
+  } catch (e) {
+    console.log(`노면온도 측정 비교 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
   return { grid9576, shadowMetar };
 }
 
@@ -3985,4 +4167,9 @@ module.exports = {
   ROAD15212_STN_ID, ROAD15212_CACHE_PATH, ROAD15212_DAILY_PATH, ROAD15212_ADVERSE_SFS,
   ROAD15212_MORNING_WINDOW_END_H,
   ROAD_ICE_LINK_ID, ROAD_ICE_ROAD_NUM, ROAD_ICE_STATE_PATH, ROAD_ICE_FETCH_INTERVAL_MS,
+  // [노면온도 측정 입력·비교]
+  fetchRoad15212AtTime, fetchSurfaceTempRecords, parseSurfaceTempMeasuredAtMs,
+  collectSurfaceTempMatches, surfaceTempFilePath, loadSurfaceTempFile, saveSurfaceTempFile,
+  surfaceTempDedupeKey,
+  SURFACE_TEMP_DIR,
 };

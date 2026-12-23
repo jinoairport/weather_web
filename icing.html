@@ -96,6 +96,15 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .ci-result.ok{color:var(--lv0)}
 .ci-result.fail{color:var(--lv3)}
 .checkin-mismatch{color:var(--lv3);font-weight:700}
+.st-temp-input{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.st-signgroup{gap:4px}
+.st-signgroup button{min-height:44px;min-width:44px;padding:8px 14px}
+.st-temp-input input[type="number"]{max-width:120px;min-height:44px;font-size:15px;
+  padding:6px 10px;border-radius:8px;border:1px solid var(--rule);background:var(--panel2);color:var(--ink)}
+.st-unit{color:var(--sub);font-size:14px}
+.surface-temp-section{margin-top:20px}
+#st-compare table{font-size:13px}
+#st-compare .note{font-size:13px;color:var(--sub)}
 @media (max-width:820px){.checkin-section{padding-left:16px;padding-right:16px}}
 
 /* ---- 레이더 스윕 ---- 바늘(.radar-needle)과 눈송이 밝기를 하나의 requestAnimationFrame
@@ -367,6 +376,65 @@ tr.pr td{color:var(--rain);font-weight:600}
     </div>
     <div id="ci-result" class="ci-result" aria-live="polite"></div>
   </div>
+</section>
+<section class="checkin-section surface-temp-section">
+  <button id="st-toggle" class="checkin-toggle" type="button" aria-expanded="false">노면온도 입력 ▸</button>
+  <div id="st-form" class="checkin-form" hidden>
+    <h3>노면온도 입력</h3>
+    <div class="checkin-row">
+      <label>측정 구간 <span class="req">*</span></label>
+      <div class="ci-btngroup" id="st-bundle" role="group" aria-label="측정 구간">
+        <button type="button" data-val="이동지역">이동지역(콘크리트·아스콘)</button>
+        <button type="button" data-val="보도동선">보도동선(보도·아스콘)</button>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label id="st-t1-label">온도 1</label>
+      <div class="st-temp-input">
+        <div class="ci-btngroup st-signgroup" id="st-t1-sign" role="group" aria-label="온도 1 부호">
+          <button type="button" data-val="+">+</button>
+          <button type="button" data-val="-">−</button>
+        </div>
+        <input type="number" id="st-t1" inputmode="decimal" step="0.1" min="0" placeholder="예: 1.5">
+        <span class="st-unit">℃</span>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label id="st-t2-label">온도 2</label>
+      <div class="st-temp-input">
+        <div class="ci-btngroup st-signgroup" id="st-t2-sign" role="group" aria-label="온도 2 부호">
+          <button type="button" data-val="+">+</button>
+          <button type="button" data-val="-">−</button>
+        </div>
+        <input type="number" id="st-t2" inputmode="decimal" step="0.1" min="0" placeholder="예: 1.5">
+        <span class="st-unit">℃</span>
+      </div>
+      <p class="ci-ice-note">온도 1·2 중 하나만 입력해도 됩니다.</p>
+    </div>
+    <div class="checkin-row">
+      <label>노면 상태 <span class="req">*</span></label>
+      <div class="ci-btngroup" id="st-state" role="group" aria-label="노면 상태">
+        <button type="button" data-val="건조">건조</button>
+        <button type="button" data-val="젖음">젖음</button>
+        <button type="button" data-val="서리">서리</button>
+        <button type="button" data-val="결빙">결빙</button>
+        <button type="button" data-val="눈">눈</button>
+      </div>
+    </div>
+    <div class="checkin-row">
+      <label for="st-time">측정 시각</label>
+      <input type="datetime-local" id="st-time">
+    </div>
+    <div class="checkin-row">
+      <label for="st-memo">메모(선택)</label>
+      <textarea id="st-memo" maxlength="300"></textarea>
+    </div>
+    <div class="checkin-actions">
+      <button type="button" id="st-submit" class="ci-submit-btn">저장</button>
+    </div>
+    <div id="st-result" class="ci-result" aria-live="polite"></div>
+  </div>
+  <div id="st-compare"></div>
 </section>
 <footer class="site-nav">
   <button onclick="location.href='index.html'">메인</button>
@@ -982,6 +1050,7 @@ async function load(t){
       forecastHourlyP.then(forecastHourly => refreshObsDiffWrap(j, liveObs, forecastHourly));
     });
     checkinP.then(({ records, failed }) => refreshCheckinTopWrap(j, records, failed));
+    fetchSurfaceTempFileSafe(targetIso).then(renderSurfaceTempCompare);
   }catch(e){
     const targetIso = t || icingTargetIso(icingDefaultTarget(icingKstNowMs()));
     const log = await fetchSeasonLogSafe(targetIso);
@@ -1003,8 +1072,7 @@ async function load(t){
 async function loadReplay(replayIso){
   const main = document.getElementById("main");
   main.innerHTML = '<div class="loading">과거 사례 재현 준비 중…</div>';
-  const checkinSection = document.querySelector(".checkin-section");
-  if (checkinSection) checkinSection.style.display = "none";
+  document.querySelectorAll(".checkin-section").forEach(el => { el.style.display = "none"; });
   const dayStripEl = document.getElementById("day-strip");
   if (dayStripEl) dayStripEl.innerHTML = "";
   try{
@@ -2158,6 +2226,164 @@ document.getElementById("ci-submit").addEventListener("click", async () => {
     try { if (name) localStorage.setItem("ci_name", name); } catch(e){ /* 저장 공간 문제는 무시 */ }
     result.className = "ci-result ok";
     result.textContent = `저장 완료 — ${date} ${CI_LEVEL_NAME[level]} / ${ciSelected.ice}`;
+  } catch (e) {
+    result.className = "ci-result fail";
+    result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ===================== [노면온도 입력] — 점검 결과 입력과 같은 저장소(kind:'surface_temp')
+   구분만 다름(같은 토큰 재사용). 판정 로직과 무관(검증·집계용 참고자료). ===================== */
+const ST_BUNDLE_LABELS = {
+  "이동지역": { t1: "온도 1(콘크리트)", t2: "온도 2(아스콘)" },
+  "보도동선": { t1: "온도 1(보도)", t2: "온도 2(아스콘)" },
+};
+const stSelected = { bundle: null, state: null, t1Sign: "+", t2Sign: "+" };
+let stPrefilled = false;
+
+function stOpenForm(){
+  const form = document.getElementById("st-form");
+  const toggle = document.getElementById("st-toggle");
+  const opening = form.hidden;
+  form.hidden = false;
+  toggle.setAttribute("aria-expanded","true");
+  toggle.textContent = "노면온도 입력 ▾";
+  if (opening && !stPrefilled) {
+    document.getElementById("st-time").value = icingFmtDateTime(icingKstNowMs()).replace(" ", "T");
+    stPrefilled = true;
+  }
+}
+function stCloseForm(){
+  const form = document.getElementById("st-form");
+  const toggle = document.getElementById("st-toggle");
+  form.hidden = true;
+  toggle.setAttribute("aria-expanded","false");
+  toggle.textContent = "노면온도 입력 ▸";
+}
+document.getElementById("st-toggle").addEventListener("click", () => {
+  const form = document.getElementById("st-form");
+  if (form.hidden) stOpenForm(); else stCloseForm();
+});
+document.querySelectorAll("#st-bundle button").forEach(b=>b.addEventListener("click", () => {
+  document.querySelectorAll("#st-bundle button").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel");
+  stSelected.bundle = b.dataset.val;
+  const labels = ST_BUNDLE_LABELS[stSelected.bundle];
+  if (labels) {
+    document.getElementById("st-t1-label").textContent = labels.t1;
+    document.getElementById("st-t2-label").textContent = labels.t2;
+  }
+}));
+document.querySelectorAll("#st-state button").forEach(b=>b.addEventListener("click", () => {
+  document.querySelectorAll("#st-state button").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel");
+  stSelected.state = b.dataset.val;
+}));
+function stWireSignGroup(groupId, field){
+  const buttons = document.querySelectorAll(`#${groupId} button`);
+  buttons.forEach(b=>b.addEventListener("click", () => {
+    buttons.forEach(x=>x.classList.remove("sel"));
+    b.classList.add("sel");
+    stSelected[field] = b.dataset.val;
+  }));
+  const defaultBtn = document.querySelector(`#${groupId} button[data-val="+"]`);
+  if (defaultBtn) defaultBtn.classList.add("sel");
+}
+stWireSignGroup("st-t1-sign", "t1Sign");
+stWireSignGroup("st-t2-sign", "t2Sign");
+
+/* 부호 버튼 + 절대값 입력칸을 합쳐 signed 숫자로. 입력칸이 비어 있으면 null(둘 중 하나만
+   입력해도 되는 필드이므로 — t1/t2 모두 선택 사항). */
+function stSignedValue(inputId, sign){
+  const raw = document.getElementById(inputId).value;
+  if (raw === "" || raw === null) return null;
+  const n = Math.abs(parseFloat(raw));
+  if (!Number.isFinite(n)) return null;
+  return sign === "-" ? -n : n;
+}
+
+async function fetchSurfaceTempFileSafe(dateIso){
+  try{
+    const season = seasonLabel(dateIso || iso(new Date()));
+    const url = `https://raw.githubusercontent.com/jinoairport/weather_web/master/data/surface-temp/${season}.json`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let res;
+    try{ res = await fetch(url, { signal: controller.signal, cache: "no-store" }); }
+    finally{ clearTimeout(timer); }
+    if (!res.ok) return null;
+    const arr = await res.json();
+    return Array.isArray(arr) ? arr : null;
+  }catch(e){ return null; }
+}
+
+function stFmtC(v){
+  if (v === null || v === undefined || Number.isNaN(v)) return "-";
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}℃`;
+}
+
+function renderSurfaceTempCompare(records){
+  const el = document.getElementById("st-compare");
+  if (!el) return;
+  if (!records || !records.length) {
+    el.innerHTML = '<p class="note">저장된 노면온도 측정값이 아직 없습니다.</p>';
+    return;
+  }
+  const rows = records.slice().sort((a,b) => String(b.measured_at||"").localeCompare(String(a.measured_at||""))).slice(0, 30);
+  el.innerHTML = `<h3 style="font-size:14px;color:var(--sub);margin:16px 0 8px">측정값 vs 덕천(15212) vs 북부산(296) 비교(최근 ${rows.length}건)</h3>
+    <div class="table-scroll"><table><thead><tr>
+      <th>측정시각</th><th>구간</th><th>${rows[0].mat1||"온도1"}</th><th>${rows[0].mat2||"온도2"}</th><th>노면상태</th>
+      <th>덕천 노면온도</th><th>북부산 지면·기온</th><th>METAR 기온·이슬점</th>
+    </tr></thead><tbody>
+    ${rows.map(r => {
+      const road = r.road15212 || {};
+      const buk = r.bukbusan || {};
+      const metar = r.metar || {};
+      return `<tr>
+        <td>${r.measured_at||"-"}</td><td>${r.bundle||"-"}</td>
+        <td>${stFmtC(r.t1)}</td><td>${stFmtC(r.t2)}</td><td>${r.state||"-"}</td>
+        <td>${stFmtC(road.tr1)}${road.obs_time?` <span class="note">(${road.obs_time.slice(-4,-2)}:${road.obs_time.slice(-2)})</span>`:""}</td>
+        <td>${stFmtC(buk.TS)} / ${stFmtC(buk.TA)}</td>
+        <td>${stFmtC(metar.T)} / ${stFmtC(metar.Td)}</td>
+      </tr>`;
+    }).join("")}
+    </tbody></table></div>`;
+}
+
+document.getElementById("st-submit").addEventListener("click", async () => {
+  const result = document.getElementById("st-result");
+  if (replayDateParam()) {
+    result.className = "ci-result fail";
+    result.textContent = "과거 사례 재현 화면에서는 노면온도를 저장할 수 없습니다.";
+    return;
+  }
+  const btn = document.getElementById("st-submit");
+  if (!stSelected.bundle) { result.className = "ci-result fail"; result.textContent = "측정 구간을 선택하세요(필수)."; return; }
+  if (!stSelected.state) { result.className = "ci-result fail"; result.textContent = "노면 상태를 선택하세요(필수)."; return; }
+  const t1 = stSignedValue("st-t1", stSelected.t1Sign);
+  const t2 = stSignedValue("st-t2", stSelected.t2Sign);
+  if (t1 === null && t2 === null) { result.className = "ci-result fail"; result.textContent = "온도 1·2 중 하나는 입력하세요."; return; }
+  const timeVal = document.getElementById("st-time").value; // "yyyy-MM-ddTHH:mm"
+  if (!timeVal) { result.className = "ci-result fail"; result.textContent = "측정 시각을 입력하세요."; return; }
+  const measuredAt = timeVal.replace("T", " ");
+  const memo = document.getElementById("st-memo").value.trim();
+
+  const payload = {
+    kind: "surface_temp", token: CHECKIN_TOKEN,
+    bundle: stSelected.bundle, t1, t2, state: stSelected.state,
+    measured_at: measuredAt,
+  };
+  if (memo) payload.memo = memo;
+
+  btn.disabled = true;
+  result.className = "ci-result";
+  result.textContent = "저장 중…";
+  try {
+    await postCheckin(payload);
+    result.className = "ci-result ok";
+    result.textContent = `저장 완료 — ${measuredAt} / ${stSelected.bundle} / ${stSelected.state}`;
   } catch (e) {
     result.className = "ci-result fail";
     result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
