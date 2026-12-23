@@ -31501,7 +31501,7 @@
   "weather_retry_details": []
  },
  {
-  "executed_at": "2026-12-23 11:07",
+  "executed_at": "2026-12-23 11:20",
   "is_manual": false,
   "target": "2026-12-23",
   "level": null,
@@ -31509,6 +31509,6 @@
   "reason": "기상청 조회 실패(재조회 3회 실패, getVilageFcst — 최초:stale_no_error_kind, 1회:stale_no_error_kind, 2회:stale_no_error_kind, 3회:stale_no_error_kind)",
   "sent": false,
   "alert_kind": null,
-  "retry_count_this_window": 1
+  "retry_count_this_window": 2
  }
 ]
