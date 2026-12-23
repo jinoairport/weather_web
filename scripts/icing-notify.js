@@ -38,6 +38,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -1818,6 +1819,302 @@ function detectMetarFreezingRain(liveObs) {
   return { flag: hit, obsTimeUtc: hit ? (liveObs.metar.obs_time_utc || null) : null };
 }
 
+/* ============================================================================
+   [2026-12-23 추가, 그림자] 덕천종점(15212) 도로기상관측·도로 살얼음(B_ICE) 기록
+   — 판정(level/types)·알림에는 전혀 반영되지 않는다. 조사 결과(사용자 승인) 요약:
+   - 15212(남해선, 35.2191/128.9776)는 북부산 ASOS(296)에서 1.75km, 김해공항에서 5.00km.
+   - road_stn_obs.php는 apihub.kma.go.kr 게이트웨이(/api/typ01/url/)로만 호출 가능
+     (명세서의 api.kma.go.kr는 이 네트워크에서 DNS 해석이 안 됨).
+   - 결측 표기는 ASOS(-9/-99)와 다르게 이 API는 -999를 쓴다(실측으로 확인) — 그래도 사용자
+     지시대로 "-9류"도 함께 걸러 안전하게 처리한다.
+   - 노면상태(SFS) 코드: 01 Dry·02 Wet·03 Snow·04 Ice·11 Standing water·12 Chemically wet·
+     13 Critically wet(결빙 시작)·14 Damp·15 Snow/ice (사용자 제공).
+   ============================================================================ */
+const ROAD15212_STN_ID = 15212;
+const ROAD15212_CACHE_PATH = path.join(ROOT, 'data', 'obs-cache', 'road15212.json');
+const ROAD15212_CACHE_KEEP_MS = 48 * 3600000; // stale-streak 판단(최대 수 시간)에 여유 있게 48시간치만 보관
+const ROAD15212_DAILY_PATH = path.join(ROOT, 'data', 'obs-cache', 'road15212-daily.json');
+const ROAD15212_DAILY_KEEP_DAYS = 30; // 분석에 필요한 만큼만(한 달)
+// 노면상태 코드 중 "나쁜 쪽"(사용자 제공 코드표) — 00~08시 요약에서 이 코드가 한 번이라도
+// 있었는지만 남긴다(판정에는 안 씀).
+const ROAD15212_ADVERSE_SFS = [3, 4, 13, 15];
+// 공항에서 가장 가까운(약 4.7km, 2026-12-23 조사로 확인) 도로 살얼음(B_ICE) 산출 링크 —
+// roadNum=010(남해선) 구역, FRG(결빙) 산출물의 LINK_ID.
+const ROAD_ICE_ROAD_NUM = '010';
+const ROAD_ICE_LINK_ID = '1410203502';
+const ROAD_ICE_STATE_PATH = path.join(ROOT, 'data', 'obs-cache', 'road-ice-state.json');
+const ROAD_ICE_FETCH_INTERVAL_MS = 3600000; // "매 실행 또는 1시간마다" 중 호출량이 적은 쪽 선택
+
+function loadRoad15212Cache() {
+  try { return JSON.parse(fs.readFileSync(ROAD15212_CACHE_PATH, 'utf8')); } catch (e) { return {}; }
+}
+function saveRoad15212Cache(cache, nowMs) {
+  const cutoff = nowMs - ROAD15212_CACHE_KEEP_MS;
+  const trimmed = {};
+  Object.keys(cache).forEach(k => { if (Number(k) >= cutoff) trimmed[k] = cache[k]; });
+  fs.mkdirSync(path.dirname(ROAD15212_CACHE_PATH), { recursive: true });
+  fs.writeFileSync(ROAD15212_CACHE_PATH, JSON.stringify(trimmed), 'utf8');
+  return trimmed;
+}
+
+/* 이 API의 결측 표기(-999 등, 실측으로 확인)와 사용자가 지시한 -9류를 모두 거른다.
+   ASOS(resolveAsosField)처럼 교차비교로 "복원"하지 않는다 — 그림자 기록이라 단순하게
+   둔다(복원 연쇄 문제는 ASOS 쪽에서만 실제로 발생했던 문제, 여기 sentinel은 -999라 모호함이 없음). */
+function road15212ValueOrNull(raw) {
+  if (raw === null || raw === undefined || Number.isNaN(raw)) return null;
+  if (raw <= -50) return null;
+  if (raw === -9.0) return null;
+  return raw;
+}
+
+/* detectStaleGroundStreak(ASOS, 정시 키)와 같은 기준(GROUND_STALE_STREAK_HOURS·
+   GROUND_STALE_TA_RANGE_C)을 재사용하되, road15212 캐시는 실행 간격(보통 30분)대로
+   저장되는 임의 시각 키라 "연속 시간 수"가 아니라 "최신값과 같은 구간이 이어진 실제
+   시간 폭(ms)"으로 판단한다. */
+function detectRoad15212StaleStreak(cache, latestMs, latestTr1) {
+  const keys = Object.keys(cache).map(Number).filter(k => k <= latestMs).sort((a, b) => b - a);
+  let streakStartMs = latestMs;
+  let taMin = null, taMax = null;
+  for (const k of keys) {
+    const entry = cache[String(k)];
+    const tr1 = road15212ValueOrNull(entry.tr1_raw);
+    if (tr1 === null || tr1 !== latestTr1) break;
+    streakStartMs = k;
+    const ta = road15212ValueOrNull(entry.ta_raw);
+    if (ta !== null) {
+      if (taMin === null || ta < taMin) taMin = ta;
+      if (taMax === null || ta > taMax) taMax = ta;
+    }
+  }
+  const spanHours = (latestMs - streakStartMs) / 3600000;
+  if (spanHours < GROUND_STALE_STREAK_HOURS) return { stale: false, spanHours, ta_range: null };
+  const taRange = (taMin !== null && taMax !== null) ? (taMax - taMin) : null;
+  return { stale: taRange !== null && taRange >= GROUND_STALE_TA_RANGE_C, spanHours, ta_range: taRange };
+}
+
+/* road_stn_obs.php(mode=1, 지점번호 조회) — 최근 10~30분 구간만 조회해 호출을 최소화한다
+   (판정 반영 없는 그림자 자료라 1분 전체 이력이 필요 없음, 구간 내 가장 최근 1행만 쓴다). */
+async function fetchRoad15212Recent(apiHubKey, nowMs, icing) {
+  const pad2 = n => String(n).padStart(2, '0');
+  const fmt = ms => {
+    const p = icing.icingKstDateParts(ms);
+    return `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}${pad2(p.mi)}`;
+  };
+  const tm1 = fmt(nowMs - 30 * 60000);
+  const tm2 = fmt(nowMs);
+  const url = `https://apihub.kma.go.kr/api/typ01/url/road_stn_obs.php?mode=1&var=${ROAD15212_STN_ID}&tm1=${tm1}&tm2=${tm2}&help=2&disp=1&authKey=${apiHubKey}`;
+  const r = await fetchRef(url);
+  const text = await r.text();
+  const lines = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  if (!lines.length) return { ok: false, error: 'no_data' };
+  const last = lines[lines.length - 1].split(',').map(s => s.trim());
+  // 헤더(help=2라도 고정): TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,...
+  return {
+    ok: true,
+    obs_time: last[0],
+    sfs_raw: Number(last[8]),
+    tr1_raw: Number(last[9]),
+    ta_raw: Number(last[14]),
+  };
+}
+
+/* ZIP 파일 최소 파서(의존성 없음) — road_file_down.php가 주는 zip에서 이름이 suffix로
+   끝나는 항목 하나만 꺼낸다(method 0=저장, 8=deflate만 지원 — KMA 산출물은 둘 중 하나). */
+function unzipFindEntryBySuffix(buf, suffix) {
+  const EOCD_SIG = 0x06054b50;
+  let eocdOffset = -1;
+  const minScan = Math.max(0, buf.length - 22 - 65557);
+  for (let i = buf.length - 22; i >= minScan; i -= 1) {
+    if (buf.readUInt32LE(i) === EOCD_SIG) { eocdOffset = i; break; }
+  }
+  if (eocdOffset === -1) throw new Error('zip EOCD not found');
+  const cdCount = buf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  let offset = cdOffset;
+  for (let i = 0; i < cdCount; i += 1) {
+    if (buf.readUInt32LE(offset) !== 0x02014b50) throw new Error('zip central-dir entry invalid');
+    const method = buf.readUInt16LE(offset + 10);
+    const compSize = buf.readUInt32LE(offset + 20);
+    const nameLen = buf.readUInt16LE(offset + 28);
+    const extraLen = buf.readUInt16LE(offset + 30);
+    const commentLen = buf.readUInt16LE(offset + 32);
+    const localHeaderOffset = buf.readUInt32LE(offset + 42);
+    const name = buf.toString('utf8', offset + 46, offset + 46 + nameLen);
+    if (name.endsWith(suffix)) {
+      if (buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) throw new Error('zip local header invalid');
+      const lNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+      const lExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+      const raw = buf.slice(dataStart, dataStart + compSize);
+      return { name, data: method === 0 ? raw : zlib.inflateRawSync(raw) };
+    }
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  return null;
+}
+
+/* road_file_down.php(도로 살얼음, roadNum=010) — 공항 최근접 링크의 B_ICE만 뽑는다.
+   파일은 10분 단위로 생성되며 생성 지연이 있어(조사 때 직전 수 분은 "file not exist"),
+   여유를 두어 20분 전 10분 단위 시각으로 요청한다. */
+async function fetchRoadIceLevel(apiHubKey) {
+  const pad2 = n => String(n).padStart(2, '0');
+  const roundedMs = Math.floor((Date.now() - 20 * 60000) / 600000) * 600000;
+  const d = new Date(roundedMs);
+  const tm = `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}`;
+  const url = `https://apihub.kma.go.kr/api/typ04/url/road_file_down.php?authKey=${apiHubKey}&roadNum=${ROAD_ICE_ROAD_NUM}&tm=${tm}`;
+  const r = await fetchRef(url);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.slice(0, 1).toString() === '#') {
+    // "# file not exist (...)" 같은 텍스트 응답(zip 아님)
+    return { ok: false, error: `file_not_exist(tm=${tm})` };
+  }
+  const entry = unzipFindEntryBySuffix(buf, `LINK_FRG_${tm}.csv`);
+  if (!entry) return { ok: false, error: 'entry_not_found' };
+  const lines = entry.data.toString('utf8').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return { ok: false, error: 'empty_csv' };
+  const header = lines[0].split(',');
+  const idxLink = header.indexOf('LINK_ID');
+  const idxIce = header.indexOf('B_ICE');
+  if (idxLink === -1 || idxIce === -1) return { ok: false, error: 'header_mismatch' };
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = lines[i].split(',');
+    if (cols[idxLink] === ROAD_ICE_LINK_ID) {
+      return { ok: true, b_ice: Number(cols[idxIce]), obs_time_utc: tm };
+    }
+  }
+  return { ok: false, error: 'link_not_found' };
+}
+
+function loadRoadIceState() {
+  try { return JSON.parse(fs.readFileSync(ROAD_ICE_STATE_PATH, 'utf8')); } catch (e) { return {}; }
+}
+function saveRoadIceState(state) {
+  fs.mkdirSync(path.dirname(ROAD_ICE_STATE_PATH), { recursive: true });
+  fs.writeFileSync(ROAD_ICE_STATE_PATH, JSON.stringify(state), 'utf8');
+}
+
+function loadRoad15212Daily() {
+  try { return JSON.parse(fs.readFileSync(ROAD15212_DAILY_PATH, 'utf8')); } catch (e) { return {}; }
+}
+function saveRoad15212Daily(daily) {
+  const keys = Object.keys(daily).sort();
+  const trimmed = {};
+  keys.slice(-ROAD15212_DAILY_KEEP_DAYS).forEach(k => { trimmed[k] = daily[k]; });
+  fs.mkdirSync(path.dirname(ROAD15212_DAILY_PATH), { recursive: true });
+  fs.writeFileSync(ROAD15212_DAILY_PATH, JSON.stringify(trimmed, null, 1), 'utf8');
+}
+
+const ROAD15212_MORNING_WINDOW_END_H = 9; // 09시 이후 첫 실행에서 00:00~08:59 전체를 한 번에 재조회
+
+/* road_stn_obs.php(mode=1, var=15212)로 그날 00:00~08:59(KST) 1분 자료 전체를 한 번만
+   조회한다(09시 이후 첫 실행에서만 — 하루 1회, 실행 시점 샘플을 이어 붙이는 방식이 아니라
+   실제 00~08시 전체 분량을 직접 받아 최저·SFS를 계산한다). */
+async function fetchRoad15212MorningWindow(apiHubKey, dateKeyMs, icing) {
+  const pad2 = n => String(n).padStart(2, '0');
+  const p0 = icing.icingKstDateParts(dateKeyMs);
+  const tm1 = `${p0.y}${pad2(p0.mo + 1)}${pad2(p0.d)}0000`;
+  const tm2 = `${p0.y}${pad2(p0.mo + 1)}${pad2(p0.d)}0859`;
+  const url = `https://apihub.kma.go.kr/api/typ01/url/road_stn_obs.php?mode=1&var=${ROAD15212_STN_ID}&tm1=${tm1}&tm2=${tm2}&help=2&disp=1&authKey=${apiHubKey}`;
+  const r = await fetchRef(url);
+  const text = await r.text();
+  return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+}
+
+/* fetchRoad15212MorningWindow가 돌려준 1분 행 전체에서 노면 최저·시각, SFS 중 "나쁜 쪽"
+   (03/04/13/15) 코드가 한 번이라도 있었는지를 계산한다 — 실행 시점 샘플이 아니라 00~08시
+   전체 분량을 직접 집계하므로, 실행 간격(30분)이 놓친 시간도 전부 반영된다. */
+function summarizeRoad15212Morning(lines) {
+  let minTr1 = null, minTime = null, adverse = false, rows = 0;
+  lines.forEach(line => {
+    const parts = line.split(',').map(s => s.trim());
+    if (parts.length < 15) return;
+    rows += 1;
+    const tr1 = road15212ValueOrNull(Number(parts[9]));
+    const sfsRaw = Number(parts[8]);
+    const sfs = (sfsRaw === null || Number.isNaN(sfsRaw) || sfsRaw < 0) ? null : sfsRaw;
+    if (tr1 !== null && (minTr1 === null || tr1 < minTr1)) { minTr1 = tr1; minTime = parts[0]; }
+    if (sfs !== null && ROAD15212_ADVERSE_SFS.includes(sfs)) adverse = true;
+  });
+  return { morning_min_tr1: minTr1, morning_min_time: minTime, morning_adverse_sfs: adverse, complete: true, rows };
+}
+
+/* 09시 이후 첫 실행인지 확인하고(그날 daily 칸에 complete:true가 없으면), 없으면 전체
+   재조회 한 번으로 그날 칸을 채운다. 이미 완료된 날이면 아무것도 하지 않는다(하루 1회). */
+async function maybeFetchRoad15212MorningSummary(apiHubKey, icing, nowMs) {
+  const p = icing.icingKstDateParts(nowMs);
+  if (p.h < ROAD15212_MORNING_WINDOW_END_H) return;
+  const pad2 = n => String(n).padStart(2, '0');
+  const dateKey = `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)}`;
+  const daily = loadRoad15212Daily();
+  if (daily[dateKey] && daily[dateKey].complete) return;
+  const dateMs = icing.icingKstMs(p.y, p.mo, p.d, 0, 0);
+  const lines = await fetchRoad15212MorningWindow(apiHubKey, dateMs, icing);
+  daily[dateKey] = summarizeRoad15212Morning(lines);
+  saveRoad15212Daily(daily);
+}
+
+/* 전체 묶음 — main()이 호출. 실패해도(네트워크·zip 파싱 등) 절대 던지지 않고 캐시·상태
+   파일에 "이번 실행은 실패"만 남긴다(판정은 그대로 진행, 호출부에서 try/catch로도 한 번 더
+   감싸지만 이 함수 자체도 안전하게 짠다). */
+async function collectRoad15212Shadow(icing, nowMs) {
+  const apiHubKey = cleanSecret(process.env.KMA_APIHUB_KEY);
+  if (!apiHubKey) return { tr1_result: null, ice_result: null };
+
+  let tr1Result = null;
+  try {
+    const fetched = await fetchRoad15212Recent(apiHubKey, nowMs, icing);
+    const cache = loadRoad15212Cache();
+    if (!fetched.ok) {
+      tr1Result = { tr1: null, sfs: null, ta: null, obs_time: null, error: fetched.error };
+    } else {
+      const tr1 = road15212ValueOrNull(fetched.tr1_raw);
+      const ta = road15212ValueOrNull(fetched.ta_raw);
+      const sfsRaw = fetched.sfs_raw;
+      const sfs = (sfsRaw === null || sfsRaw === undefined || Number.isNaN(sfsRaw) || sfsRaw < 0) ? null : sfsRaw;
+      cache[String(nowMs)] = { tr1_raw: fetched.tr1_raw, ta_raw: fetched.ta_raw, obs_time: fetched.obs_time };
+      let finalTr1 = tr1;
+      let stale = false;
+      if (tr1 !== null) {
+        const streak = detectRoad15212StaleStreak(cache, nowMs, tr1);
+        if (streak.stale) { finalTr1 = null; stale = true; }
+      }
+      tr1Result = { tr1: finalTr1, sfs, ta, obs_time: fetched.obs_time, error: null, stale };
+      saveRoad15212Cache(cache, nowMs);
+    }
+  } catch (e) {
+    tr1Result = { tr1: null, sfs: null, ta: null, obs_time: null, error: String(e && e.message ? e.message : e) };
+  }
+
+  try {
+    await maybeFetchRoad15212MorningSummary(apiHubKey, icing, nowMs);
+  } catch (e) {
+    console.log(`덕천종점(15212) 00~08시 요약 재조회 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
+  let iceResult = null;
+  try {
+    const state = loadRoadIceState();
+    const lastFetchMs = state.last_fetch_ms || 0;
+    if (nowMs - lastFetchMs >= ROAD_ICE_FETCH_INTERVAL_MS) {
+      const fetched = await fetchRoadIceLevel(apiHubKey);
+      if (fetched.ok) {
+        state.b_ice = fetched.b_ice;
+        state.obs_time_utc = fetched.obs_time_utc;
+        state.error = null;
+      } else {
+        state.error = fetched.error;
+      }
+      state.last_fetch_ms = nowMs;
+      saveRoadIceState(state);
+    }
+    iceResult = loadRoadIceState();
+  } catch (e) {
+    iceResult = { b_ice: null, obs_time_utc: null, error: String(e && e.message ? e.message : e) };
+  }
+
+  return { tr1_result: tr1Result, ice_result: iceResult };
+}
+
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -1910,8 +2207,52 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     // 시도별 실패 상세(API 이름·오류 종류·몇 번째 시도) — 재조회가 한 번도 없었으면 빈 배열.
     // 키·토큰·URL은 담지 않는다(weatherErrorKind는 timeout/network/http/code 등 분류값만 담음).
     weather_retry_details: (weatherRetry && weatherRetry.details) || [],
+    // [2026-12-23 추가, 그림자] 덕천종점(15212, 남해선) 도로기상 — 판정·알림 전혀 미반영,
+    // 사후 분석용 참고 기록. road15212Shadow()가 매 실행 직전에 캐시·일별 요약 파일을
+    // 갱신해 두므로, 여기서는 그 결과만 읽는다(appendIcingLog 자체는 네트워크 호출 안 함).
+    ...road15212LogFields(icing, res.target),
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
+}
+
+/* appendIcingLog 전용 — road15212 캐시의 가장 최근 항목과 그날(res.target 날짜)의
+   00~08시 요약, 도로 살얼음(B_ICE) 마지막 상태를 읽어 로그 필드로 변환한다. */
+function road15212LogFields(icing, targetIso) {
+  const cache = loadRoad15212Cache();
+  const keys = Object.keys(cache).map(Number).sort((a, b) => b - a);
+  let latest = null;
+  if (keys.length) {
+    const k = keys[0];
+    const entry = cache[String(k)];
+    const tr1 = road15212ValueOrNull(entry.tr1_raw);
+    const ta = road15212ValueOrNull(entry.ta_raw);
+    const streak = tr1 !== null ? detectRoad15212StaleStreak(cache, k, tr1) : { stale: false };
+    latest = {
+      tr1: streak.stale ? null : tr1,
+      ta,
+      obs_time: entry.obs_time || null,
+    };
+  }
+  const m = String(targetIso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dateKey = m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  const daily = dateKey ? (loadRoad15212Daily()[dateKey] || null) : null;
+  const iceState = loadRoadIceState();
+  return {
+    road15212_tr1: latest ? latest.tr1 : null,
+    road15212_ta: latest ? latest.ta : null,
+    road15212_obs_time: latest ? latest.obs_time : null,
+    road15212_sfs: (() => {
+      if (!keys.length) return null;
+      const entry = cache[String(keys[0])];
+      const sfsRaw = entry.sfs_raw;
+      return (sfsRaw === null || sfsRaw === undefined || Number.isNaN(sfsRaw) || sfsRaw < 0) ? null : sfsRaw;
+    })(),
+    road15212_morning_min_tr1: daily ? daily.morning_min_tr1 : null,
+    road15212_morning_min_time: daily ? daily.morning_min_time : null,
+    road15212_morning_adverse_sfs: daily ? !!daily.morning_adverse_sfs : false,
+    road_ice_level: (iceState && iceState.b_ice !== undefined) ? iceState.b_ice : null,
+    road_ice_obs_time_utc: (iceState && iceState.obs_time_utc) || null,
+  };
 }
 
 /* 기상청 조회 실패(또는 목업·캐시된 옛 예보로만 응답되어 신뢰할 수 없는 경우) — 판정값 없이 기록만 남긴다.
@@ -2802,6 +3143,14 @@ async function collectLowPriorityReferenceData(icing, target, res, nowMs) {
     console.log(`공항 METAR 그림자 판정 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
   }
 
+  // [2026-12-23 추가, 그림자] 덕천종점(15212) 도로기상·도로 살얼음(B_ICE) — collectRoad15212Shadow
+  // 자체가 절대 던지지 않게 짜여 있지만, 한 번 더 감싸(다른 그림자 자료와 같은 안전 수준).
+  try {
+    await collectRoad15212Shadow(icing, nowMs);
+  } catch (e) {
+    console.log(`덕천종점(15212) 도로기상 그림자 기록 실패(치명적이지 않음): ${e && e.message ? e.message : e}`);
+  }
+
   return { grid9576, shadowMetar };
 }
 
@@ -3627,4 +3976,13 @@ module.exports = {
   // [보고서용 위험 알림 1회 시험발송] tools/icing-ref/send_test_danger_alert.js가 재사용하는
   // 함수(로직 복제 없이 운영 코드 그대로 호출) — 그 외 기존 호출부는 전혀 바뀌지 않음.
   cleanSecret, refreshKakaoToken, sendKakaoMemo,
+  // [덕천종점(15212) 도로기상·도로 살얼음 그림자]
+  road15212ValueOrNull, detectRoad15212StaleStreak, fetchRoad15212Recent, fetchRoadIceLevel,
+  unzipFindEntryBySuffix, collectRoad15212Shadow, road15212LogFields,
+  loadRoad15212Cache, saveRoad15212Cache, loadRoad15212Daily, saveRoad15212Daily,
+  fetchRoad15212MorningWindow, summarizeRoad15212Morning, maybeFetchRoad15212MorningSummary,
+  loadRoadIceState, saveRoadIceState,
+  ROAD15212_STN_ID, ROAD15212_CACHE_PATH, ROAD15212_DAILY_PATH, ROAD15212_ADVERSE_SFS,
+  ROAD15212_MORNING_WINDOW_END_H,
+  ROAD_ICE_LINK_ID, ROAD_ICE_ROAD_NUM, ROAD_ICE_STATE_PATH, ROAD_ICE_FETCH_INTERVAL_MS,
 };
