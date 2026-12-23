@@ -105,6 +105,22 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 18px}
 .surface-temp-section{margin-top:20px}
 #st-compare table{font-size:13px}
 #st-compare .note{font-size:13px;color:var(--sub)}
+.st-dual-actions{display:flex;gap:8px;flex-wrap:wrap}
+.st-dual-actions .ci-submit-btn{width:auto;flex:1 1 140px}
+.st-draft-btn{background:var(--panel2);color:var(--ink);border:1px solid var(--rule)}
+#st-draft-list{margin:10px 0}
+#st-draft-list .st-draft-empty{display:none}
+.st-draft-head{font-size:14px;font-weight:700;color:var(--ink);margin-bottom:6px}
+.st-draft-item{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel2);
+  margin-bottom:6px;font-size:13px}
+.st-draft-item .st-draft-info{flex:1 1 auto;line-height:1.4}
+.st-draft-item .st-draft-btns{display:flex;gap:6px;flex:0 0 auto}
+.st-draft-item button{min-height:36px;padding:4px 10px;font-size:13px;border-radius:6px;
+  border:1px solid var(--rule);background:var(--panel);color:var(--ink)}
+.st-draft-sendall{min-height:44px;width:100%;font-size:14px;font-weight:700;border-radius:8px;
+  background:var(--lv0);color:#06131c;border:none;margin-top:6px}
+.st-draft-status{font-size:13px;margin-top:6px;min-height:1em}
 @media (max-width:820px){.checkin-section{padding-left:16px;padding-right:16px}}
 
 /* ---- 레이더 스윕 ---- 바늘(.radar-needle)과 눈송이 밝기를 하나의 requestAnimationFrame
@@ -379,6 +395,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 </section>
 <section class="checkin-section surface-temp-section">
   <button id="st-toggle" class="checkin-toggle" type="button" aria-expanded="false">노면온도 입력 ▸</button>
+  <div id="st-draft-list"></div>
   <div id="st-form" class="checkin-form" hidden>
     <h3>노면온도 입력</h3>
     <div class="checkin-row">
@@ -429,8 +446,9 @@ tr.pr td{color:var(--rain);font-weight:600}
       <label for="st-memo">메모(선택)</label>
       <textarea id="st-memo" maxlength="300"></textarea>
     </div>
-    <div class="checkin-actions">
-      <button type="button" id="st-submit" class="ci-submit-btn">저장</button>
+    <div class="checkin-actions st-dual-actions">
+      <button type="button" id="st-draft-save" class="ci-submit-btn st-draft-btn">임시저장(휴대폰에만)</button>
+      <button type="button" id="st-submit" class="ci-submit-btn">저장(바로 보내기)</button>
     </div>
     <div id="st-result" class="ci-result" aria-live="polite"></div>
   </div>
@@ -2352,6 +2370,142 @@ function renderSurfaceTempCompare(records){
     </tbody></table></div>`;
 }
 
+/* ---- 노면온도 임시저장(휴대폰 localStorage) — 오프라인에서도 측정값을 잃지 않도록,
+   네트워크 전송과 분리된 별도 대기열. 수정 중인 임시저장 항목(stEditingDraftId)이 있으면
+   저장(바로 보내기) 성공 시 그 항목을 대기열에서 제거한다(이미 전송됐으므로). ---- */
+const ST_DRAFTS_KEY = "st_drafts";
+let stEditingDraftId = null;
+
+function stLoadDrafts(){
+  try{
+    const raw = localStorage.getItem(ST_DRAFTS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  }catch(e){ return []; }
+}
+function stSaveDrafts(arr){
+  try{ localStorage.setItem(ST_DRAFTS_KEY, JSON.stringify(arr)); }catch(e){ /* 저장 공간 부족 등 — 무시 */ }
+}
+
+function stValidateCommonFields(){
+  if (!stSelected.bundle) return { error: "측정 구간을 선택하세요(필수)." };
+  if (!stSelected.state) return { error: "노면 상태를 선택하세요(필수)." };
+  const t1 = stSignedValue("st-t1", stSelected.t1Sign);
+  const t2 = stSignedValue("st-t2", stSelected.t2Sign);
+  if (t1 === null && t2 === null) return { error: "온도 1·2 중 하나는 입력하세요." };
+  const memo = document.getElementById("st-memo").value.trim();
+  return { bundle: stSelected.bundle, t1, t2, state: stSelected.state, memo };
+}
+
+function stRenderDrafts(){
+  const el = document.getElementById("st-draft-list");
+  if (!el) return;
+  const drafts = stLoadDrafts();
+  if (!drafts.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div class="st-draft-head">보내지 않은 측정 ${drafts.length}건</div>` +
+    drafts.map(d => `<div class="st-draft-item" data-id="${d.id}">
+      <div class="st-draft-info">${d.measured_at||"-"} · ${d.bundle||"-"} · ${stFmtC(d.t1)}/${stFmtC(d.t2)} · ${d.state||"-"}</div>
+      <div class="st-draft-btns">
+        <button type="button" class="st-draft-edit" data-id="${d.id}">수정</button>
+        <button type="button" class="st-draft-del" data-id="${d.id}">삭제</button>
+      </div>
+    </div>`).join("") +
+    `<button type="button" id="st-draft-sendall" class="st-draft-sendall">모두 보내기(${drafts.length}건)</button>
+     <div id="st-draft-status" class="st-draft-status"></div>`;
+  el.querySelectorAll(".st-draft-edit").forEach(b => b.addEventListener("click", () => stEditDraft(b.dataset.id)));
+  el.querySelectorAll(".st-draft-del").forEach(b => b.addEventListener("click", () => stDeleteDraft(b.dataset.id)));
+  const sendAllBtn = document.getElementById("st-draft-sendall");
+  if (sendAllBtn) sendAllBtn.addEventListener("click", stSendAllDrafts);
+}
+
+function stEditDraft(id){
+  const drafts = stLoadDrafts();
+  const d = drafts.find(x => String(x.id) === String(id));
+  if (!d) return;
+  stEditingDraftId = d.id;
+  stOpenForm();
+  document.querySelectorAll("#st-bundle button").forEach(b => b.classList.toggle("sel", b.dataset.val === d.bundle));
+  stSelected.bundle = d.bundle;
+  const labels = ST_BUNDLE_LABELS[d.bundle];
+  if (labels) {
+    document.getElementById("st-t1-label").textContent = labels.t1;
+    document.getElementById("st-t2-label").textContent = labels.t2;
+  }
+  document.querySelectorAll("#st-state button").forEach(b => b.classList.toggle("sel", b.dataset.val === d.state));
+  stSelected.state = d.state;
+  const t1Sign = (d.t1 !== null && d.t1 !== undefined && d.t1 < 0) ? "-" : "+";
+  const t2Sign = (d.t2 !== null && d.t2 !== undefined && d.t2 < 0) ? "-" : "+";
+  stSelected.t1Sign = t1Sign;
+  stSelected.t2Sign = t2Sign;
+  document.querySelectorAll("#st-t1-sign button").forEach(b => b.classList.toggle("sel", b.dataset.val === t1Sign));
+  document.querySelectorAll("#st-t2-sign button").forEach(b => b.classList.toggle("sel", b.dataset.val === t2Sign));
+  document.getElementById("st-t1").value = (d.t1 === null || d.t1 === undefined) ? "" : Math.abs(d.t1);
+  document.getElementById("st-t2").value = (d.t2 === null || d.t2 === undefined) ? "" : Math.abs(d.t2);
+  document.getElementById("st-memo").value = d.memo || "";
+  if (d.measured_at) {
+    document.getElementById("st-time").value = d.measured_at.replace(" ", "T");
+    stPrefilled = true;
+  }
+  const result = document.getElementById("st-result");
+  result.className = "ci-result";
+  result.textContent = "수정 중 — 임시저장으로 갱신하거나 저장(바로 보내기)으로 바로 전송할 수 있습니다.";
+}
+
+function stDeleteDraft(id){
+  let drafts = stLoadDrafts();
+  drafts = drafts.filter(x => String(x.id) !== String(id));
+  stSaveDrafts(drafts);
+  if (stEditingDraftId !== null && String(stEditingDraftId) === String(id)) stEditingDraftId = null;
+  stRenderDrafts();
+}
+
+async function stSendAllDrafts(){
+  const statusEl = document.getElementById("st-draft-status");
+  const sendBtn = document.getElementById("st-draft-sendall");
+  if (sendBtn) sendBtn.disabled = true;
+  const queue = stLoadDrafts();
+  let okCount = 0, failCount = 0;
+  for (const d of queue) {
+    if (statusEl) statusEl.textContent = `전송 중… (${okCount + failCount + 1}/${queue.length})`;
+    const payload = { kind: "surface_temp", token: CHECKIN_TOKEN, bundle: d.bundle, t1: d.t1, t2: d.t2, state: d.state, measured_at: d.measured_at };
+    if (d.memo) payload.memo = d.memo;
+    try {
+      await postCheckin(payload);
+      okCount += 1;
+      stSaveDrafts(stLoadDrafts().filter(x => String(x.id) !== String(d.id)));
+    } catch (e) {
+      failCount += 1;
+    }
+  }
+  if (statusEl) statusEl.textContent = `전송 완료 — 성공 ${okCount}건, 실패 ${failCount}건${failCount ? "(실패 건은 목록에 남았습니다)" : ""}`;
+  stRenderDrafts();
+}
+
+document.getElementById("st-draft-save").addEventListener("click", () => {
+  const result = document.getElementById("st-result");
+  if (replayDateParam()) {
+    result.className = "ci-result fail";
+    result.textContent = "과거 사례 재현 화면에서는 노면온도를 저장할 수 없습니다.";
+    return;
+  }
+  const v = stValidateCommonFields();
+  if (v.error) { result.className = "ci-result fail"; result.textContent = v.error; return; }
+  const measuredAt = icingFmtDateTime(icingKstNowMs());
+  const drafts = stLoadDrafts();
+  if (stEditingDraftId !== null) {
+    const idx = drafts.findIndex(x => String(x.id) === String(stEditingDraftId));
+    const updated = { id: stEditingDraftId, bundle: v.bundle, t1: v.t1, t2: v.t2, state: v.state, memo: v.memo, measured_at: measuredAt };
+    if (idx >= 0) drafts[idx] = updated; else drafts.push(updated);
+    stEditingDraftId = null;
+  } else {
+    drafts.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, bundle: v.bundle, t1: v.t1, t2: v.t2, state: v.state, memo: v.memo, measured_at: measuredAt });
+  }
+  stSaveDrafts(drafts);
+  stRenderDrafts();
+  result.className = "ci-result ok";
+  result.textContent = `임시저장 완료 — ${measuredAt} / ${v.bundle} / ${v.state}(휴대폰에만 저장, 아직 전송되지 않음)`;
+});
+
 document.getElementById("st-submit").addEventListener("click", async () => {
   const result = document.getElementById("st-result");
   if (replayDateParam()) {
@@ -2384,6 +2538,10 @@ document.getElementById("st-submit").addEventListener("click", async () => {
     await postCheckin(payload);
     result.className = "ci-result ok";
     result.textContent = `저장 완료 — ${measuredAt} / ${stSelected.bundle} / ${stSelected.state}`;
+    if (stEditingDraftId !== null) {
+      stDeleteDraft(stEditingDraftId);
+      stEditingDraftId = null;
+    }
   } catch (e) {
     result.className = "ci-result fail";
     result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
@@ -2391,6 +2549,8 @@ document.getElementById("st-submit").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+stRenderDrafts();
 
 document.querySelectorAll("#ctrl button[data-off]").forEach(b=>b.addEventListener("click",()=>load(b.dataset.date)));
 document.getElementById("refresh").addEventListener("click",()=>load(target));
