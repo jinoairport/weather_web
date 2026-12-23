@@ -304,11 +304,77 @@ function findPrevEveningGroundTs(targetIso, icing) {
    최근 24시간 분량을 그대로 by_hour에 넣어두고(탐색 범위·대체값(TA-3.0) 규칙은 바꾸지 않음),
    판정 기록용 source/value/age_hours는 icing.html의 상태 표와 같은 기준(2.5h 정상, 2.5~3.5h
    지연, 3.5h 넘으면 자료 없음과 동일하게 취급)으로 분류한다. */
+/* obs_time("YYYY-MM-DD HH:MM" 또는 그 뒤에 초단위까지) 문자열 → ms. 파싱 실패 시 null. */
+function parseObsTimeMs(obsTime, icing) {
+  const m = String(obsTime || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!m) return null;
+  return icing.icingKstMs(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+}
+
+/* [2026-12-23 추가] 북부산 지면온도(TS)가 같은 값으로 streakHours시간 이상 연속되면(값
+   완전 동일) 센서·상류 API 이상으로 보고 더 이상 "실측"으로 신뢰하지 않는다 — 2026-12-23
+   00~08시 9시간 연속 0.9℃ 사례(API 응답 자체의 TM은 매시간 요청 시각과 정확히 일치했으므로
+   우리 쪽 캐시 재사용 버그가 아니라 상류(관측소·API) 쪽 이상으로 확인됨). 슬롯(수집 시각)이
+   1시간 간격으로 끊기지 않고 이어지는 구간만 센다 — 결측 칸을 만나면 그 전후를 별개 구간으로
+   본다(결측 뒤에 우연히 같은 값이 다시 나온 것까지 같은 고장으로 묶지 않기 위함). */
+const GROUND_STALE_STREAK_HOURS = 3;
+/* [2026-12-23 추가, 보완] 0℃ 부근에서는 눈·서리가 녹으며 잠열 때문에 지면온도가 몇 시간씩
+   거의 일정하게 유지되는 경우가 실제로 있다(정상 현상) — 같은 TS 값이 반복된다고 무조건
+   고장으로 보면 이런 정상적인 정체 구간까지 "지면 실측 없음"으로 잘못 강등시킨다. 그래서
+   같은 시간대 기온(TA)도 함께 거의 안 움직였다면(=대기 전체가 조용한 날) 실측으로 그대로
+   믿고, 기온은 정상적으로 오르내렸는데 지면온도만 못박힌 듯 그대로라면(=센서·상류 API
+   이상일 가능성이 큼) 그때만 'stale'로 본다. 기준은 같은 구간 TA 최댓값-최솟값 ≥ 1.5℃. */
+const GROUND_STALE_TA_RANGE_C = 1.5;
+function detectStaleGroundStreak(obs, nowMs, streakHours, taRangeC) {
+  const H = 3600000;
+  const threshold = streakHours || GROUND_STALE_STREAK_HOURS;
+  const taThreshold = (taRangeC === undefined || taRangeC === null) ? GROUND_STALE_TA_RANGE_C : taRangeC;
+  const hourMs = Math.floor(nowMs / H) * H;
+  let latestMs = null;
+  let latestTs = null;
+  for (let back = 0; back <= 24; back += 1) {
+    const t = hourMs - back * H;
+    const entry = obs[String(t)];
+    if (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) {
+      latestMs = t; latestTs = entry.ground.TS;
+      break;
+    }
+  }
+  if (latestMs === null) return { stale: false, streakHours: 0, value: null, latestMs: null, ta_range: null };
+  let streak = 1;
+  for (let back = 1; back < 24; back += 1) {
+    const t = latestMs - back * H;
+    const entry = obs[String(t)];
+    if (!entry || !entry.ground || entry.ground.TS === null || entry.ground.TS === undefined) break;
+    if (entry.ground.TS !== latestTs) break;
+    streak += 1;
+  }
+  if (streak < threshold) {
+    return { stale: false, streakHours: streak, value: latestTs, latestMs, ta_range: null };
+  }
+  let taMin = null;
+  let taMax = null;
+  for (let back = 0; back < streak; back += 1) {
+    const entry = obs[String(latestMs - back * H)];
+    const ta = entry && entry.ground ? entry.ground.TA : null;
+    if (ta !== null && ta !== undefined) {
+      if (taMin === null || ta < taMin) taMin = ta;
+      if (taMax === null || ta > taMax) taMax = ta;
+    }
+  }
+  // TA 자료가 아예 없으면(결측) 판단 근거가 부족하므로 보수적으로 stale 처리하지 않는다.
+  const taRange = (taMin !== null && taMax !== null) ? (taMax - taMin) : null;
+  return { stale: taRange !== null && taRange >= taThreshold, streakHours: streak, value: latestTs, latestMs, ta_range: taRange };
+}
+
 function buildRecentGroundTs(nowMs, icing) {
   const H = 3600000;
   const obs = loadLiveObs();
   const byHour = {};
-  let latestMs = null;
+  // [2026-12-23 수정] 신선도(ageHours)는 저장 슬롯 키가 아니라 응답 자체의 실제 관측시각
+  // (entry.ground.obs_time, fetchBukbusanGround이 이제 응답 TM으로 채운다)을 기준으로 잰다 —
+  // 슬롯 키는 "수집을 시도한 시각"일 뿐이라, 과거엔 응답이 다른 시각 자료였어도 구분이 안 됐다.
+  let latestMs = null; // 실제 관측시각(ms)
   let latestTs = null;
   for (let back = 0; back <= 24; back += 1) {
     const t = nowMs - back * H;
@@ -317,11 +383,25 @@ function buildRecentGroundTs(nowMs, icing) {
     const entry = obs[String(hourMs)];
     if (entry && entry.ground && entry.ground.TS !== null && entry.ground.TS !== undefined) {
       byHour[hourMs] = entry.ground.TS;
-      if (latestMs === null || hourMs > latestMs) { latestMs = hourMs; latestTs = entry.ground.TS; }
+      const obsMs = parseObsTimeMs(entry.ground.obs_time, icing);
+      const effectiveMs = obsMs !== null ? obsMs : hourMs; // obs_time 파싱 실패(옛 기록 등)는 슬롯 키로 대체
+      if (latestMs === null || effectiveMs > latestMs) { latestMs = effectiveMs; latestTs = entry.ground.TS; }
     }
   }
   if (latestMs === null) {
     return { byHour, source: 'none', value: null, ageHours: null };
+  }
+  // [2026-12-23 추가] 값이 멈춰 있으면(연속 반복) 아무리 최근 슬롯이어도 'stale'로 강등 —
+  // 아침 지속/해소(morningStillIcyFromObs)·해소 후 재결빙 허용 가드·AI 최근 지면온도 입력
+  // (recent_ground_ts_source 등 판정 기록 필드) 전부 source==='real'|'real_delayed'만 보므로,
+  // 여기서 'stale'로 바꿔두면 그쪽은 모두 "지면 실측 없음"과 똑같이(기존 METAR 습구 대체 경로로)
+  // 자동으로 넘어간다 — 호출부를 따로 고칠 필요가 없다.
+  const staleStreak = detectStaleGroundStreak(obs, nowMs, GROUND_STALE_STREAK_HOURS);
+  if (staleStreak.stale) {
+    return {
+      byHour, source: 'stale', value: null, ageHours: null,
+      stale_streak_hours: staleStreak.streakHours, stale_value: staleStreak.value,
+    };
   }
   const ageHours = Math.round(((nowMs - latestMs) / H) * 10) / 10;
   const source = ageHours <= 2.5 ? 'real' : (ageHours <= 3.5 ? 'real_delayed' : 'fallback');
@@ -694,6 +774,18 @@ function kmaNonNegOrNull(v) {
   return f < 0 ? null : f;
 }
 
+/* [2026-12-23 추가] 북부산(296) ASOS 전용 결측 판정 — kmaTempOrNull(-50℃ 이하만 결측)보다
+   엄격하게 -9.0℃ 이하를 결측으로 본다(기상청 ASOS 관례상 -9/-99는 결측 표기). 2023-11-23~
+   2023-12-08(366시간) 구간이 TS=-9.0 그대로 수집돼 "지면온도 -9℃"라는 가짜 실측으로 섞여
+   있었던 것을 막기 위함 — fetchBukbusanGround의 TS·TA에만 적용(다른 자료원의 결측 관례와
+   다를 수 있어 kmaTempOrNull 자체는 바꾸지 않는다). */
+function asosGroundTempOrNull(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const f = parseFloat(v);
+  if (!Number.isFinite(f)) return null;
+  return f <= -9.0 ? null : f;
+}
+
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
    icing은 loadIcingModule()이 돌려주는 js/icing.js 모듈 — KST 시각 계산을 그대로 재사용.
    targetMs를 직접 받아(아래 aws904 fetchAws904For와 같은 모양) "지금 기준 1시간 전"(실시간
@@ -708,9 +800,16 @@ async function fetchBukbusanGround(apiHubKey, targetMs, icing) {
   const arr = await res.json().catch(() => null);
   const row = Array.isArray(arr) ? arr[0] : null;
   if (!row) throw new Error('API허브 ASOS 응답 비어있음');
+  // [2026-12-23 수정] obs_time은 요청 시각(tm)이 아니라 응답 자체의 관측시각(TM)으로 결정한다
+  // — 예전엔 요청 시각을 그대로 믿고 obs_time에 못박아, API가 혹시 다른 시각 자료를 돌려줘도
+  // 구분할 방법이 없었다. 응답 TM이 요청 tm과 다르거나 형식이 이상하면 그 시각은 결측으로
+  // 처리한다(다른 조회 실패와 같은 경로 — 과거 재조회에서 다음 실행에 다시 시도됨).
+  if (String(row.TM) !== tm) throw new Error(`API허브 ASOS 응답 시각 불일치(요청 ${tm}, 응답 ${row.TM})`);
+  const m = String(row.TM).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+  if (!m) throw new Error(`API허브 ASOS 응답 TM 형식 이상(${row.TM})`);
   return {
-    TS: kmaTempOrNull(row.TS), TA: kmaTempOrNull(row.TA),
-    obs_time: `${p.y}-${pad2(p.mo + 1)}-${pad2(p.d)} ${pad2(p.h)}:00`,
+    TS: asosGroundTempOrNull(row.TS), TA: asosGroundTempOrNull(row.TA),
+    obs_time: `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`,
   };
 }
 
@@ -2689,6 +2788,16 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
   return monitor24hEnabled ? true : (kstHour >= 16 || kstHour < 5);
 }
 
+/* 기상청 재조회 실패 상세(시도별 kind) 분류 — main()과 테스트가 함께 쓰는 순수 함수로 분리.
+   [2026-12-23 수정] js/icing.js가 icingRunJudge 결과에 실패 원인을 res.error_kind(언더스코어)로
+   담는데, 여기서 r.errorKind(언더스코어 없음)를 찾는 이름 불일치가 있어 timeout/network/http/code
+   같은 실제 원인이 전부 버려지고 'stale_no_error_kind'로만 기록되던 버그를 고친다(필드명만 수정 —
+   staleFlag가 true인데 error_kind가 끝내 없는 경우를 위한 'stale_no_error_kind' 자체는 그대로 둠). */
+function weatherErrorKind(r, staleFlag) {
+  if (r && r.error_kind) return r.error_kind;
+  return staleFlag ? 'stale_no_error_kind' : 'critical_missing_no_error';
+}
+
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
 function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, todayIso }) {
@@ -2998,6 +3107,17 @@ async function main() {
   const recentMetar = buildRecentMetar(nowMs, icing);
   const metarPastHours = buildMetarPastHours(nowMs, icing);
 
+  // [2026-12-23 추가] 북부산 지면온도가 같은 값으로 멈춰(GROUND_STALE_STREAK_HOURS 이상 연속)
+  // 더 이상 신뢰하지 않게 된 경우 — 판정 자체는 기존 METAR 대체 경로로 계속 진행되므로 막지
+  // 않고, 기존 이상 알림 틀(하루 1통, category로 중복 방지)로만 현장에 알린다.
+  if (recentGroundTs.source === 'stale') {
+    await sendAnomalyAlert(
+      kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '북부산 지면온도 멈춤',
+      `북부산 지면온도가 ${recentGroundTs.stale_streak_hours}시간째 ${recentGroundTs.stale_value}℃로 변화 없음 — 실측 대신 METAR로 대체 중`,
+      nowDisplay,
+    );
+  }
+
   // 이번 실행에서 네트워크 문제(기상청 재조회·카카오 재시도 어느 쪽이든)를 한 번이라도 봤으면
   // true — 뒤의 참고자료 수집(METAR 실측 외의 95,76 시험 판정 등)을 건너뛸지 판단하는 데 쓴다.
   let networkIssueDetected = false;
@@ -3010,10 +3130,6 @@ async function main() {
   // 실패 원인이 기상청 호출 자체의 오류가 아니라(예: 정상 응답인데 핵심 구간이 비어 있음)
   // errorKind가 없을 수도 있다 — 그 경우 'critical_missing_no_error'로 구분해 남긴다.
   const weatherRetryDetails = [];
-  function weatherErrorKind(r, staleFlag) {
-    if (r && r.errorKind) return r.errorKind;
-    return staleFlag ? 'stale_no_error_kind' : 'critical_missing_no_error';
-  }
 
   let res;
   try {
@@ -3368,7 +3484,8 @@ module.exports = {
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
-  isInMonitorWindow, MONITOR_24H_ENABLED,
+  isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, fetchBukbusanGround,
+  detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
   buildAiCorrectedMessage,
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
   wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,

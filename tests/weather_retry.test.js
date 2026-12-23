@@ -165,5 +165,23 @@ const baseRes = {
     `attemptsIf10minAdded=${attemptsIf10minAdded}(4면 10분 단계가 발동한 것이므로 이 가정이 깨진 것)`);
 }
 
+// ---- 6) weatherErrorKind 필드명 버그 수정 확인(2026-12-23) — res.error_kind(언더스코어)를
+//      읽어야 하는데 r.errorKind(언더스코어 없음)를 읽어 timeout/network/http/code가 전부
+//      'stale_no_error_kind'로 뭉개지던 버그.
+{
+  check('6a. error_kind 있음(stale) -> 그 값 그대로',
+    n.weatherErrorKind({ error_kind: 'timeout' }, true) === 'timeout');
+  check('6b. error_kind 있음(critical_missing) -> 그 값 그대로',
+    n.weatherErrorKind({ error_kind: 'network' }, false) === 'network');
+  check('6c. error_kind 없음 + stale=true -> stale_no_error_kind',
+    n.weatherErrorKind({}, true) === 'stale_no_error_kind');
+  check('6d. error_kind 없음 + stale=false -> critical_missing_no_error',
+    n.weatherErrorKind({}, false) === 'critical_missing_no_error');
+  check('6e. res 자체가 null/undefined여도 안전(stale)',
+    n.weatherErrorKind(null, true) === 'stale_no_error_kind');
+  check('6f. (회귀) errorKind(언더스코어 없음)만 있는 옛 모양은 더 이상 쓰지 않음 — error_kind 없으면 무시',
+    n.weatherErrorKind({ errorKind: 'http' }, true) === 'stale_no_error_kind');
+}
+
 console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail > 0 ? 1 : 0);
