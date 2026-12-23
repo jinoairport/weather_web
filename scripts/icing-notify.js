@@ -774,16 +774,19 @@ function kmaNonNegOrNull(v) {
   return f < 0 ? null : f;
 }
 
-/* [2026-12-23 추가] 북부산(296) ASOS 전용 결측 판정 — kmaTempOrNull(-50℃ 이하만 결측)보다
-   엄격하게 -9.0℃ 이하를 결측으로 본다(기상청 ASOS 관례상 -9/-99는 결측 표기). 2023-11-23~
-   2023-12-08(366시간) 구간이 TS=-9.0 그대로 수집돼 "지면온도 -9℃"라는 가짜 실측으로 섞여
-   있었던 것을 막기 위함 — fetchBukbusanGround의 TS·TA에만 적용(다른 자료원의 결측 관례와
-   다를 수 있어 kmaTempOrNull 자체는 바꾸지 않는다). */
+/* [2026-12-23 추가, 2026-12-23 보완] 북부산(296) ASOS 전용 결측 판정 — kmaTempOrNull(-50℃
+   이하만 결측)보다 엄격하게, 기상청 ASOS 결측 표기 그 자체인 "정확히 -9.0" 또는 "-50℃ 이하
+   (-99·-999 등)"만 결측으로 본다. -9.5·-8.9처럼 -9.0 근방의 실제 혹한 관측값은 결측 표기와
+   값이 다르므로 그대로 둔다(겨울 혹한에 -9℃대 실측이 실제로 나올 수 있어, "-9.0 이하"로 넓게
+   거르면 그런 실측까지 지워버리는 문제가 있었음). 2023-11-23~2023-12-08(366시간) 구간이
+   TS=-9.0 그대로 수집돼 "지면온도 -9℃"라는 가짜 실측으로 섞여 있었던 것을 막기 위함 —
+   fetchBukbusanGround의 TS·TA에만 적용(다른 자료원의 결측 관례와 다를 수 있어 kmaTempOrNull
+   자체는 바꾸지 않는다). */
 function asosGroundTempOrNull(v) {
   if (v === undefined || v === null || v === '') return null;
   const f = parseFloat(v);
   if (!Number.isFinite(f)) return null;
-  return f <= -9.0 ? null : f;
+  return (f === -9.0 || f <= -50) ? null : f;
 }
 
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).

@@ -94,21 +94,29 @@ function jsonResponse(rows) {
     check('1d. 응답 TM 형식 이상 -> 결측(예외) 처리', threw);
   });
 
-  // 1e. [2026-12-23 추가] TS/TA가 -9(기상청 ASOS 결측 표기) -> null로 결측 처리
+  // 1e. [2026-12-23 추가] TS/TA가 정확히 -9.0(기상청 ASOS 결측 표기) -> null로 결측 처리
   //     (2023-11-23~2023-12-08 366시간이 TS=-9.0 그대로 수집됐던 문제 재발 방지)
   await withMockFetch(() => jsonResponse([{ TM: '202612230800', TS: '-9', TA: '-9.0' }]), async () => {
     const targetMs = icing.icingKstMs(2026, 11, 23, 8, 0);
     const r = await n.fetchBukbusanGround('dummy', targetMs, icing);
-    check('1e. TS=-9 -> null(결측)', r.TS === null, JSON.stringify(r));
-    check('1e-2. TA=-9.0 -> null(결측)', r.TA === null, JSON.stringify(r));
+    check('1e. TS=-9(정확히) -> null(결측)', r.TS === null, JSON.stringify(r));
+    check('1e-2. TA=-9.0(정확히) -> null(결측)', r.TA === null, JSON.stringify(r));
   });
 
-  // 1f. -9보다 낮은 정상 기온(겨울 혹한)은 그대로 둔다(기온 자체가 -9℃ 이하인 건 결측 표기와
-  //     구분 불가하므로, 이번 지시대로 "이하"를 그대로 적용 — -9.0 초과만 실측으로 인정)
-  await withMockFetch(() => jsonResponse([{ TM: '202612230800', TS: '-8.9', TA: '2.0' }]), async () => {
+  // 1f. [2026-12-23 보완] -9.0이 아닌 -9 근방 실제 혹한 관측값은 결측 표기와 구분해 그대로 둔다
+  await withMockFetch(() => jsonResponse([{ TM: '202612230800', TS: '-8.9', TA: '-9.5' }]), async () => {
     const targetMs = icing.icingKstMs(2026, 11, 23, 8, 0);
     const r = await n.fetchBukbusanGround('dummy', targetMs, icing);
-    check('1f. TS=-8.9(결측 경계 바로 위) -> 실측 그대로 유지', r.TS === -8.9, JSON.stringify(r));
+    check('1f. TS=-8.9(-9.0 아님) -> 실측 그대로 유지', r.TS === -8.9, JSON.stringify(r));
+    check('1f-2. TA=-9.5(-9.0 아님) -> 실측 그대로 유지', r.TA === -9.5, JSON.stringify(r));
+  });
+
+  // 1g. [2026-12-23 보완] -50℃ 이하(-99·-999 등 다른 결측 표기)는 여전히 결측 처리
+  await withMockFetch(() => jsonResponse([{ TM: '202612230800', TS: '-99', TA: '-999' }]), async () => {
+    const targetMs = icing.icingKstMs(2026, 11, 23, 8, 0);
+    const r = await n.fetchBukbusanGround('dummy', targetMs, icing);
+    check('1g. TS=-99 -> null(결측, -50 이하)', r.TS === null, JSON.stringify(r));
+    check('1g-2. TA=-999 -> null(결측, -50 이하)', r.TA === null, JSON.stringify(r));
   });
 
   // ==================== 2) detectStaleGroundStreak ====================
