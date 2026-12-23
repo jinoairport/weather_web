@@ -1071,6 +1071,37 @@ async function collectLiveObs(nowMs, icing) {
    기존 결측 처리 규칙을 그대로 타도록 pty는 0(미상)으로 두고 pcp(RN_HR1)만 채운다.
    icingJudge·icingCollectHours 자체는 전혀 건드리지 않는다 — 이 함수는 icing.__store에 넣기
    "전" 단계에서 원본 캐시 객체(obs-cache 파일 형식 그대로)를 보강할 뿐이다. */
+/* [2026-12-23 추가] 같은 시각 공항 METAR의 wx 코드 배열(fetchRkpkMetarApiHub/fetchRkpkMetarIem이
+   받아 live_obs.json의 entry.metar.wx에 그대로 저장해둔 것)을 찾는다 — 코드가 아예 없으면 null. */
+function metarWxAtHour(obs, ms) {
+  const entry = obs[String(ms)];
+  const wx = entry && entry.metar ? entry.metar.wx : null;
+  return (Array.isArray(wx) && wx.length) ? wx : null;
+}
+
+/* [2026-12-23 추가] 사상 AWS로 메운 시간의 강수형태(pty) 보강 — 이전엔 "비/눈 구분 모름"으로
+   pty=0 고정이라 icingIsPrecip(pty>0 또는 pcp>0)·재결빙([2,3].includes(pty)) 양쪽에 안 걸렸다
+   (특히 재결빙은 pty만 보므로, 실제로 눈이 왔어도 이 시간은 "쌓인 눈"에 전혀 안 잡혔음).
+   우선순위: ① 같은 시각 METAR wx 코드(RA·DZ→비, SN·SG·PL·RASN류(비+눈 섞임)→진눈깨비(2),
+   SN 단독→눈(3), FZRA·FZDZ는 숫자상 비(1)로 두되 pty_frz로 "어는비" 표시만 구분)
+   ② 코드가 없고 강수량(pcp)>0이면 습구온도(Tw)로 추정 — ≤1℃는 눈·진눈깨비(3), 초과면 비(1)
+   ③ 둘 다 안 되면 기존처럼 pty=0(미상)+pty_unknown만 표시.
+   backtest.py(과거 재현)는 METAR 아카이브에서 이미 wxcodes로 직접 pty를 만들므로 이 보강이
+   필요 없다(이 함수는 "비/눈 구분을 모르던 실시간 자료 보강" 전용). */
+function resolveAws904Pty(wxArr, pcp, T, RH, icing) {
+  if (wxArr) {
+    const wxText = wxArr.join(' ');
+    return { pty: metarWxToPty(wxText), pty_unknown: false, pty_frz: /FZRA|FZDZ/.test(wxText) };
+  }
+  if ((pcp || 0) > 0) {
+    const tw = icing.icingWetbulb(T, RH);
+    if (tw !== null && tw !== undefined && Number.isFinite(tw)) {
+      return { pty: tw <= 1 ? 3 : 1, pty_unknown: false, pty_frz: false };
+    }
+  }
+  return { pty: 0, pty_unknown: (pcp || 0) > 0, pty_frz: false };
+}
+
 async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey) {
   if (!apiHubKey) return cache;
   const startedAt = Date.now();
@@ -1082,6 +1113,7 @@ async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey
   const winEnd = Math.min(d0 + 24 * H, nowMs);
   const MAX_FILL = 10; // 비정상적으로 캐시가 많이 비어도 실행당 과도한 조회를 막는 안전장치
   const pad2 = n => String(n).padStart(2, '0');
+  const liveObs = loadLiveObs(); // 같은 시각 METAR wx 코드 조회용(아래서 반복 로드하지 않게 한 번만)
   let filled = 0;
   let stoppedEarly = false;
   for (let ms = Math.ceil(winStart / H) * H; ms < winEnd && filled < MAX_FILL; ms += H) {
@@ -1097,12 +1129,11 @@ async function fillObsCacheGapsWithAws904(cache, nowMs, target, icing, apiHubKey
       const tm = `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}00`;
       const aws = await fetchAwsHourly(apiHubKey, '904', tm);
       if (aws.TA === null) continue; // 유효한 기온값이 없으면 메우지 않고 결측 그대로 둔다
-      // pty는 그대로 0(미상)으로 둔다 — icingIsPrecip(pty>0 또는 pcp>0)과 재결빙 규칙([2,3].includes(pty))
-      // 양쪽 다 전혀 안 건드리면서, pty_unknown만 표시용으로 추가해 "강수는 있었으나 비/눈 구분은 모름"을
-      // 화면에 알릴 수 있게 한다(icingJudge는 이 필드를 읽지 않으므로 판정에는 전혀 영향 없음).
+      const wxArr = metarWxAtHour(liveObs, ms);
+      const resolved = resolveAws904Pty(wxArr, aws.RN_HR1, aws.TA, aws.HM, icing);
       cache[key] = {
-        T: aws.TA, RH: aws.HM, pty: 0, pty_unknown: (aws.RN_HR1 || 0) > 0,
-        pcp: aws.RN_HR1 || 0, wsd: aws.WS, sky: null, src: 'aws904',
+        T: aws.TA, RH: aws.HM, pty: resolved.pty, pty_unknown: resolved.pty_unknown,
+        pty_frz: resolved.pty_frz, pcp: aws.RN_HR1 || 0, wsd: aws.WS, sky: null, src: 'aws904',
       };
       filled += 1;
     } catch (e) {
@@ -1779,6 +1810,14 @@ function computeCorePeriodMaxPop(res, icing) {
   return max;
 }
 
+/* [2026-12-23 추가, 그림자] liveObsForDisplay가 돌려준 METAR에 어는비(FZRA/FZDZ) 코드가
+   찍혔는지만 본다 — 판정·알림과 완전히 분리된 순수 기록용 함수. */
+function detectMetarFreezingRain(liveObs) {
+  const wx = liveObs && liveObs.metar && Array.isArray(liveObs.metar.wx) ? liveObs.metar.wx : null;
+  const hit = !!(wx && wx.some(w => /FZRA|FZDZ/.test(w)));
+  return { flag: hit, obsTimeUtc: hit ? (liveObs.metar.obs_time_utc || null) : null };
+}
+
 function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -1818,6 +1857,10 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     live_ground_ts: liveObs && liveObs.ground ? liveObs.ground.TS : null,
     // 2시간 전까지 넓혀 채운 값일 수 있어, 실제 관측 시각을 같이 남긴다(ground.obs_time을 그대로)
     live_ground_obs_time: liveObs && liveObs.ground ? liveObs.ground.obs_time : null,
+    // [2026-12-23 추가, 그림자] 이번 실행의 공항 METAR에 어는비(FZRA/FZDZ) 코드가 찍혔는지만
+    // 기록한다 — 판정(level/types)·알림 어디에도 전혀 반영하지 않는 순수 참고 기록(사후 분석용).
+    metar_freezing_rain: detectMetarFreezingRain(liveObs).flag,
+    metar_freezing_rain_obs_time_utc: detectMetarFreezingRain(liveObs).obsTimeUtc,
     // [시험] 공항이 속한 격자(95,76)로 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
     grid9576: grid9576 || null,
     // [시험] 지나간 시간을 공항 METAR 기준으로 바꿔 나란히 돌려본 판정 — 판정·발송에는 전혀 안 쓰인다(참고 기록용)
@@ -3575,6 +3618,8 @@ module.exports = {
   isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, fetchBukbusanGround,
   detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
   resolveAsosGroundReading,
+  metarWxToPty, metarWxAtHour, resolveAws904Pty, fillObsCacheGapsWithAws904,
+  detectMetarFreezingRain,
   buildAiCorrectedMessage,
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
   wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,

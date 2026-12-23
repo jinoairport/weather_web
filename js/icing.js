@@ -780,12 +780,18 @@ function icingJudge(hours, target, aiModels, prevEveningTs, recentGroundTs) {
     hours: win.map(h => ({
       dt: icingFmtDateTime(h.dt), T: h.T, RH: h.RH,
       Td: h.Td === null || h.Td === undefined ? null : icingPyRoundHalfEven(h.Td, 1),
-      pty: h.pty || 0, pty_name: ICING_PTY_NAME[h.pty || 0] || '',
+      pty: h.pty || 0,
+      // [2026-12-23 추가] pty_frz(어는비, FZRA/FZDZ)는 숫자상 pty=1(비)과 같게 두되 표시만 구분
+      // — 판정(icingJudge)에는 전혀 영향 없음(수치 조건은 여전히 pty 값만 봄).
+      pty_name: h.pty_frz ? '어는비' : (ICING_PTY_NAME[h.pty || 0] || ''),
+      pty_frz: !!h.pty_frz,
       pcp: h.pcp || 0, wsd: h.wsd === undefined ? null : h.wsd,
       sky: h.sky === undefined ? null : h.sky, sky_name: ICING_SKY_NAME[h.sky] || '',
       src: h.src || '',
       // [사상 AWS 보강] 강수형태를 모른 채 강수량만 채운 시간(판정(icingJudge)에는 전혀 영향 없음 —
       // 표시 전용: pty가 그대로 0이라 재결빙 규칙([2,3].includes(pty))·precip_kinds 어디에도 안 잡힘).
+      // [2026-12-23 수정] scripts/icing-notify.js의 resolveAws904Pty가 METAR wx·습구온도로
+      // pty를 실제로 채우게 되면서, 이 플래그는 "그래도 끝내 못 채운" 시간에만 true로 남는다.
       pty_unknown: !!h.pty_unknown,
       possible_snow: !!(h.pty_unknown && (h.pcp || 0) > 0 && h.T !== null && h.T !== undefined && h.T <= 1),
     })),
