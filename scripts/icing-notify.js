@@ -782,11 +782,90 @@ function kmaNonNegOrNull(v) {
    TS=-9.0 그대로 수집돼 "지면온도 -9℃"라는 가짜 실측으로 섞여 있었던 것을 막기 위함 —
    fetchBukbusanGround의 TS·TA에만 적용(다른 자료원의 결측 관례와 다를 수 있어 kmaTempOrNull
    자체는 바꾸지 않는다). */
-function asosGroundTempOrNull(v) {
+function parseNumOrNull(v) {
   if (v === undefined || v === null || v === '') return null;
   const f = parseFloat(v);
-  if (!Number.isFinite(f)) return null;
-  return (f === -9.0 || f <= -50) ? null : f;
+  return Number.isFinite(f) ? f : null;
+}
+
+const ASOS_PREV_NORMAL_LOOKBACK_H = 3;
+const ASOS_M9_PREV_DIFF_C = 3; // 직전 정상값과의 차이 허용폭(이내면 -9.0을 실제 값으로 인정)
+const ASOS_M9_METAR_DIFF_C = 5; // TA 직전값 없을 때 같은 시각 METAR 기온과의 허용폭
+const ASOS_M9_CROSS_DIFF_C = 8; // TS 직전값 없을 때 같은 시각 TA(정상값)와의 허용폭
+
+/* obs(live_obs.json 형식)에서 hourMs 기준 최근 lookbackH시간 이내 가장 가까운 "결측 처리되지
+   않은"(non-null) ground[field] 값을 찾는다 — 이미 null로 결측 처리된 시각은 obs에도 null로
+   저장되므로, non-null만 찾으면 자연히 "직전 정상값"만 골라낸다(결측 처리한 값을 직전
+   정상값으로 다시 쓰지 않음). [2026-12-23 보완] 교차비교로 "유지"된 -9.0 값도 정상값으로
+   치지 않는다(아래 참고) — 그대로 두면 한 번 잘못(또는 맞게) 유지된 -9.0이 다음 시각의
+   "직전 정상값=-9.0"이 되어 차이 0으로 영원히 "유지"가 반복되는 연쇄가 생긴다. */
+function findPrevNormalGroundValue(obs, hourMs, field, lookbackH) {
+  const H = 3600000;
+  for (let back = 1; back <= lookbackH; back += 1) {
+    const entry = obs[String(hourMs - back * H)];
+    const v = entry && entry.ground ? entry.ground[field] : undefined;
+    if (v !== null && v !== undefined && v !== -9.0) return v;
+  }
+  return null;
+}
+
+function metarTempAtHour(obs, hourMs) {
+  const entry = obs[String(hourMs)];
+  const t = entry && entry.metar ? entry.metar.T : undefined;
+  return (t !== null && t !== undefined) ? t : null;
+}
+
+/* 직전 시각(hourMs - 1h)의 "원문 그대로의" raw 값(raw_TS/raw_TA, 결측 처리 전)이 정확히 -9.0인지
+   — 결측 처리 결과(TS/TA)만 봐서는 2시간째 -9.0인지 알 수 없다(1시간째가 결측으로 처리됐으면
+   null로 저장되므로). raw_TS/raw_TA를 ground 객체에 별도로 남겨두는 이유가 이것이다. */
+function prevRawWasExactlyM9(obs, hourMs, field) {
+  const H = 3600000;
+  const entry = obs[String(hourMs - H)];
+  const rawKey = field === 'TS' ? 'raw_TS' : 'raw_TA';
+  const v = entry && entry.ground ? entry.ground[rawKey] : undefined;
+  return v === -9.0;
+}
+
+/* [2026-12-23 추가, 2026-12-23 보완 x2] 북부산(296) ASOS 결측 판정 — 앞뒤 흐름으로 "정확히
+   -9.0"을 판단한다(단순히 -9.0 이하를 전부 결측으로 보면 -9℃대 실제 혹한 관측값까지 지워버리는
+   문제가 있었음, 그렇다고 "정확히 -9.0"만 보면 우연히 실측이 -9.0인 극히 드문 경우를 구분 못
+   하므로 주변 자료로 한 번 더 확인한다):
+   - -50℃ 이하(-99·-999 등 다른 결측 표기)는 항상 결측
+   - 같은 항목(TS 또는 TA)의 raw 값이 정확히 -9.0으로 2시간째 이상 연속이면(직전 시각의 raw도
+     -9.0) 무조건 결측 — 실제 지면·기온이 여러 시간 정확히 -9.0에 머물 리 없고, 결측 표기가
+     반복되는 것으로 본다. 연속의 첫 1시간(직전 raw가 -9.0이 아님)만 아래 교차비교로 판단한다.
+   - (첫 1시간) 직전 정상값(최근 3시간 이내, 이미 결측 처리됐거나 교차비교로 유지된 -9.0은
+     제외)과 비교해 차이 ≤3℃면 실제 값으로 인정(유지), 초과면 결측
+   - 직전 정상값이 없으면: TA는 같은 시각 공항 METAR 기온과 차이 ≤5℃, TS는 같은 시각 TA
+     (정상값으로 확정된 값)와 차이 ≤8℃면 유지, 비교 대상도 없으면 결측
+   - -9.0이 아닌 값(-9.5 등)은 그대로 유지 */
+function resolveAsosField(rawVal, field, hourMs, obs, resolvedTaForTs) {
+  if (rawVal === null) return null;
+  if (rawVal <= -50) return null;
+  if (rawVal !== -9.0) return rawVal;
+  if (prevRawWasExactlyM9(obs, hourMs, field)) return null;
+  const prevNormal = findPrevNormalGroundValue(obs, hourMs, field, ASOS_PREV_NORMAL_LOOKBACK_H);
+  if (prevNormal !== null) {
+    return Math.abs(prevNormal - rawVal) <= ASOS_M9_PREV_DIFF_C ? rawVal : null;
+  }
+  if (field === 'TA') {
+    const metarT = metarTempAtHour(obs, hourMs);
+    if (metarT === null) return null;
+    return Math.abs(metarT - rawVal) <= ASOS_M9_METAR_DIFF_C ? rawVal : null;
+  }
+  // field === 'TS'
+  if (resolvedTaForTs === null || resolvedTaForTs === undefined) return null;
+  return Math.abs(resolvedTaForTs - rawVal) <= ASOS_M9_CROSS_DIFF_C ? rawVal : null;
+}
+
+/* fetchBukbusanGround·tools/icing-ref 쪽 재현 양쪽에서 함께 쓰는 TS/TA 동시 결측 판정 —
+   TA를 먼저 확정하고(TS 판정에 필요할 수 있으므로), 그다음 TS를 확정한다. raw_TS/raw_TA를
+   결과에 그대로 남겨 ground 객체에 저장해둬야, 다음 시각 처리에서 "직전 raw가 -9.0이었는지"를
+   알 수 있다(결측 처리 결과 TS/TA만으로는 1시간째 결측 처리된 뒤 2시간째를 구분할 수 없음). */
+function resolveAsosGroundReading(rawTS, rawTA, hourMs, obs) {
+  const TA = resolveAsosField(rawTA, 'TA', hourMs, obs, null);
+  const TS = resolveAsosField(rawTS, 'TS', hourMs, obs, TA);
+  return { TS, TA, raw_TS: rawTS, raw_TA: rawTA };
 }
 
 /* 북부산(296) ASOS 시간자료 — 지면온도(TS)·기온(TA). -9/-99는 결측(기상청 ASOS 관례).
@@ -810,8 +889,14 @@ async function fetchBukbusanGround(apiHubKey, targetMs, icing) {
   if (String(row.TM) !== tm) throw new Error(`API허브 ASOS 응답 시각 불일치(요청 ${tm}, 응답 ${row.TM})`);
   const m = String(row.TM).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
   if (!m) throw new Error(`API허브 ASOS 응답 TM 형식 이상(${row.TM})`);
+  const H = 3600000;
+  const hourMs = Math.floor(targetMs / H) * H;
+  const obs = loadLiveObs();
+  // raw_TS/raw_TA도 함께 저장해야(그대로 live_obs.json의 ground 칸에 남음) 다음 시각 처리에서
+  // "직전 raw가 정확히 -9.0이었는지"(2시간 이상 연속 결측 표기 탐지)를 판단할 수 있다.
+  const { TS, TA, raw_TS, raw_TA } = resolveAsosGroundReading(parseNumOrNull(row.TS), parseNumOrNull(row.TA), hourMs, obs);
   return {
-    TS: asosGroundTempOrNull(row.TS), TA: asosGroundTempOrNull(row.TA),
+    TS, TA, raw_TS, raw_TA,
     obs_time: `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`,
   };
 }
@@ -3489,6 +3574,7 @@ module.exports = {
   buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
   isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, fetchBukbusanGround,
   detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
+  resolveAsosGroundReading,
   buildAiCorrectedMessage,
   checkFieldCheckReminder, loadReminderLog, saveReminderLog, reminderAlreadySent,
   wasAlertSentAtOrAbove, fetchCheckinRecordsForReminder, REMINDER_LOG_PATH, REMINDER_ENABLED,
