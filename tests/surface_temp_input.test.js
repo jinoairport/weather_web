@@ -65,5 +65,43 @@ check('재현 모드에서 노면온도 저장 차단 메시지 존재',
 // 10) ?v= 캐시버스팅(icingFmtDateTime 등 js/icing.js 신규 함수 의존 없음 — 기존 버전 재사용 확인)
 check('js/icing.js 스크립트 태그 존재(버전 포함)', /<script src="js\/icing\.js\?v=\d+\w*"><\/script>/.test(html));
 
+// 11) 임시저장(localStorage 대기열) — 버튼·목록 컨테이너
+check('임시저장 버튼 존재', html.includes('id="st-draft-save"'));
+check('임시저장 버튼 라벨', /id="st-draft-save"[^>]*>임시저장\(휴대폰에만\)/.test(html));
+check('바로 보내기 버튼 라벨 유지', /id="st-submit"[^>]*>저장\(바로 보내기\)/.test(html));
+check('대기열 목록 컨테이너(st-draft-list) 존재', html.includes('id="st-draft-list"'));
+check('localStorage 키(st_drafts) 사용', html.includes('ST_DRAFTS_KEY = "st_drafts"'));
+check('localStorage try/catch 저장 보호', /function stSaveDrafts[\s\S]{0,200}try\{/.test(html));
+
+// 12) 임시저장 — 클릭 순간 시각을 measured_at으로(화면 st-time 입력값 무시)
+check('임시저장 클릭 핸들러가 st-time 필드를 읽지 않고 icingKstNowMs()로 시각 고정',
+  /st-draft-save[\s\S]{0,2000}icingFmtDateTime\(icingKstNowMs\(\)\)/.test(html));
+
+// 13) 목록 렌더링 — "보내지 않은 측정 N건" + 측정시각·묶음·온도·상태
+check('렌더 함수(stRenderDrafts) 존재', html.includes('function stRenderDrafts'));
+check('"보내지 않은 측정 N건" 문구', html.includes('보내지 않은 측정 ${drafts.length}건'));
+check('목록 항목에 측정시각·묶음·온도·상태 표시', /d\.measured_at[\s\S]{0,40}d\.bundle[\s\S]{0,60}stFmtC\(d\.t1\)[\s\S]{0,60}stFmtC\(d\.t2\)[\s\S]{0,40}d\.state/.test(html));
+
+// 14) 건별 수정·삭제
+check('수정 함수(stEditDraft) 존재', html.includes('function stEditDraft'));
+check('수정 시 폼에 값 채우기(온도·구간·상태·메모·시각)', /function stEditDraft[\s\S]{0,2500}st-memo[\s\S]{0,300}st-time/.test(html));
+check('삭제 함수(stDeleteDraft) 존재', html.includes('function stDeleteDraft'));
+
+// 15) 모두 보내기 — 순서대로 POST, 성공만 제거, 실패는 유지
+check('모두 보내기 함수(stSendAllDrafts) 존재', html.includes('function stSendAllDrafts'));
+check('모두 보내기가 postCheckin 재사용', /function stSendAllDrafts[\s\S]{0,1200}await postCheckin\(payload\)/.test(html));
+check('성공 건만 대기열에서 제거(실패 건은 남김)',
+  /okCount \+= 1;\s*stSaveDrafts\(stLoadDrafts\(\)\.filter/.test(html) && /catch \(e\) \{\s*failCount \+= 1;/.test(html));
+check('전송 결과 요약(성공/실패 건수) 표시', html.includes('전송 완료 — 성공'));
+
+// 16) 기존 [저장](바로 보내기) 경로 유지 + 수정 중이던 항목은 전송 성공 시 대기열에서 제거
+check('바로 보내기 핸들러가 여전히 st-submit에 연결', html.includes('document.getElementById("st-submit").addEventListener("click"'));
+check('수정 중 항목을 바로 보내기로 전송 성공 시 대기열에서 제거',
+  /await postCheckin\(payload\);[\s\S]{0,300}stEditingDraftId !== null[\s\S]{0,100}stDeleteDraft\(stEditingDraftId\)/.test(html));
+
+// 17) 재현 모드에서는 임시저장도 차단
+check('재현 모드에서 임시저장도 차단',
+  /st-draft-save[\s\S]{0,400}replayDateParam\(\)/.test(html));
+
 console.log('\n노면온도 입력 화면 구조 확인: ' + (failed ? 'FAIL' : 'PASS'));
 if (failed) process.exit(1);
