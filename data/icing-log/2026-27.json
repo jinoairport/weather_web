@@ -33924,5 +33924,12 @@
   "sent": false,
   "alert_kind": null,
   "retry_count_this_window": 1
+ },
+ {
+  "executed_at": "2026-12-24 00:52",
+  "anomaly": true,
+  "anomaly_category": "기상청 조회 실패",
+  "reason": "00:37 기상청 조회 실패 — 알림 지연 발송",
+  "sent": true
  }
 ]
