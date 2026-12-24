@@ -93,7 +93,7 @@ check('삭제 함수(stDeleteDraft) 존재', html.includes('function stDeleteDra
 check('모두 보내기 함수(stSendAllDrafts) 존재', html.includes('function stSendAllDrafts'));
 check('모두 보내기가 postCheckin 재사용', /function stSendAllDrafts[\s\S]{0,1200}await postCheckin\(payload\)/.test(html));
 check('성공 건만 대기열에서 제거(실패 건은 남김)',
-  /okCount \+= 1;\s*stSaveDrafts\(stLoadDrafts\(\)\.filter/.test(html) && /catch \(e\) \{\s*failCount \+= 1;/.test(html));
+  /okCount \+= 1;\s*stSaveDrafts\(stLoadDrafts\(\)\.filter/.test(html) && /catch \(e\) \{\s*fails\.push/.test(html));
 check('전송 결과 요약(성공/실패 건수) 표시', html.includes('전송 완료 — 성공'));
 
 // 16) 기존 [저장](바로 보내기) 경로 유지 + 수정 중이던 항목은 전송 성공 시 대기열에서 제거
@@ -104,6 +104,22 @@ check('수정 중 항목을 바로 보내기로 전송 성공 시 대기열에�
 // 17) 재현 모드에서는 임시저장도 차단
 check('재현 모드에서 임시저장도 차단',
   /st-draft-save[\s\S]{0,400}replayDateParam\(\)/.test(html));
+
+// 18) [버그 수정] 모두 보내기 결과 문구가 stRenderDrafts()에 지워지지 않도록 — 대기열 목록
+//     밖의 고정 요소(st-draft-sendall-status)에 쓰고, stRenderDrafts() 호출 뒤에 써야 한다.
+check('모두 보내기 상태 표시용 고정 요소(st-draft-list 밖)가 HTML에 존재',
+  /<div id="st-draft-list"><\/div>\s*<div id="st-draft-sendall-status"/.test(html));
+check('stRenderDrafts 템플릿에 더 이상 상태 div를 중복 생성하지 않음(렌더마다 지워지던 버그 제거)',
+  !/id="st-draft-status"><\/div>`;/.test(html));
+check('stSendAllDrafts가 stRenderDrafts() 호출 뒤에 상태 문구를 씀(순서 보장)',
+  /stRenderDrafts\(\);\s*if \(statusEl\) \{/.test(html));
+check('모두 보내기 실패 시 건별 이유(측정시각·구간·상태·온도 + 분류된 오류) 기록',
+  /fails\.push\(`\$\{label\} — \$\{ciClassifyError\(e\)\}`\)/.test(html));
+
+// 19) 오류 분류 함수(ciClassifyError) — 토큰/HTTP/네트워크/Apps Script 값 구분, 점검·노면온도 공통 사용
+check('오류 분류 함수(ciClassifyError) 존재', html.includes('function ciClassifyError'));
+check('점검 결과 입력도 ciClassifyError 사용(저장 실패 이유 통일)',
+  (html.match(/const reason = ciClassifyError\(e\);/g) || []).length === 2);
 
 console.log('\n노면온도 입력 화면 구조 확인: ' + (failed ? 'FAIL' : 'PASS'));
 if (failed) process.exit(1);
