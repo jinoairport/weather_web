@@ -174,6 +174,52 @@ function buildMinimalZip(entryName, content) {
       },
     );
   }
+  {
+    // [2026-12-24 수정 검증] tm2(지금)까지 자료가 아직 안 와서 끝에 TM="0" 결측 패딩 행이
+    // 붙는 실측 패턴(평상시에도 매번 나타남) — "마지막 줄"이 아니라 12자리 TM을 가진
+    // 진짜 마지막 유효 행을 골라야 한다.
+    const header = '#TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,WD1,WS1,WD_INS,WS_INS,PS,CH1,CH2,CH3,CA';
+    const validRow = '202612231334, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, 1, 9.3, 10988, 55.2, 0.0, -999.0, 6.1, 218.3, 0.7, 240.0, 1.1, 1027, -999, -999, -999, -999';
+    const padRow1 = '0, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, -999, -999.0, -999, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999, -999, -999, -999, -999';
+    const padRow2 = padRow1;
+    await withMockFetch(
+      async () => ({ text: async () => `#START7777\n${header}\n${validRow}\n${padRow1}\n${padRow2}\n#7777END\n` }),
+      async () => {
+        const r = await n.fetchRoad15212Recent('dummy-key', 10 * H, icing);
+        check(
+          '3c. 끝의 TM="0" 패딩 행을 건너뛰고 진짜 마지막 유효 행 사용(TR1=9.3)',
+          r.ok === true && r.tr1_raw === 9.3 && r.obs_time === '202612231334',
+          JSON.stringify(r),
+        );
+      },
+    );
+  }
+  {
+    // 패딩 행만 있고 유효 행이 전혀 없으면(자료가 완전히 끊긴 경우) ok:false
+    const header = '#TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,WD1,WS1,WD_INS,WS_INS,PS,CH1,CH2,CH3,CA';
+    const padRow = '0, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, -999, -999.0, -999, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999.0, -999, -999, -999, -999, -999';
+    await withMockFetch(
+      async () => ({ text: async () => `#START7777\n${header}\n${padRow}\n${padRow}\n#7777END\n` }),
+      async () => {
+        const r = await n.fetchRoad15212Recent('dummy-key', 10 * H, icing);
+        check('3d. 패딩 행만 있으면 ok:false(no_data)', r.ok === false && r.error === 'no_data', JSON.stringify(r));
+      },
+    );
+  }
+  {
+    // 조회 구간이 30분 -> 60분으로 넓어졌는지(tm1이 nowMs-60분) 확인
+    let capturedUrl = null;
+    const header = '#TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,WD1,WS1,WD_INS,WS_INS,PS,CH1,CH2,CH3,CA';
+    const row = '202612231300, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, 1, 10.0, 10988, 55.2, 0.0, -999.0, 7.7, 218.3, 0.7, 240.0, 1.1, 1027, -999, -999, -999, -999';
+    await withMockFetch(
+      async (url) => { capturedUrl = url; return { text: async () => `#START7777\n${header}\n${row}\n#7777END\n` }; },
+      async () => { await n.fetchRoad15212Recent('dummy-key', 10 * H, icing); },
+    );
+    const m = capturedUrl && capturedUrl.match(/tm1=(\d{12})&tm2=(\d{12})/);
+    const tm1Ms = m ? icing.icingKstMs(+m[1].slice(0, 4), +m[1].slice(4, 6) - 1, +m[1].slice(6, 8), +m[1].slice(8, 10), +m[1].slice(10, 12)) : null;
+    const tm2Ms = m ? icing.icingKstMs(+m[2].slice(0, 4), +m[2].slice(4, 6) - 1, +m[2].slice(6, 8), +m[2].slice(8, 10), +m[2].slice(10, 12)) : null;
+    check('3e. 조회 구간이 60분(tm2-tm1=60분)', tm2Ms - tm1Ms === 60 * 60000, JSON.stringify({ tm1Ms, tm2Ms }));
+  }
 
   // ==================== 4) unzipFindEntryBySuffix(의존성 없는 zip 파서) ====================
   {
@@ -193,7 +239,7 @@ function buildMinimalZip(entryName, content) {
     const header = '#TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,WD1,WS1,WD_INS,WS_INS,PS,CH1,CH2,CH3,CA';
     const morningMs = Date.UTC(2026, 11, 23, 3, 0); // icingKstDateParts는 UTC getter를 그대로 쓰는
     // 전역 관례(js/icing.js)를 따르므로, 이 ms 값 자체를 "KST 2026-12-23 03:00"으로 취급한다.
-    const row = `0, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, 3, 1.8, 10988, 55.2, 0.0, -999.0, 2.0, 218.3, 0.7, 240.0, 1.1, 1027, -999, -999, -999, -999`;
+    const row = `202612230300, 15212, 덕천종점(도), 남해선, 기본, 35.2191, 128.9776, 9, 3, 1.8, 10988, 55.2, 0.0, -999.0, 2.0, 218.3, 0.7, 240.0, 1.1, 1027, -999, -999, -999, -999`;
 
     process.env.KMA_APIHUB_KEY = 'dummy-key-for-test';
     const r = await withMockFiles({ [CACHE_PATH]: '{}', [DAILY_PATH]: '{}', [ICE_STATE_PATH]: '{}' }, () => withMockFetch(

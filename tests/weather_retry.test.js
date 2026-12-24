@@ -183,5 +183,40 @@ const baseRes = {
     n.weatherErrorKind({ errorKind: 'http' }, true) === 'stale_no_error_kind');
 }
 
+// ---- 7) weatherErrorCode — error_kind==='network'일 때 세부 오류 코드(ECONNRESET 등)를
+//      weather_retry_details에 같이 남기기 위한 분류 함수(2026-12-24 추가, 15/57회 실패 중
+//      14건이 구간 첫 실행에 몰린 원인을 세부 코드 수준에서 구분하려는 목적).
+{
+  check('7a. error_code 있으면 그 값 그대로', n.weatherErrorCode({ error_code: 'ECONNRESET' }) === 'ECONNRESET');
+  check('7b. error_code 없으면 null', n.weatherErrorCode({ error_kind: 'timeout' }) === null);
+  check('7c. res 자체가 null/undefined여도 안전', n.weatherErrorCode(null) === null && n.weatherErrorCode(undefined) === null);
+}
+
+// ---- 8) shouldSendWeatherFailureAlert — '기상청 조회 실패' 발송 기준을 "연속 실패 60분
+//      이상"으로 바꾼 것(2026-12-24). 기존 '실행 공백'(2시간, checkWeatherOutageAlert)과는
+//      완전히 별개 함수.
+{
+  const nowMs = Date.UTC(2026, 11, 24, 10, 0); // 2026-12-24 10:00(KST 숫자를 그대로 쓰는 전역 관례)
+  function logWithLastSuccessMinutesAgo(minutesAgo) {
+    const lastMs = nowMs - minutesAgo * 60000;
+    const d = new Date(lastMs);
+    const pad2 = x => String(x).padStart(2, '0');
+    const executedAt = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+    return [{ executed_at: executedAt, is_manual: false, level_name: '정상' }];
+  }
+  check('8a. 마지막 성공이 20분 전(60분 미만) -> 보내지 않음',
+    n.shouldSendWeatherFailureAlert(logWithLastSuccessMinutesAgo(20), nowMs) === false);
+  check('8b. 마지막 성공이 정확히 60분 전 -> 보냄(경계 포함)',
+    n.shouldSendWeatherFailureAlert(logWithLastSuccessMinutesAgo(60), nowMs) === true);
+  check('8c. 마지막 성공이 90분 전(60분 이상) -> 보냄',
+    n.shouldSendWeatherFailureAlert(logWithLastSuccessMinutesAgo(90), nowMs) === true);
+  check('8d. 성공 기록이 아예 없음(비교 불가) -> 안전하게 바로 보냄',
+    n.shouldSendWeatherFailureAlert([], nowMs) === true);
+  check('8e. 성공 기록이 아예 없음(null) -> 안전하게 바로 보냄',
+    n.shouldSendWeatherFailureAlert(null, nowMs) === true);
+  check('8f. 수동(is_manual) 실행만 있으면 자동 실행 성공 기록 없음으로 취급 -> 바로 보냄',
+    n.shouldSendWeatherFailureAlert([{ executed_at: '2026-12-24 09:55', is_manual: true, level_name: '정상' }], nowMs) === true);
+}
+
 console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail > 0 ? 1 : 0);

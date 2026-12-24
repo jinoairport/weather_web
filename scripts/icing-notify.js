@@ -1892,22 +1892,32 @@ function detectRoad15212StaleStreak(cache, latestMs, latestTr1) {
   return { stale: taRange !== null && taRange >= GROUND_STALE_TA_RANGE_C, spanHours, ta_range: taRange };
 }
 
-/* road_stn_obs.php(mode=1, 지점번호 조회) — 최근 10~30분 구간만 조회해 호출을 최소화한다
-   (판정 반영 없는 그림자 자료라 1분 전체 이력이 필요 없음, 구간 내 가장 최근 1행만 쓴다). */
+/* road_stn_obs.php(mode=1, 지점번호 조회) — 최근 구간만 조회해 호출을 최소화한다
+   (판정 반영 없는 그림자 자료라 1분 전체 이력이 필요 없음, 구간 내 가장 최근 "유효" 1행만 쓴다).
+   [2026-12-24 수정] 자료가 tm2(지금)까지 아직 도착하지 않은 분은 TM="0"(결측 패딩) 행으로
+   채워 보내는 경우가 실측된다(평상시 1~2분 지연에도 항상 나타남 — 실측 확인: 09:07·18:07
+   KST 등). 기존 코드는 "마지막 줄"을 그대로 썼기 때문에 거의 매번 이 패딩 행을 집어 null로
+   기록됐다(00~09시에만 국한된 문제가 아니라 상시 재현되는 버그). 12자리 TM을 가진 진짜
+   마지막 유효 행을 뒤에서부터 찾고, 조회 구간도 30분 → 60분으로 넓혀 지연이 긴 경우에
+   대비한다. */
 async function fetchRoad15212Recent(apiHubKey, nowMs, icing) {
   const pad2 = n => String(n).padStart(2, '0');
   const fmt = ms => {
     const p = icing.icingKstDateParts(ms);
     return `${p.y}${pad2(p.mo + 1)}${pad2(p.d)}${pad2(p.h)}${pad2(p.mi)}`;
   };
-  const tm1 = fmt(nowMs - 30 * 60000);
+  const tm1 = fmt(nowMs - 60 * 60000);
   const tm2 = fmt(nowMs);
   const url = `https://apihub.kma.go.kr/api/typ01/url/road_stn_obs.php?mode=1&var=${ROAD15212_STN_ID}&tm1=${tm1}&tm2=${tm2}&help=2&disp=1&authKey=${apiHubKey}`;
   const r = await fetchRef(url);
   const text = await r.text();
   const lines = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
-  if (!lines.length) return { ok: false, error: 'no_data' };
-  const last = lines[lines.length - 1].split(',').map(s => s.trim());
+  let last = null;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const cols = lines[i].split(',').map(s => s.trim());
+    if (/^\d{12}$/.test(cols[0])) { last = cols; break; }
+  }
+  if (!last) return { ok: false, error: 'no_data' };
   // 헤더(help=2라도 고정): TM,STN_ID,STN_KO,ROAD_NM,STN_SP,LAT,LON,HT,SFS,TR1,VS,HM,RN_DAY,SD,TA,...
   return {
     ok: true,
@@ -2917,6 +2927,19 @@ function hoursSinceLastSuccessfulJudge(seasonLog, nowMs) {
   return (nowMs - lastMs) / 3600000;
 }
 
+/* [2026-12-24 수정] '기상청 조회 실패'(9-1) 발송 기준을 "단발 실패마다"에서 "연속 실패가
+   60분 이상 이어질 때만"으로 바꾼다 — 10분 재시도 도입(①) 이후 단발 실패는 대부분 같은
+   실행 안에서 자동 회복되므로, 매번 보내면 불필요한 알림이 된다. 마지막 정상 판정 이후
+   경과 시간(hoursSinceLastSuccessfulJudge)이 기준이며, 그런 기록이 아예 없으면(이번 겨울
+   첫 실행부터 계속 실패 등 비교 불가) 안전하게 바로 보낸다. 기존 '실행 공백'(2시간, 9-2,
+   checkWeatherOutageAlert)은 이 변경과 무관하게 그대로 둔다. */
+const WEATHER_FAILURE_ALERT_MIN_MS = 60 * 60000;
+function shouldSendWeatherFailureAlert(seasonLog, nowMs) {
+  const hoursSince = hoursSinceLastSuccessfulJudge(seasonLog, nowMs);
+  if (hoursSince === null) return true;
+  return hoursSince * 3600000 >= WEATHER_FAILURE_ALERT_MIN_MS;
+}
+
 /* 이번 실행이 '조회 실패'로 끝나기 직전에 호출한다(seasonLog는 이번 실패가 아직 기록되기
    전 상태이므로, 연속 횟수에 이번 1회를 더해 판단한다). 이미 같은 장애로 한 번 보냈으면
    (state.in_outage===true) 또 보내지 않는다. */
@@ -3460,6 +3483,14 @@ function weatherErrorKind(r, staleFlag) {
   return staleFlag ? 'stale_no_error_kind' : 'critical_missing_no_error';
 }
 
+/* [2026-12-24 추가] kind==='network'일 때 세부 오류 코드(ECONNRESET/ETIMEDOUT/ENOTFOUND 등,
+   Node의 err.code 또는 undici err.cause.code)도 weather_retry_details에 같이 남긴다 —
+   15/57회 실패 중 14건이 구간 첫 실행(:07·:37)에 몰린 원인을 코드 수준에서 구분하기 위함.
+   키·토큰·URL과 무관한 분류값이라 출력해도 안전하다. */
+function weatherErrorCode(r) {
+  return (r && r.error_code) || null;
+}
+
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
 function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, todayIso }) {
@@ -3799,7 +3830,11 @@ async function main() {
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
     appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay, MONITOR_24H_ENABLED);
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+    if (shouldSendWeatherFailureAlert(seasonLog, nowMs)) {
+      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+    } else {
+      console.log('기상청 조회 실패 알림: 건너뜀(연속 실패 60분 미만 — 자동 회복 기대)');
+    }
     await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     try {
       saveObsCacheFile(pruneObsCache(JSON.parse(icing.__store.icing_obs_cache || '{}'), nowMs));
@@ -3834,7 +3869,7 @@ async function main() {
   let criticalMissing = countCriticalMissingHours(icing, res);
   if (stale || criticalMissing >= 3) {
     networkIssueDetected = true;
-    weatherRetryDetails.push({ attempt: 0, api: 'getVilageFcst', kind: weatherErrorKind(res, stale) });
+    weatherRetryDetails.push({ attempt: 0, api: 'getVilageFcst', kind: weatherErrorKind(res, stale), code: weatherErrorCode(res) });
     let recovered = false;
     for (let attempt = 0; attempt < WEATHER_RETRY_DELAYS_MS.length; attempt += 1) {
       const reasonNow = stale
@@ -3861,11 +3896,11 @@ async function main() {
           stale = stale2;
           criticalMissing = criticalMissing2;
         } else {
-          weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: weatherErrorKind(res2, stale2) });
+          weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: weatherErrorKind(res2, stale2), code: weatherErrorCode(res2) });
         }
       } catch (e) {
         console.log(`기상청 재조회 ${attempt + 1}회차: 예외(${e && e.message ? e.message : e})`);
-        weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: (e && e.kind) || 'exception' });
+        weatherRetryDetails.push({ attempt: attempt + 1, api: 'getVilageFcst', kind: (e && e.kind) || 'exception', code: (e && (e.code || (e.cause && e.cause.code))) || null });
       }
       console.log(`기상청 재조회 ${attempt + 1}회차: ${retryOk ? '성공' : '실패'}`);
       if (retryOk) {
@@ -3880,7 +3915,11 @@ async function main() {
         : `핵심 구간 ${criticalMissing}시간 누락`;
       const kindsSummary = weatherRetryDetails.map(d => `${d.attempt === 0 ? '최초' : d.attempt + '회'}:${d.kind}`).join(', ');
       appendFetchFailureLog(targetIso, `기상청 조회 실패(재조회 ${weatherRetryAttempts}회 실패, getVilageFcst — ${kindsSummary})`, nowDisplay, MONITOR_24H_ENABLED);
-      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+      if (shouldSendWeatherFailureAlert(seasonLog, nowMs)) {
+        await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
+      } else {
+        console.log('기상청 조회 실패 알림: 건너뜀(연속 실패 60분 미만 — 자동 회복 기대)');
+      }
       await checkWeatherOutageAlert(seasonLog, nowMs, nowDisplay, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
       // res가 신뢰할 수 없어 판정은 포기하지만, 공항 METAR 누적은 끊기면 안 되므로 끝내기 전에
       // 수집만큼은 해 둔다(이상 알림은 이미 위에서 먼저 보냈음).
@@ -4138,6 +4177,7 @@ module.exports = {
   sendAnomalyAlert, anomalyAlreadySentToday, appendAnomalyMark,
   checkWeatherOutageAlert, checkWeatherOutageRecovered,
   countConsecutiveWeatherFailures, hoursSinceLastSuccessfulJudge,
+  shouldSendWeatherFailureAlert, WEATHER_FAILURE_ALERT_MIN_MS,
   loadWeatherOutageState, saveWeatherOutageState, WEATHER_OUTAGE_STATE_PATH,
   WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD, WEATHER_OUTAGE_HOURS_THRESHOLD,
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,
@@ -4146,7 +4186,7 @@ module.exports = {
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
-  isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, fetchBukbusanGround,
+  isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, weatherErrorCode, fetchBukbusanGround,
   detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
   resolveAsosGroundReading,
   metarWxToPty, metarWxAtHour, resolveAws904Pty, fillObsCacheGapsWithAws904,

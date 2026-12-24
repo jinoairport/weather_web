@@ -1127,6 +1127,7 @@ async function icingRunJudge(target, onProgress, aiModels, prevEveningTs, recent
   res.base = data.baseTimeDisplay || '-';
   res.is_real = !!data.isReal; // 목업/캐시된 옛 예보(stale)는 baseTimeDisplay에 "목업"/"⚠" 접두로도 드러남 — 알림 쪽에서 신선도 판단에 씀
   res.error_kind = data.errorKind || null; // stale일 때만 의미 있음 — timeout/network/http/code (icing.html이 화면에 구분 표시)
+  res.error_code = data.errorCode || null; // error_kind==='network'일 때만 의미 있음(ECONNRESET 등 Node 오류 코드)
   res.grid = `${CONFIG.NX},${CONFIG.NY}`;
   res.now = icingFmtDateTime(nowMs);
   res.default_target = icingTargetIso(icingDefaultTarget(nowMs));
