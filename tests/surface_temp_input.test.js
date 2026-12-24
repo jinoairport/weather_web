@@ -14,7 +14,9 @@ function check(name, cond) {
 
 // 1) 섹션·토글 존재, 점검 결과 입력과 같은 토큰 재사용
 check('노면온도 입력 섹션 존재', html.includes('id="st-form"') && html.includes('id="st-toggle"'));
-check('CHECKIN_TOKEN 재사용(별도 토큰 없음)', /payload\s*=\s*\{[\s\S]*?kind:\s*"surface_temp"[\s\S]*?token:\s*CHECKIN_TOKEN/.test(html));
+check('점검 결과 입력과 같은 토큰 공유(별도 토큰 없음, 하드코딩 금지)',
+  !/CHECKIN_TOKEN\s*=\s*["']/.test(html) &&
+  /payload\s*=\s*\{[\s\S]*?kind:\s*"surface_temp"[\s\S]*?token:\s*checkinToken/.test(html));
 
 // 2) 묶음 선택(이동지역/보도동선)
 check('측정 구간(이동지역/보도동선) 버튼 존재',

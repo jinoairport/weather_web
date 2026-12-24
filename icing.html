@@ -2122,8 +2122,33 @@ function setupChartInteraction(j){
    리다이렉트(script.googleusercontent.com)를 거쳐 응답하므로 redirect:"follow"로 받는다.
    CORS 사전요청(OPTIONS)을 피하려고 Content-Type을 text/plain으로 보낸다(본문은 그대로 JSON 문자열). */
 const CHECKIN_URL = "https://script.google.com/macros/s/AKfycbw1HSQtVf2DgALC9dTyhc6vdAcdPYGRcJkc3R5hj7vb3QWenJG9zmseAHZ7tApSnYYQ9A/exec";
-const CHECKIN_TOKEN = "GimhaeIcingForecast2627";
 const CI_LEVEL_NAME = ["정상","관심","주의","위험"];
+
+/* 입력 토큰은 더 이상 페이지 코드에 하드코딩하지 않는다(공개 저장소에 토큰 노출 방지).
+   이 기기의 localStorage에 한 번 물어서 기억해 두고(두 입력 폼이 공유), 토큰 오류 응답이
+   오면 기억한 값을 지우고 다음 저장 시도에서 다시 묻는다. */
+const CHECKIN_TOKEN_KEY = "checkin_token";
+function ciGetStoredToken(){
+  try { return localStorage.getItem(CHECKIN_TOKEN_KEY) || ""; } catch(e){ return ""; }
+}
+function ciSetStoredToken(v){
+  try {
+    if (v) localStorage.setItem(CHECKIN_TOKEN_KEY, v);
+    else localStorage.removeItem(CHECKIN_TOKEN_KEY);
+  } catch(e){ /* 저장 공간 문제는 무시 */ }
+}
+function ciEnsureToken(){
+  let t = ciGetStoredToken();
+  if (t) return t;
+  t = (window.prompt("입력 토큰을 입력하세요(점검 결과·노면온도 입력 공용)") || "").trim();
+  if (!t) return null;
+  ciSetStoredToken(t);
+  return t;
+}
+function ciIsTokenError(e){
+  const s = String((e && e.code) || (e && e.message) || "").toLowerCase();
+  return s === "token" || s.includes("token");
+}
 
 async function postCheckin(payload){
   const resp = await fetch(CHECKIN_URL, {
@@ -2134,7 +2159,11 @@ async function postCheckin(payload){
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const json = await resp.json();
-  if (!json.ok) throw new Error(json.error || "저장 실패");
+  if (!json.ok) {
+    const e = new Error(json.error || "저장 실패");
+    e.code = json.error || null;
+    throw e;
+  }
   return json;
 }
 
@@ -2221,9 +2250,11 @@ document.getElementById("ci-submit").addEventListener("click", async () => {
   if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
   if (!ciSelected.ice) { result.className = "ci-result fail"; result.textContent = "결빙 여부를 선택하세요(필수)."; return; }
   if (!ciSelected.actionSummary) { result.className = "ci-result fail"; result.textContent = "조치 요약을 선택하세요(필수)."; return; }
+  const checkinToken = ciEnsureToken();
+  if (!checkinToken) { result.className = "ci-result fail"; result.textContent = "입력 토큰이 필요합니다."; return; }
 
   const payload = {
-    token: CHECKIN_TOKEN, date, level, ai_only: aiOnly, ice: ciSelected.ice,
+    token: checkinToken, date, level, ai_only: aiOnly, ice: ciSelected.ice,
     locations: Array.from(ciSelected.loc), actions: Array.from(ciSelected.action),
     action_summary: ciSelected.actionSummary,
     memo, name,
@@ -2245,8 +2276,14 @@ document.getElementById("ci-submit").addEventListener("click", async () => {
     result.className = "ci-result ok";
     result.textContent = `저장 완료 — ${date} ${CI_LEVEL_NAME[level]} / ${ciSelected.ice}`;
   } catch (e) {
-    result.className = "ci-result fail";
-    result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+    if (ciIsTokenError(e)) {
+      ciSetStoredToken(null);
+      result.className = "ci-result fail";
+      result.textContent = "입력 토큰이 올바르지 않습니다 — 다시 저장을 눌러 토큰을 다시 입력하세요.";
+    } else {
+      result.className = "ci-result fail";
+      result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+    }
   } finally {
     btn.disabled = false;
   }
@@ -2463,11 +2500,18 @@ async function stSendAllDrafts(){
   const statusEl = document.getElementById("st-draft-status");
   const sendBtn = document.getElementById("st-draft-sendall");
   if (sendBtn) sendBtn.disabled = true;
+  const checkinToken = ciEnsureToken();
+  if (!checkinToken) {
+    if (statusEl) statusEl.textContent = "입력 토큰이 필요합니다.";
+    if (sendBtn) sendBtn.disabled = false;
+    return;
+  }
   const queue = stLoadDrafts();
-  let okCount = 0, failCount = 0;
+  let okCount = 0, failCount = 0, tokenFailed = false;
   for (const d of queue) {
+    if (tokenFailed) break;
     if (statusEl) statusEl.textContent = `전송 중… (${okCount + failCount + 1}/${queue.length})`;
-    const payload = { kind: "surface_temp", token: CHECKIN_TOKEN, bundle: d.bundle, t1: d.t1, t2: d.t2, state: d.state, measured_at: d.measured_at };
+    const payload = { kind: "surface_temp", token: checkinToken, bundle: d.bundle, t1: d.t1, t2: d.t2, state: d.state, measured_at: d.measured_at };
     if (d.memo) payload.memo = d.memo;
     try {
       await postCheckin(payload);
@@ -2475,9 +2519,14 @@ async function stSendAllDrafts(){
       stSaveDrafts(stLoadDrafts().filter(x => String(x.id) !== String(d.id)));
     } catch (e) {
       failCount += 1;
+      if (ciIsTokenError(e)) { ciSetStoredToken(null); tokenFailed = true; }
     }
   }
-  if (statusEl) statusEl.textContent = `전송 완료 — 성공 ${okCount}건, 실패 ${failCount}건${failCount ? "(실패 건은 목록에 남았습니다)" : ""}`;
+  if (statusEl) {
+    statusEl.textContent = tokenFailed
+      ? `입력 토큰이 올바르지 않습니다 — 성공 ${okCount}건 전송 후 중단(남은 건은 목록에 남았습니다, 다시 눌러 토큰을 다시 입력하세요).`
+      : `전송 완료 — 성공 ${okCount}건, 실패 ${failCount}건${failCount ? "(실패 건은 목록에 남았습니다)" : ""}`;
+  }
   stRenderDrafts();
 }
 
@@ -2523,9 +2572,11 @@ document.getElementById("st-submit").addEventListener("click", async () => {
   if (!timeVal) { result.className = "ci-result fail"; result.textContent = "측정 시각을 입력하세요."; return; }
   const measuredAt = timeVal.replace("T", " ");
   const memo = document.getElementById("st-memo").value.trim();
+  const checkinToken = ciEnsureToken();
+  if (!checkinToken) { result.className = "ci-result fail"; result.textContent = "입력 토큰이 필요합니다."; return; }
 
   const payload = {
-    kind: "surface_temp", token: CHECKIN_TOKEN,
+    kind: "surface_temp", token: checkinToken,
     bundle: stSelected.bundle, t1, t2, state: stSelected.state,
     measured_at: measuredAt,
   };
@@ -2543,8 +2594,14 @@ document.getElementById("st-submit").addEventListener("click", async () => {
       stEditingDraftId = null;
     }
   } catch (e) {
-    result.className = "ci-result fail";
-    result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+    if (ciIsTokenError(e)) {
+      ciSetStoredToken(null);
+      result.className = "ci-result fail";
+      result.textContent = "입력 토큰이 올바르지 않습니다 — 다시 저장을 눌러 토큰을 다시 입력하세요.";
+    } else {
+      result.className = "ci-result fail";
+      result.textContent = `저장 실패 — ${e.message} (다시 시도하세요)`;
+    }
   } finally {
     btn.disabled = false;
   }
