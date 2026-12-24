@@ -40404,7 +40404,7 @@
   "road_ice_obs_time_utc": "202612242140"
  },
  {
-  "executed_at": "2026-12-25 08:07",
+  "executed_at": "2026-12-25 08:21",
   "is_manual": false,
   "target": "2026-12-25",
   "level": null,
@@ -40412,6 +40412,6 @@
   "reason": "기상청 조회 실패(재조회 3회 실패, getVilageFcst — 최초:network, 1회:network, 2회:network, 3회:network)",
   "sent": false,
   "alert_kind": null,
-  "retry_count_this_window": 1
+  "retry_count_this_window": 2
  }
 ]
