@@ -48,32 +48,5 @@
    "obs_time_utc": "2026-12-23T08:00:00Z"
   },
   "processed_at": "2026-12-24 11:07"
- },
- {
-  "source_at": "Thu Dec 24 2026 13:42:00 GMT+0900 (Korean Standard Time)",
-  "measured_at": "Thu Dec 24 2026 13:25:00 GMT+0900 (Korean Standard Time)",
-  "bundle": "이동지역",
-  "mat1": "콘크리트",
-  "t1": 0,
-  "mat2": "아스콘",
-  "t2": 0,
-  "state": "건조",
-  "road15212": {
-   "tr1": 16.8,
-   "ta": 13.5,
-   "sfs": 1,
-   "obs_time": "202612241325"
-  },
-  "bukbusan": {
-   "TS": 11.6,
-   "TA": 13.3,
-   "obs_time": "2026-12-24 13:00"
-  },
-  "metar": {
-   "T": 13,
-   "Td": 4,
-   "obs_time_utc": "2026-12-24T04:00:00Z"
-  },
-  "processed_at": "2026-12-24 13:50"
  }
 ]

@@ -2166,6 +2166,11 @@ async function collectRoad15212Shadow(icing, nowMs) {
    추가한다 — 이미 처리한 건은 재조회하지 않는다(한 번 시도하면 결과가 일부 null이어도 다시
    시도하지 않음, 다른 저우선 참고자료와 같은 최선노력 원칙). */
 const SURFACE_TEMP_DIR = path.join(ROOT, 'data', 'surface-temp');
+/* 시험 전송 등 실제 측정이 아닌 건을 영구 제외하는 목록 — 시트에 그 행이 남아 있어도
+   (삭제가 반영 안 됐거나 실수로 안 지워진 경우) 다시 수집되지 않게 한다. 중복판별(dedupe)이
+   data/surface-temp/<season>.json에 "이미 들어있는 기록" 기준이라, 거기서만 지우면 시트에
+   남은 같은 건이 다음 판정 때 다시 들어온다 — 그 구멍을 막는 별도 차단 목록. */
+const SURFACE_TEMP_EXCLUDE_FILE = path.join(ROOT, 'data', 'surface-temp-excluded.json');
 
 function surfaceTempFilePath(targetIso) {
   return path.join(SURFACE_TEMP_DIR, `${winterSeasonLabel(targetIso)}.json`);
@@ -2178,6 +2183,13 @@ function loadSurfaceTempFile(file) {
 function saveSurfaceTempFile(file, arr) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(arr, null, 1), 'utf8');
+}
+
+function loadSurfaceTempExcludeSet() {
+  let arr;
+  try { arr = JSON.parse(fs.readFileSync(SURFACE_TEMP_EXCLUDE_FILE, 'utf8')); } catch (e) { arr = []; }
+  if (!Array.isArray(arr)) return new Set();
+  return new Set(arr.map(x => surfaceTempDedupeKey(x.source_at, x)));
 }
 
 async function fetchSurfaceTempRecords() {
@@ -2227,6 +2239,7 @@ function collectSurfaceTempMatches(icing, nowMs, overrides) {
     }
     if (!Array.isArray(raw) || !raw.length) return;
 
+    const excludeSet = loadSurfaceTempExcludeSet();
     const byFile = new Map(); // filePath -> { arr, seen:Set }
     let added = 0;
     for (const rec of raw) {
@@ -2237,6 +2250,7 @@ function collectSurfaceTempMatches(icing, nowMs, overrides) {
       // 같은 분(at)에 두 묶음(이동지역/보도동선)을 연달아 저장하면 at만으로는 하나로
       // 뭉개질 수 있어 — bundle·measured_at·t1·t2까지 합쳐 서로 다른 저장을 구분한다.
       const dedupeKey = surfaceTempDedupeKey(sourceAt, rec);
+      if (excludeSet.has(dedupeKey)) continue; // 시험 전송 등 영구 제외 목록(시트에 남아 있어도 무시)
       const file = surfaceTempFilePath(icing.icingFmtDateTime(measuredMs).slice(0, 10));
       let bucket = byFile.get(file);
       if (!bucket) {
@@ -4210,6 +4224,6 @@ module.exports = {
   // [노면온도 측정 입력·비교]
   fetchRoad15212AtTime, fetchSurfaceTempRecords, parseSurfaceTempMeasuredAtMs,
   collectSurfaceTempMatches, surfaceTempFilePath, loadSurfaceTempFile, saveSurfaceTempFile,
-  surfaceTempDedupeKey,
-  SURFACE_TEMP_DIR,
+  surfaceTempDedupeKey, loadSurfaceTempExcludeSet,
+  SURFACE_TEMP_DIR, SURFACE_TEMP_EXCLUDE_FILE,
 };

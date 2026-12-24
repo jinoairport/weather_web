@@ -210,6 +210,54 @@ async function main() {
     check('API허브 키 없으면 아무 것도 호출하지 않음', fetchCalled === false);
   }
 
+  // ===================== 6) 영구 제외 목록(SURFACE_TEMP_EXCLUDE_FILE) — 시트에 남아 있어도 무시 =====================
+  // [2026-12-24] 시험 전송을 시트에서 지웠는데도(삭제가 반영 안 됨) 다음 판정 때 다시 수집되는
+  // 사고가 있었다 — data/surface-temp/<season>.json에서만 지우면 중복판별(dedupe)이 "이미
+  // 처리한 기록" 기준이라 시트에 남은 건을 다시 끌어온다. 영구 제외 목록이 이를 막는지 확인.
+  {
+    const nowMs = icing.icingKstMs(2026, 11, 24, 16, 0);
+    const file = n.surfaceTempFilePath('2026-12-24');
+    const excludeFile = n.SURFACE_TEMP_EXCLUDE_FILE;
+    const excludedRec = { at: 'test-send', measured_at: '2026-12-24 13:25', bundle: '이동지역', t1: 0, t2: 0, state: '건조' };
+    const excludeList = [
+      { source_at: 'test-send', bundle: '이동지역', measured_at: '2026-12-24 13:25', t1: 0, t2: 0 },
+    ];
+    await withMockFiles({ [file]: '[]', [excludeFile]: JSON.stringify(excludeList) }, async (store) => {
+      await withMockFetch(() => textResp('no data'), async () => {
+        await n.collectSurfaceTempMatches(icing, nowMs, {
+          fetchRecords: async () => [excludedRec],
+          apiHubKey: 'test-key',
+        });
+      });
+      const saved = JSON.parse(store[file] || '[]');
+      check('제외 목록에 있는 건은 시트에 남아 있어도 기록되지 않음', saved.length === 0, `len=${saved.length}`);
+    });
+
+    // 제외 목록에 없는 다른 건은 평소대로 기록됨(제외 목록이 전체를 막아버리는 게 아님을 확인)
+    await withMockFiles({ [file]: '[]', [excludeFile]: JSON.stringify(excludeList) }, async (store) => {
+      await withMockFetch(() => textResp('no data'), async () => {
+        await n.collectSurfaceTempMatches(icing, nowMs, {
+          fetchRecords: async () => [{ at: 'different-send', measured_at: '2026-12-24 13:25', bundle: '이동지역', t1: 0, t2: 0, state: '건조' }],
+          apiHubKey: 'test-key',
+        });
+      });
+      const saved = JSON.parse(store[file] || '[]');
+      check('제외 목록에 없는 다른 건은 정상 기록됨', saved.length === 1, `len=${saved.length}`);
+    });
+
+    // 제외 목록 파일이 없을 때(일반 상황)는 오류 없이 빈 집합으로 처리
+    await withMockFiles({ [file]: '[]' }, async (store) => {
+      await withMockFetch(() => textResp('no data'), async () => {
+        await n.collectSurfaceTempMatches(icing, nowMs, {
+          fetchRecords: async () => [excludedRec],
+          apiHubKey: 'test-key',
+        });
+      });
+      const saved = JSON.parse(store[file] || '[]');
+      check('제외 목록 파일이 없으면 오류 없이 정상 기록(빈 집합 취급)', saved.length === 1, `len=${saved.length}`);
+    });
+  }
+
   console.log(`\n노면온도 측정 입력·비교: ${pass}/${pass + fail} 통과`);
   if (fail) process.exit(1);
 }
