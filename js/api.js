@@ -40,6 +40,10 @@ async function kmaFetch(endpoint, params, _retry = true) {
   } catch (e) {
     const err = new Error(e.name === 'AbortError' ? '기상청 응답 시간 초과(15초)' : `기상청 요청 실패: ${e.message}`);
     err.kind = e.name === 'AbortError' ? 'timeout' : 'network';
+    // [2026-12-24 추가] network kind일 때 세부 오류 코드(ECONNRESET/ETIMEDOUT/ENOTFOUND 등)도
+    // 같이 남긴다 — Node 18+ fetch(undici)는 실제 원인을 err.cause에 감싸는 경우가 많아
+    // e.code 뿐 아니라 e.cause?.code도 함께 확인한다.
+    err.code = e.code || (e.cause && e.cause.code) || null;
     throw err;
   }
   if (!res.ok) {
@@ -584,6 +588,7 @@ async function fetchWeatherData(mode, opts) {
   } catch (err) {
     console.warn('[KMA API 오류]', err.message);
     const errorKind = err.kind || 'unknown';
+    const errorCode = err.code || null; // network kind일 때만 의미 있음(ECONNRESET 등) — 그 외는 null
     if (!bypassCache && _lastGoodData) {
       console.info('[KMA] 일시 오류 — 이전 데이터 유지');
       // ⚠ 중복 방지: 이미 stale 상태이면 baseTimeDisplay에 ⚠ 재추가 안 함
@@ -591,7 +596,7 @@ async function fetchWeatherData(mode, opts) {
         ? _lastGoodData.baseTimeDisplay
         : `⚠${_lastGoodData.baseTimeDisplay}`;
       _lastGoodStale = true;
-      return { ..._lastGoodData, baseTimeDisplay: display, errorKind };
+      return { ..._lastGoodData, baseTimeDisplay: display, errorKind, errorCode };
     }
     // scripts/icing-notify.js(운영 스크립트, Node)에서 불린 경우는 이 웹 화면 전용 안내를
     // 찍지 않는다 — 위 '[KMA API 오류]' 줄에 실제 원인이 이미 남는다. 사이트(icing.html)는
@@ -599,6 +604,6 @@ async function fetchWeatherData(mode, opts) {
     if (typeof globalThis === 'undefined' || !globalThis.__ICING_CLI__) {
       console.error('API키 설정 확인: ⚙ 설정 → 기상청 오픈API 서비스키 입력 (data.go.kr)');
     }
-    return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '⚠목업', weatherWarnings: [], errorKind };
+    return { ...buildMockData(mode), isReal: false, baseTimeDisplay: '⚠목업', weatherWarnings: [], errorKind, errorCode };
   }
 }

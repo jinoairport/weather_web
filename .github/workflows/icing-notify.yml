@@ -167,10 +167,12 @@ jobs:
           ADD_PATHS=""
           [ -d data/icing-log ] && ADD_PATHS="$ADD_PATHS data/icing-log/"
           [ -d data/obs-cache ] && ADD_PATHS="$ADD_PATHS data/obs-cache/"
+          [ -d data/surface-temp ] && ADD_PATHS="$ADD_PATHS data/surface-temp/"
           [ -f data/key-expiry-state.json ] && ADD_PATHS="$ADD_PATHS data/key-expiry-state.json"
           [ -f data/report/hit_summary.json ] && ADD_PATHS="$ADD_PATHS data/report/hit_summary.json"
           [ -f data/weather-warning-state.json ] && ADD_PATHS="$ADD_PATHS data/weather-warning-state.json"
           [ -f data/weather-outage-state.json ] && ADD_PATHS="$ADD_PATHS data/weather-outage-state.json"
+          [ -f data/checkin-reminder-log.json ] && ADD_PATHS="$ADD_PATHS data/checkin-reminder-log.json"
           # 이월 이상 알림 파일은 "발송 성공으로 삭제"되는 경우도 커밋 대상이어야 하므로
           # (이미 git이 추적 중이거나 지금 존재하면) 넣고, 아래에서 add -A로 삭제까지 반영한다.
           if [ -f data/pending-anomaly-alerts.json ] || git ls-files --error-unmatch data/pending-anomaly-alerts.json >/dev/null 2>&1; then
@@ -192,7 +194,7 @@ jobs:
           # rebase를 중단하고 원격 최신으로 맞춘 뒤, 이번 실행이 새로 쓴 내용만
           # merge_auto_json.js로 다시 덧붙여 커밋한다(원격에 이미 올라간 기록은 절대 지우지
           # 않는다). 사람이 만든 파일(코드 등)에서 충돌이 나면 지금처럼 실패 처리한다.
-          AUTO_PATHS_REGEX='^(data/icing-log/|data/obs-cache/)'
+          AUTO_PATHS_REGEX='^(data/icing-log/|data/obs-cache/|data/surface-temp/|data/checkin-reminder-log\.json)'
           MAX_TRIES=6
           try=1
           while [ "$try" -le "$MAX_TRIES" ]; do
