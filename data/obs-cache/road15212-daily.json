@@ -12,5 +12,12 @@
   "morning_adverse_sfs": false,
   "complete": true,
   "rows": 540
+ },
+ "2026-12-25": {
+  "morning_min_tr1": 6.4,
+  "morning_min_time": "202612250742",
+  "morning_adverse_sfs": false,
+  "complete": true,
+  "rows": 540
  }
 }
