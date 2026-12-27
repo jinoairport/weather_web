@@ -52684,5 +52684,12 @@
   "road15212_morning_adverse_sfs": false,
   "road_ice_level": 0,
   "road_ice_obs_time_utc": "202612261650"
+ },
+ {
+  "executed_at": "2026-12-27 21:07",
+  "anomaly": true,
+  "anomaly_category": "카카오 발송 실패",
+  "reason": "21:02 카카오 토큰 갱신 실패: 카카오 요청 실패: fetch failed — 알림 지연 발송",
+  "sent": true
  }
 ]
