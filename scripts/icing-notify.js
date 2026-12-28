@@ -3292,7 +3292,10 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
   }
 
   const nowByType = pickWeatherWarningsOfInterest(warnings);
-  const explicitClears = new Set(warnings.explicitClears || []);
+  // type -> 해제 통보문의 원문 지역 텍스트(js/api.js가 이미 matchCityInRegion으로 우리
+  // 지역에 매칭된 것만 넘겨준다 — matchCityInRegion 자체는 건드리지 않음).
+  const explicitClearRegion = new Map((warnings.explicitClears || []).map(c => [c.type, c.region]));
+  const explicitClears = { has: type => explicitClearRegion.has(type) };
   // [무관 지역 실패가 우리 지역 해제를 막지 않도록] 목록 중 일부 stnId(지방청)의 통보문
   // 조회만 실패한 경우 — 그 stnId가 과거에 우리 쪽(부산) 특보를 실제로 내보낸 적 있는
   // stnId일 때만 "이번 특보 없음은 신뢰 불가"로 취급한다. 다른 stnId(무관 지역)가 계속
@@ -3324,12 +3327,20 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       events.push(ev);
       return;
     }
-    // 'cleared' 후보 — 명시 해제가 있으면 바로 확정, 없으면 연속 미확인 횟수·경과 시간을 본다.
-    if (explicitClears.has(ev.type)) {
-      if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
-      console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
-      events.push(ev);
-      return;
+    // 'cleared' 후보 — 명시 해제가 있으면 바로 확정. 단, matchCityInRegion은 건드리지
+    // 않기로 했으므로(광역시급 키가 제외 조건을 무시하는 한계가 있음) "제외"가 섞인
+    // 해제 문구는 여기서 걸러 일반 조건(연속 미확인+시간 경과)으로 떨어뜨린다 —
+    // 2026-12-28 지시, matchCityInRegion 보정은 별도 할 일로 남김.
+    if (explicitClearRegion.has(ev.type)) {
+      const region = explicitClearRegion.get(ev.type) || '';
+      if (/제외/.test(region)) {
+        console.log(`기상특보(${ev.type}) 해제 문구에 "제외" 포함(${region}) — 명시 해제로 즉시 확정하지 않고 일반 조건으로 처리`);
+      } else {
+        if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
+        console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
+        events.push(ev);
+        return;
+      }
     }
     // 이 유형을 마지막으로 활성으로 기록했던 stnId의 통보문 조회가 이번에 실패했으면,
     // "특보 없음"이라는 이번 결과 자체를 신뢰할 수 없다 — 미확인 횟수를 늘리지도,

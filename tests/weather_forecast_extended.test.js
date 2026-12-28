@@ -221,7 +221,7 @@ async function runWeatherWarningScenarios() {
     check('4g. 경남·울산만 해제 -> 부산과 무관, explicitClears 비어있음', (r1.explicitClears || []).length === 0, JSON.stringify(r1.explicitClears));
 
     const r2 = await fetchWeatherWarningWithT6('o 한파주의보해제 : 부산');
-    check('4g. 부산 전체 해제 -> explicitClears에 한파 포함', (r2.explicitClears || []).includes('한파'));
+    check('4g. 부산 전체 해제 -> explicitClears에 한파 포함', (r2.explicitClears || []).some(c => c.type === '한파'));
   }
 
   // ===== 5. checkWeatherWarningAlert 통합 — 발표 1회·반복 없음 =====
@@ -371,19 +371,85 @@ async function runWeatherWarningScenarios() {
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
 
-  // 6e. 통보문에 해제가 명시되면 1회 미확인만으로도 즉시 해제
+  // 6e. 통보문에 해제가 명시되면("제외" 없이 "부산" 전체) 1회 미확인만으로도 즉시 해제
   {
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
     n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
     await n.checkWeatherWarningAlert('15:00', base, false, 'k', 's', 't', {
-      statePath, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: ['한파'] }),
+      statePath, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산' }] }),
       refreshKakaoToken: async () => 'tok',
       sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
       sendKakaoMemo: async () => { calls.me++; },
     });
     const saved = n.loadWeatherWarningState(statePath);
-    check('6e. 통보문 명시 해제 -> 1회 미확인만으로 즉시 해제', calls.friend === 1 && calls.me === 1 && !saved['한파']);
+    check('6e. 통보문 명시 해제("부산" 전체, 제외 없음) -> 1회 미확인만으로 즉시 해제', calls.friend === 1 && calls.me === 1 && !saved['한파']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6e-2. [③, 지시 2026-12-28] 해제 문구에 "제외"가 있으면 즉시 해제하지 않고 일반 조건으로
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    const opts = {
+      statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    // 1회차 — "부산(강서구 제외) 해제" 명시, 하지만 "제외" 포함 -> 즉시 해제하지 않음
+    await n.checkWeatherWarningAlert('16:00', base, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산(강서구 제외)' }] }),
+    });
+    let saved = n.loadWeatherWarningState(statePath);
+    check('6e-2. "강서구 제외" 해제 문구 -> 즉시 해제하지 않음(일반 조건으로 보류)', calls.friend === 0 && calls.me === 0 && saved['한파']);
+    check('6e-2. 보류(__clearPending) 생성됨(일반 조건 진입)', saved.__clearPending && saved.__clearPending['한파'] && saved.__clearPending['한파'].misses === 1);
+    // 2회차 — 같은 "제외" 해제가 반복되고 60분 경과 -> 일반 조건(2회+60분) 충족 -> 그제서야 해제
+    await n.checkWeatherWarningAlert('17:10', base + 70 * MIN, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산(강서구 제외)' }] }),
+    });
+    saved = n.loadWeatherWarningState(statePath);
+    check('6e-2. 이후 일반 조건(2회+60분) 충족 시에는 해제됨', !saved['한파'] && calls.friend === 1 && calls.me === 1);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6e-3. [③] "부산서부 제외" 해제 문구도 동일하게 즉시 해제하지 않음
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 대설: { wrnTitle: '대설주의보', area: '부산서부', tmFc: 't1' } }, statePath);
+    await n.checkWeatherWarningAlert('09:00', base, false, 'k', 's', 't', {
+      statePath, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '대설', region: '부산(부산서부 제외)' }] }),
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6e-3. "부산서부 제외" 해제 문구 -> 즉시 해제하지 않음', calls.friend === 0 && calls.me === 0 && saved['대설']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6e-4. [②] 해제 문구와 함께 같은 조회에 부산의 같은 특보가 "유효"로 남아 있으면 해제 안 함
+  // (명시 해제 유무와 무관하게, diffWeatherWarnings 자체가 이벤트를 만들지 않음 — 기존 보장 재확인)
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, statePath);
+    await n.checkWeatherWarningAlert('18:00', base, false, 'k', 's', 't', {
+      statePath,
+      fetchWeatherWarning: async () => fakeWarnings(
+        [{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }], // 같은 통보 그대로 유효
+        { explicitClears: [{ type: '한파', region: '부산(강서구 제외)' }] }, // 다른 하위지역은 해제 문구
+      ),
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6e-4. 같은 조회에 유효 특보 남아 있으면 해제 안 함(알림 없음)', calls.friend === 0 && calls.me === 0);
+    check('6e-4. 상태도 그대로 유지(한파 활성)', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    check('6e-4. 보류 상태도 생성되지 않음', !saved.__clearPending || !saved.__clearPending['한파']);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
 
