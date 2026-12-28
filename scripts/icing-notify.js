@@ -1736,7 +1736,12 @@ function currentAlertedLevel(log, targetIso) {
   let level = 0;
   log.forEach(e => {
     if (e.target === targetIso && e.sent && !e.is_manual
-      && (e.alert_kind === 'initial' || e.alert_kind === 'escalate' || e.alert_kind === 'cleanup' || e.alert_kind === 're_escalate')) {
+      // [강설 알림 중복 수정, 2026-12-28] daytime_snow도 "현재 상태"를 바꾸는 알림이다 —
+      // 포함하지 않으면 강설 알림(주의)만 보낸 날, 다음 실행이 maxAlerted는 안 올라간
+      // 그대로인 채 currentLevel만 0으로 남아(강설 알림이 initial/escalate가 아니므로) 같은
+      // 주의 단계인데도 "해제 뒤 재상향"으로 오인해 re_escalate가 중복 발송됐다.
+      && (e.alert_kind === 'initial' || e.alert_kind === 'escalate' || e.alert_kind === 'cleanup'
+        || e.alert_kind === 're_escalate' || e.alert_kind === 'daytime_snow')) {
       level = e.level;
     }
   });
@@ -3653,6 +3658,10 @@ function weatherErrorCode(r) {
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
 function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, todayIso }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
+  // [알림 줄이기 보완 2차, 2026-12-28] currentLevel(가장 최근에 실제로 보낸 단계)이 역대 최고
+  // (maxAlerted)보다 낮아진 적이 있어야 "하향·해제 뒤 재상향" 상태다 — 아침 창 상향(아래)·
+  // 아침 창 억제·re_escalate·해소 중복 방지(아래) 모두 이 값을 쓰므로 맨 앞에서 한 번만 계산한다.
+  const currentLevel = currentAlertedLevel(seasonLog, targetIso);
   if (monitor24hEnabled && snowHit && snowHit.trigger) {
     const alreadySent = alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow');
     if (!alreadySent) return 'daytime_snow';
@@ -3684,6 +3693,17 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     const persistSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_persist');
     const resolvedSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved');
     if (stillIcy && !persistSent) {
+      // [05~08시 상향 누락 수정, 2026-12-28] 이 블록이 escalate·re_escalate를 확인하기 전에
+      // 바로 '지속'을 반환해 버려서, 아침 창(05~11시) 안에서 단계가 올라가도(예: 간밤 주의 →
+      // 06시 위험) 기록만 되고 실제로는 발송되지 않는 문제가 있었다. 05~08시(kstHour<9)에는
+      // '지속'을 반환하기 전에 상향 여부부터 확인해 그 상태 변화를 먼저 알린다. 09~10시는
+      // 기존대로(이미 지나간 아침 경보로 보고 상향도 보내지 않음, pastMorningWindowToday와
+      // 같은 취지) 손대지 않는다.
+      if (kstHour < 9) {
+        if (res.level >= 2 && res.level > maxAlerted) return 'escalate';
+        if (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel
+          && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) return 're_escalate';
+      }
       // [알림 줄이기, 2026-12-28] '지속'(정상 순서: 지속이 먼저)은 더 이상 카톡으로 보내지
       // 않는다 — main()이 이 kind를 messages=null로 처리해 판정 기록에만 남긴다(근거는
       // 결빙예측 페이지에서 확인). persistSent는 실제로는 더 이상 sent:true로 쌓이지 않으므로
@@ -3700,7 +3720,12 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
       if (groundReal && recentGroundTs.value <= 0) return 'morning_reicing'; // 실제 재결빙만 허용, 발송
       return null;
     }
-    if (!stillIcy && !resolvedSent) return 'morning_resolved';
+    // [해제 뒤 해소 중복 수정, 2026-12-28] currentLevel<2는 가장 최근에 실제로 보낸 상태가
+    // 이미 '주의 미만'(cleanup으로 완전 해제를 알렸음)이라는 뜻이다 — 그 뒤에 또 '결빙
+    // 해소'를 보내면 이미 보낸 해제와 같은 내용을 중복으로 알리는 셈이라 막는다. 위험→주의로만
+    // 하향한 경우(currentLevel=2, 2 미만이 아님)나 해제 뒤 re_escalate를 보낸 경우(currentLevel이
+    // 다시 >=2로 갱신됨)는 이 조건에 걸리지 않아 해소가 정상적으로 나간다.
+    if (!stillIcy && !resolvedSent && currentLevel >= 2) return 'morning_resolved';
     return null;
   }
   // [늦은 해소 알림, 2026-12-28] 아침 창(05~11시)이 끝날 때까지 지면이 녹지 못하면(흔한 패턴)
@@ -3715,17 +3740,16 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   // 상태에서 (오늘이 아니라 내일 대상으로) 지면이 영상이면 내일 치 '결빙 해소'가 잘못
   // 나가는 사고가 있었다(아직 내일 아침이 오지도 않았는데 해소를 알리는 셈). 오늘 날짜가
   // 아닌 대상일에는 이 분기 자체를 적용하지 않는다.
+  // [해제 뒤 해소 중복 수정, 2026-12-28] currentLevel>=2 조건 추가 — 이미 cleanup으로 완전
+  // 해제를 알린 뒤라면(currentLevel<2) 11~14시 늦은 해소도 중복이므로 보내지 않는다(05~11시
+  // 블록과 동일한 취지).
   const lateResolveWindow = monitor24hEnabled && targetIso === todayIso && kstHour >= 11 && kstHour <= 14;
-  if (lateResolveWindow && maxAlerted >= 2 && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) {
+  if (lateResolveWindow && maxAlerted >= 2 && currentLevel >= 2 && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) {
     const groundReal = recentGroundTs
       && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
       && typeof recentGroundTs.value === 'number';
     if (groundReal && recentGroundTs.value > 0) return 'morning_resolved';
   }
-  // [알림 줄이기 보완 2차, 2026-12-28] currentLevel(가장 최근에 실제로 보낸 단계)이 역대 최고
-  // (maxAlerted)보다 낮아진 적이 있어야 "하향·해제 뒤 재상향" 상태다 — 아침 창 억제·re_escalate
-  // 둘 다 이 값을 쓰므로 미리 한 번만 계산한다.
-  const currentLevel = currentAlertedLevel(seasonLog, targetIso);
   // [아침 창 지난 뒤 새 경보 억제, 2026-12-22] 아침 기준 유형(①~⑦, 00~08시 조건)은 대상일이
   // 바뀌기 전(정오 이전, computeTarget 기준 "오늘")이라도 09시 이후면 그 아침은 이미 지나간
   // 뒤라 현장에서 지금 취할 수 있는 조치가 없다 — 2026-12-22 09:23 재결빙 initial(그 전날
@@ -3785,6 +3809,10 @@ function decideTodayLateResolve({ isManual, monitor24hEnabled, targetIso, todayI
   if (isManual || !monitor24hEnabled || targetIso === todayIso || kstHour < 11 || kstHour > 14) return null;
   if (maxAlertedLevel(seasonLog, todayIso) < 2) return null;
   if (alertKindSentForTarget(seasonLog, todayIso, 'morning_resolved')) return null;
+  // [해제 뒤 해소 중복 수정, 2026-12-28] 오늘 치 마지막으로 실제 보낸 상태가 이미 '주의
+  // 미만'(cleanup으로 완전 해제를 알렸음)이면 늦은 해소도 중복이라 보내지 않는다 —
+  // decideAlertKind의 05~11시·11~14시 블록과 동일한 취지.
+  if (currentAlertedLevel(seasonLog, todayIso) < 2) return null;
   const groundReal = recentGroundTs
     && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
     && typeof recentGroundTs.value === 'number';

@@ -704,5 +704,188 @@ function check(name, cond, detail) {
   }
 }
 
+// ---- [12] [05~08시 상향 누락 / 해제 뒤 해소 중복 / 강설 알림 뒤 재상향 중복 수정, 2026-12-28]
+{
+  const targetIso = '2026-12-29';
+  const todayIso = targetIso; // 05~11시 아침 창은 targetIso===todayIso 전제로 동작
+  const mk = (level, alertKind, overrides) => Object.assign(
+    { target: targetIso, sent: true, is_manual: false, level, alert_kind: alertKind }, overrides || {},
+  );
+
+  // 12a. 주의 발송 → 06시 위험: escalate 1회, 다음 실행은 발송 없음(기존 05~08시 상향 누락 버그)
+  {
+    const seasonLog1 = [mk(2, 'initial')];
+    const res3 = { level: 3, level_name: '위험', types: ['증발냉각'], downgrade_types: [] };
+    const k1 = decideAlertKind({
+      res: res3, seasonLog: seasonLog1, targetIso, kstHour: 6, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12a-1. 주의 발송 뒤 06시 위험 -> escalate 1회', k1 === 'escalate', `kind=${k1}`);
+
+    const seasonLog2 = seasonLog1.concat([mk(3, 'escalate')]);
+    const k2 = decideAlertKind({
+      res: res3, seasonLog: seasonLog2, targetIso, kstHour: 7, maxAlerted: 3,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12a-2. escalate 발송 뒤 같은 단계 -> 다음 실행 발송 없음', k2 === 'morning_persist' || k2 === null, `kind=${k2}`);
+  }
+
+  // 12b. 주의 → 해제(cleanup, 정상) → 06시 주의: re_escalate 1회, 다음 실행은 발송 없음
+  {
+    const seasonLog1 = [mk(2, 'initial'), mk(1, 'cleanup')];
+    const res2 = { level: 2, level_name: '주의', types: ['증발냉각'], downgrade_types: [] };
+    const k1 = decideAlertKind({
+      res: res2, seasonLog: seasonLog1, targetIso, kstHour: 6, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12b-1. 주의->해제->06시 주의 -> re_escalate 1회', k1 === 're_escalate', `kind=${k1}`);
+
+    const seasonLog2 = seasonLog1.concat([mk(2, 're_escalate')]);
+    const k2 = decideAlertKind({
+      res: res2, seasonLog: seasonLog2, targetIso, kstHour: 7, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12b-2. re_escalate 발송 뒤 같은 단계 -> 다음 실행 발송 없음', k2 === 'morning_persist' || k2 === null, `kind=${k2}`);
+  }
+
+  // 12c. 위험 → 주의 하향(cleanup) → 06시 위험: re_escalate 1회
+  {
+    const seasonLog1 = [mk(3, 'initial'), mk(2, 'cleanup')];
+    const res3 = { level: 3, level_name: '위험', types: ['증발냉각'], downgrade_types: [] };
+    const k1 = decideAlertKind({
+      res: res3, seasonLog: seasonLog1, targetIso, kstHour: 6, maxAlerted: 3,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12c-1. 위험->주의 하향->06시 위험 -> re_escalate 1회', k1 === 're_escalate', `kind=${k1}`);
+  }
+
+  // 12d. 위 세 경우 모두 09시 이후 첫 발생이면 발송 없음(기존 pastMorningWindowToday 억제 유지)
+  //      05~08시(kstHour<9)는 아침 창(inMorningWindow, 5~11시) 안에서 escalate/re_escalate를
+  //      직접 반환하지만, 09~10시는 여전히 아침 창 안이라 그 즉시 반환 전 단계(morning_persist,
+  //      기록만)로 빠진다(미발송) — 09시 이후 쪽을 더 분명히 보려면 아침 창을 벗어난 11시로
+  //      확인해 기존 pastMorningWindowToday 억제(suppressed_after_morning)가 그대로 작동하는지 본다.
+  {
+    const seasonLogEscalate = [mk(2, 'initial')];
+    const res3 = { level: 3, level_name: '위험', types: ['증발냉각'], downgrade_types: [] };
+    const kE9 = decideAlertKind({
+      res: res3, seasonLog: seasonLogEscalate, targetIso, kstHour: 9, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12d-1a. 09시(아침 창 안) 첫 상향 -> 미발송(morning_persist, 기록만)', kE9 === 'morning_persist', `kind=${kE9}`);
+    const kE11 = decideAlertKind({
+      res: res3, seasonLog: seasonLogEscalate, targetIso, kstHour: 11, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12d-1b. 11시(아침 창 밖) 첫 상향 -> 발송 없음(suppressed)', kE11 === 'suppressed_after_morning', `kind=${kE11}`);
+
+    const seasonLogReescalate1 = [mk(2, 'initial'), mk(1, 'cleanup')];
+    const res2 = { level: 2, level_name: '주의', types: ['증발냉각'], downgrade_types: [] };
+    const kR1_9 = decideAlertKind({
+      res: res2, seasonLog: seasonLogReescalate1, targetIso, kstHour: 9, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12d-2a. 09시(아침 창 안) 첫 재상향(해제 뒤) -> 미발송(morning_persist, 기록만)', kR1_9 === 'morning_persist', `kind=${kR1_9}`);
+    const kR1_11 = decideAlertKind({
+      res: res2, seasonLog: seasonLogReescalate1, targetIso, kstHour: 11, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12d-2b. 11시(아침 창 밖) 첫 재상향(해제 뒤) -> 발송 없음(suppressed)', kR1_11 === 'suppressed_after_morning', `kind=${kR1_11}`);
+
+    const seasonLogReescalate2 = [mk(3, 'initial'), mk(2, 'cleanup')];
+    const kR2_11 = decideAlertKind({
+      res: res3, seasonLog: seasonLogReescalate2, targetIso, kstHour: 11, maxAlerted: 3,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12d-3. 11시(아침 창 밖) 첫 재상향(하향 뒤) -> 발송 없음(suppressed)', kR2_11 === 'suppressed_after_morning', `kind=${kR2_11}`);
+  }
+
+  // 12e. 05~08시 같은 단계 유지 -> 발송 없음, 기록만(morning_persist, 카톡 미발송)
+  {
+    const seasonLog = [mk(2, 'initial')];
+    const res2 = { level: 2, level_name: '주의', types: ['증발냉각'], downgrade_types: [] };
+    const k = decideAlertKind({
+      res: res2, seasonLog, targetIso, kstHour: 7, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12e. 05~08시 같은 단계 유지 -> 기록만(morning_persist)', k === 'morning_persist', `kind=${k}`);
+  }
+
+  // 12f. 해제(cleanup, 완전 해제) 발송 뒤 07시·12시 지면 영상 -> 해소 없음(이미 해제를 알렸으므로 중복 방지)
+  {
+    const seasonLog = [mk(2, 'initial'), mk(1, 'cleanup')];
+    const resNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [] };
+    const groundWarm = { source: 'real', value: 1.2, ageHours: 0.3 };
+    const k07 = decideAlertKind({
+      res: resNormal, seasonLog, targetIso, kstHour: 7, maxAlerted: 2,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12f-1. 해제 뒤 07시 지면 영상 -> 해소 없음(중복 방지)', k07 === null, `kind=${k07}`);
+
+    const k12 = decideAlertKind({
+      res: resNormal, seasonLog, targetIso, kstHour: 12, maxAlerted: 2,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12f-2. 해제 뒤 12시(늦은 해소 창) 지면 영상 -> 해소 없음(중복 방지)', k12 === null, `kind=${k12}`);
+
+    // decideTodayLateResolve(정오 넘어 targetIso가 내일이 된 경우)도 동일하게 막혀야 함
+    const tomorrowIso = '2026-12-30';
+    const r = decideTodayLateResolve({
+      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+      seasonLog, recentGroundTs: groundWarm,
+    });
+    check('12f-3. decideTodayLateResolve도 해제 뒤 중복 방지(null)', r === null, `r=${JSON.stringify(r)}`);
+  }
+
+  // 12g. 경보(initial)만 보낸 뒤(해제 없음) 07시·12시 지면 영상 -> 해소 1회
+  {
+    const seasonLog = [mk(2, 'initial')];
+    const resNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [] };
+    const groundWarm = { source: 'real', value: 1.2, ageHours: 0.3 };
+    const k07 = decideAlertKind({
+      res: resNormal, seasonLog, targetIso, kstHour: 7, maxAlerted: 2,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12g-1. 경보만 보낸 뒤 07시 지면 영상 -> 해소 1회', k07 === 'morning_resolved', `kind=${k07}`);
+
+    const k12 = decideAlertKind({
+      res: resNormal, seasonLog, targetIso, kstHour: 12, maxAlerted: 2,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12g-2. 경보만 보낸 뒤 12시(늦은 해소) 지면 영상 -> 해소 1회', k12 === 'morning_resolved', `kind=${k12}`);
+  }
+
+  // 12h. 강설 알림(주의) 뒤 같은 주의 -> 발송 없음. 이후 위험 -> 1회(escalate). 아침 지면 영상 -> 해소 1회
+  {
+    const seasonLog1 = [mk(2, 'daytime_snow', { snow_window_end: '2026-12-29 13:00' })];
+    const res2 = { level: 2, level_name: '주의', types: ['강설'], downgrade_types: [] };
+    const kSame = decideAlertKind({
+      res: res2, seasonLog: seasonLog1, targetIso, kstHour: 14, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12h-1. 강설 알림(주의) 뒤 같은 주의 -> 발송 없음(re_escalate 중복 방지)', kSame === null, `kind=${kSame}`);
+
+    // [09시 이후 억제와의 상호작용] pastMorningWindowToday 억제는 이번 세 가지 수정과 무관한
+    // 기존 규칙(대상일=오늘, 09시 이후면 아침 유형 상향도 억제)이라, todayIso를 그대로 주면
+    // 15시 escalate도 "오늘 지나간 아침 경보"로 억제된다(기존 동작, 회귀 아님). 강설 알림 자체가
+    // 아침 유형이 아니므로 그 상호작용은 이 수정의 검증 대상이 아니다 — todayIso를 생략해(8f와
+    // 같은 방식) 그 억제 조건이 성립하지 않게 하고 순수한 "강설 뒤 escalate" 동작만 본다.
+    const res3 = { level: 3, level_name: '위험', types: ['증발냉각'], downgrade_types: [] };
+    const kUp = decideAlertKind({
+      res: res3, seasonLog: seasonLog1, targetIso, kstHour: 15, maxAlerted: 2,
+      recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false },
+    });
+    check('12h-2. 강설 알림 뒤 위험 -> 1회(escalate)', kUp === 'escalate', `kind=${kUp}`);
+
+    const seasonLog2 = seasonLog1.concat([mk(3, 'escalate')]);
+    const resNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [] };
+    const groundWarm = { source: 'real', value: 1.2, ageHours: 0.3 };
+    const kResolve = decideAlertKind({
+      res: resNormal, seasonLog: seasonLog2, targetIso, kstHour: 7, maxAlerted: 3,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12h-3. 다음날 아침 지면 영상 -> 해소 1회', kResolve === 'morning_resolved', `kind=${kResolve}`);
+  }
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);
