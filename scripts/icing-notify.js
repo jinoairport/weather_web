@@ -3284,25 +3284,30 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
   const statePath = o.statePath;
   const state = loadWeatherWarningState(statePath);
 
-  // [조회 실패 ≠ 특보 없음] 목록 또는 부산 관할 통보문 중 하나라도 조회가 실패했으면(네트워크·
-  // HTTP·파싱) 상태를 절대 바꾸지 않는다 — 실패를 "방금 해제됨"으로 오판해 거짓 해제 알림을
-  // 보내는 문제(2026-12-25~26)를 막기 위함. 다음 실행에서 자연히 다시 시도된다.
-  if (warnings.failed) {
-    console.log('기상특보 조회 실패(목록 또는 부산 관할 통보문 조회 실패) — 상태 변경·알림 없이 건너뜀(다음 실행에서 재시도)');
+  // [목록 조회 자체가 실패 — 완전 블랙아웃] 어떤 stnId가 있는지조차 모르므로 상태를
+  // 절대 바꾸지 않는다. 다음 실행에서 자연히 다시 시도된다.
+  if (warnings.listFailed) {
+    console.log('기상특보 목록 조회 실패 — 상태 변경·알림 없이 건너뜀(다음 실행에서 재시도)');
     return;
   }
 
   const nowByType = pickWeatherWarningsOfInterest(warnings);
   const explicitClears = new Set(warnings.explicitClears || []);
+  // [무관 지역 실패가 우리 지역 해제를 막지 않도록] 목록 중 일부 stnId(지방청)의 통보문
+  // 조회만 실패한 경우 — 그 stnId가 과거에 우리 쪽(부산) 특보를 실제로 내보낸 적 있는
+  // stnId일 때만 "이번 특보 없음은 신뢰 불가"로 취급한다. 다른 stnId(무관 지역)가 계속
+  // 실패해도 부산 쪽 상태는 그 stnId와 무관하므로 영향받지 않는다.
+  const failedStnIds = new Set((warnings.failedStnIds || []).map(String));
   const activeSummary = (warnings.length
     ? warnings.map(w => `${w.wrnTitle}(${w.area}, 발표${fmtTmFc(w.tmFc)})`).join('; ')
     : '없음');
 
   // 조회는 성공했는데 특보가 없게 나온 유형 — 원인 추적용으로 조회 성공 여부·명시 해제
-  // 여부·이번에 조회된 특보 전체(해당 유형이 아니더라도)를 로그에 남긴다(키·URL 제외).
+  // 여부·관련 stnId 조회 성패·이번에 조회된 특보 전체를 로그에 남긴다(키·URL 제외).
   WEATHER_WARNING_TYPES.forEach(type => {
     if (!nowByType[type] && state[type]) {
-      console.log(`기상특보 확인: ${type} 특보 없음(조회 성공) — 이전 상태 ${state[type].wrnTitle}/${state[type].area}(발표 ${fmtTmFc(state[type].tmFc)}), 명시 해제 ${explicitClears.has(type) ? 'Y' : 'N'}, 이번 조회 전체: ${activeSummary}`);
+      const relevantFailed = state[type].stnId && failedStnIds.has(String(state[type].stnId));
+      console.log(`기상특보 확인: ${type} 특보 없음(목록 조회 성공) — 이전 상태 ${state[type].wrnTitle}/${state[type].area}(발표 ${fmtTmFc(state[type].tmFc)}), 명시 해제 ${explicitClears.has(type) ? 'Y' : 'N'}, 관련 통보문 조회 ${relevantFailed ? '실패(이번 미확인 무시)' : '성공'}, 이번 조회 전체: ${activeSummary}`);
     }
   });
 
@@ -3313,6 +3318,8 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
 
   rawEvents.forEach(ev => {
     if (ev.kind === 'new') {
+      // 새로 확인된(또는 격상된) 특보는 긍정 증거이므로, 다른 stnId가 실패했더라도
+      // 즉시 그대로 신뢰해 발송한다(①: 일부 통보문 실패가 발표 알림을 막지 않음).
       if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
       events.push(ev);
       return;
@@ -3322,6 +3329,13 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
       console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
       events.push(ev);
+      return;
+    }
+    // 이 유형을 마지막으로 활성으로 기록했던 stnId의 통보문 조회가 이번에 실패했으면,
+    // "특보 없음"이라는 이번 결과 자체를 신뢰할 수 없다 — 미확인 횟수를 늘리지도,
+    // 보류를 취소하지도 않고 그대로 둔다(다음 실행에서 그 stnId가 성공하면 이어서 판단).
+    if (ev.prev && ev.prev.stnId && failedStnIds.has(String(ev.prev.stnId))) {
+      console.log(`기상특보(${ev.type}) 관련 통보문 조회 실패 — 이번 "특보 없음"은 신뢰 불가, 미확인 횟수 증가 없이 보류 유지`);
       return;
     }
     const p = pending[ev.type];
@@ -3390,7 +3404,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       }
       // eslint-disable-next-line no-await-in-loop
       await withKakaoRetry(() => doSendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK), '나에게 발송(기상특보)', () => {});
-      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null };
+      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null, stnId: ev.w.stnId || null };
       else delete state[ev.type];
       stateChanged = true;
       console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}`);

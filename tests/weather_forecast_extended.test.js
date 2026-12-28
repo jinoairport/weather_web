@@ -176,12 +176,32 @@ function check(name, cond, extra) {
   const ev4 = n.diffWeatherWarnings(state, {});
   check('4f. 특보 해제 -> cleared 이벤트 1건', ev4.length === 1 && ev4[0].kind === 'cleared');
 }
-/* 기상특보 fetch 모킹 헬퍼 — 배열에 failed·explicitClears를 js/api.js의 실제 반환 모양대로
-   덧붙인다(JSON.stringify는 인덱스 요소만 직렬화하므로 저장 자료에는 영향 없음, 기존 코드와 동일). */
+
+async function fetchWeatherWarningWithT6(t6) {
+  const orig = global.fetch;
+  const listResp = { response: { body: { items: { item: [{ stnId: '159', tmFc: '202612251200' }] } } } };
+  const msgResp = { response: { body: { items: { item: [{ tmSeq: '1', tmFc: '202612251200', t6 }] } } } };
+  global.fetch = async (url) => {
+    if (String(url).includes('getWthrWrnList')) return { ok: true, json: async () => listResp };
+    if (String(url).includes('getWthrWrnMsg')) return { ok: true, json: async () => msgResp };
+    return { ok: false };
+  };
+  try {
+    // eslint-disable-next-line no-undef
+    return await fetchWeatherWarning();
+  } finally {
+    global.fetch = orig;
+  }
+}
+/* 기상특보 fetch 모킹 헬퍼 — 배열에 listFailed·failedStnIds·explicitClears를 js/api.js의
+   실제 반환 모양대로 덧붙인다(JSON.stringify는 인덱스 요소만 직렬화하므로 저장 자료에는
+   영향 없음, 기존 코드와 동일). wrnTitle 항목에 stnId를 넣어 두면(부산 stnId='159' 가정)
+   checkWeatherWarningAlert가 "그 특보를 낸 stnId" 신뢰성 판단에 쓴다. */
 function fakeWarnings(list, opts) {
   const o = opts || {};
   const r = (list || []).slice();
-  r.failed = !!o.failed;
+  r.listFailed = !!o.listFailed;
+  r.failedStnIds = o.failedStnIds || [];
   r.explicitClears = o.explicitClears || [];
   return r;
 }
@@ -192,6 +212,17 @@ function tmpStatePath() {
 async function runWeatherWarningScenarios() {
   const MIN = 60 * 1000;
   const base = Date.now();
+
+  // ===== 4g. [②] 명시적 해제(explicitClears)는 부산(공항 wrnKeys) 매칭 지역에만 적용 =====
+  // fetchWrnList/fetchWeatherWarning(js/api.js, vm 전역 로드됨)의 실제 지역 매칭 경로를
+  // 그대로 태워 검증 — getWthrWrnList·getWthrWrnMsg만 global.fetch로 모킹.
+  {
+    const r1 = await fetchWeatherWarningWithT6('o 한파주의보해제 : 경상남도, 울산광역시');
+    check('4g. 경남·울산만 해제 -> 부산과 무관, explicitClears 비어있음', (r1.explicitClears || []).length === 0, JSON.stringify(r1.explicitClears));
+
+    const r2 = await fetchWeatherWarningWithT6('o 한파주의보해제 : 부산');
+    check('4g. 부산 전체 해제 -> explicitClears에 한파 포함', (r2.explicitClears || []).includes('한파'));
+  }
 
   // ===== 5. checkWeatherWarningAlert 통합 — 발표 1회·반복 없음 =====
   {
@@ -212,20 +243,72 @@ async function runWeatherWarningScenarios() {
   }
 
   // ===== 6. 거짓 해제 방지 =====
-  // 6a. 목록/통보문 조회 실패 — 상태·알림 모두 변경 없음
+  // 6a. 목록 조회(getWthrWrnList) 자체가 실패 — 상태·알림 모두 변경 없음
   {
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
     n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
     await n.checkWeatherWarningAlert('10:05', base, false, 'k', 's', 't', {
-      fetchWeatherWarning: async () => fakeWarnings([], { failed: true }), statePath,
+      fetchWeatherWarning: async () => fakeWarnings([], { listFailed: true }), statePath,
       refreshKakaoToken: async () => 'tok',
       sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
       sendKakaoMemo: async () => { calls.me++; },
     });
     const saved = n.loadWeatherWarningState(statePath);
-    check('6a. 조회 실패 -> 알림 없음', calls.friend === 0 && calls.me === 0);
-    check('6a. 조회 실패 -> 상태 그대로(한파 유지, 거짓 해제 아님)', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    check('6a. 목록 조회 실패 -> 알림 없음', calls.friend === 0 && calls.me === 0);
+    check('6a. 목록 조회 실패 -> 상태 그대로(한파 유지, 거짓 해제 아님)', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6a-2. [①] 일부 통보문 조회만 실패해도, 성공한 통보문에 부산 특보가 있으면 즉시 발표
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    await n.checkWeatherWarningAlert('10:05', base, false, 'k', 's', 't', {
+      fetchWeatherWarning: async () => fakeWarnings(
+        [{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }],
+        { failedStnIds: ['108'] }, // 서울 등 무관 지역 stnId만 실패
+      ),
+      statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6a-2. 무관 지역 통보문 실패해도 부산 특보는 즉시 발표', calls.friend === 1 && calls.me === 1);
+    check('6a-2. 상태에 부산 stnId 기록됨', saved['한파'] && saved['한파'].stnId === '159');
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6a-3. [①] 부산을 낸 stnId 자체가 실패하면 "특보 없음"을 신뢰하지 않고 보류만 유지
+  //        (무관 지역 stnId가 계속 실패해도 부산 해제가 계속 막히지 않는지도 함께 확인)
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, statePath);
+    const opts = {
+      statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    // 부산(159) 통보문 조회 자체가 실패 -> 이번 "특보 없음"은 무시(미확인 횟수 증가 없음)
+    await n.checkWeatherWarningAlert('10:30', base, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { failedStnIds: ['159'] }),
+    });
+    let saved = n.loadWeatherWarningState(statePath);
+    check('6a-3. 관련 stnId 실패 -> 미확인 횟수 증가 없음(보류 없음)', !saved.__clearPending || !saved.__clearPending['한파']);
+    check('6a-3. 관련 stnId 실패 -> 알림 없음, 상태 유지', calls.friend === 0 && calls.me === 0 && saved['한파']);
+    // 무관 지역(108) stnId가 반복 실패해도, 이후 부산(159)이 정상 조회되면 해제가 그대로 진행
+    await n.checkWeatherWarningAlert('11:00', base + 10 * 60 * 1000, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { failedStnIds: ['108'] }),
+    });
+    await n.checkWeatherWarningAlert('12:20', base + 80 * 60 * 1000, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { failedStnIds: ['108'] }),
+    });
+    saved = n.loadWeatherWarningState(statePath);
+    check('6a-3. 무관 stnId(108) 반복 실패는 부산 해제를 막지 않음(2회+60분 경과로 해제)', !saved['한파']);
+    check('6a-3. 해제 알림 1회 발송됨', calls.friend === 1 && calls.me === 1);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
 
