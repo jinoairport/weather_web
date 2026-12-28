@@ -342,9 +342,25 @@ function wrnLevelRank(lv) {
 /* 지역 문자열에서 선택 공항(wrnKeys) 매칭 spec + 대표 표시 지역명 계산 (세그먼트 단위 검사) */
 function matchCityInRegion(keyArr, region) {
   var best = { spec: 0, area: '' };
+  /* [제외 문구 수정, 2026-12-30] keyArr 안에 이 공항이 실제로 속한 구(wrnKeys의 [구,광역시]
+     쌍, 예: 김해 ['강서구','부산'])가 있으면 그 구 이름을 기억해 둔다 — '부산' 같은 광역시급
+     키나 '부산서부' 같은 예보구역 키나 전부 결국 이 구를 가리키는 매칭이므로, 그 구가 이번
+     세그먼트의 제외 목록에 있으면 어떤 키로도 매칭시키지 않는다(해당 없음). 다른 구만 제외된
+     경우는 이 구가 제외 목록에 없으니 기존대로 매칭한다(해당). */
+  var district = null;
+  keyArr.forEach(function(k) {
+    if (Array.isArray(k) && k.length === 2) district = k[0];
+  });
   splitRegion(region).forEach(function(seg) {
     var top = seg.replace(/\([^()]*\)/g, '').replace(/[()]/g, '').trim();
     var isExcl = /제외/.test(seg);
+    if (isExcl && district) {
+      var em = seg.match(/\(([^)]+제외)\)/);
+      if (em) {
+        var exclList = em[1].replace(/\s*제외$/, '').trim().split(/\s*,\s*/).map(function(e) { return e.trim(); });
+        if (exclList.some(function(e) { return e && (e === district || district.startsWith(e)); })) return; // 이 세그먼트는 공항 지역과 무관
+      }
+    }
     var segSpec = 0, segKey = '';
     keyArr.forEach(function(kw) {
       var s = 0, key = '';
