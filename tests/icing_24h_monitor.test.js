@@ -237,8 +237,10 @@ function check(name, cond, detail) {
   const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
   const recentGroundTs = { source: 'real', value: 3.4, ageHours: 0.5 };
   const recentMetar = { source: 'real', value: { T: 2, RH: 87 }, ageHours: 0.5 }; // Td=0℃ 상당 RH
+  // [알림 발송 시간 규칙, 2026-12-29] 이 테스트의 취지는 지면·습구 실측 우선순위 판단이지
+  // 발송 시각 규칙이 아니므로, 야간 보류(22:00~07:59)·08시대 조건과 겹치지 않는 09시로 확인.
   const kind = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 5, maxAlerted: 2, recentGroundTs, recentMetar,
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2, recentGroundTs, recentMetar,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
   check('5b. 예보=주의지만 실측(지면·습구) 둘 다 영상 -> morning_resolved', kind === 'morning_resolved', `kind=${kind}`);
@@ -269,8 +271,10 @@ function check(name, cond, detail) {
   const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
   const recentGroundTs = { source: 'real', value: 3.1, ageHours: 0.5 };
   const recentMetar = { source: 'real', value: { T: 2, RH: 74.8 }, ageHours: 0.5 }; // Tw≈-0.14℃
+  // [알림 발송 시간 규칙, 2026-12-29] 야간 보류(22:00~07:59)와 겹치지 않는 09시로 확인(취지는
+  // 지면 우선순위 판단).
   const kind = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 7, maxAlerted: 2, recentGroundTs, recentMetar,
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2, recentGroundTs, recentMetar,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
   check('5d. 지면 영상인데 METAR 습구만 영하 -> 지면 우선, morning_resolved', kind === 'morning_resolved', `kind=${kind}`);
@@ -290,8 +294,10 @@ function check(name, cond, detail) {
   });
   check('5e-1. 지속 → 해소 순서: 먼저 지속 발송', kind1 === 'morning_persist', `kind1=${kind1}`);
   seasonLog = seasonLog.concat([{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: kind1 }]);
+  // [알림 발송 시간 규칙, 2026-12-29] 08시대는 res.level(판정)이 여전히 '주의'라 추가 조건
+  // (held_morning8)에 걸리므로, 이 테스트의 취지(지속→해소 순서 자체)와 무관한 09시로 확인.
   const kind2 = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2,
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2,
     recentGroundTs: { source: 'real', value: 2.5, ageHours: 0.5 },
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
@@ -353,19 +359,27 @@ function check(name, cond, detail) {
 
 // ---- 12/21 새벽 실제 재현: 05~09시 각 실행에서 지면 실측(real)이 매번 영상(4·3.4·3.1·2.4℃)
 //      이었으므로, METAR 습구온도가 07시부터 영하로 떨어져도 지면이 우선해 전부 '해소' 판단을
-//      유지해야 한다 — 05시에 1회 morning_resolved가 나가고, 06~09시는 같은 상태 반복이라
-//      재발송이 없다(하루 1회).
+//      유지해야 한다. [알림 발송 시간 규칙, 2026-12-29] 05~07시는 야간 보류(기록만), 08시는
+//      판정이 아직 '주의'(res.level=2, fixture 그대로)라 08시대 조건도 미충족(기록만) — 그 뒤
+//      보류로 인해 실제 해소(morning_resolved)가 한 번도 발송되지 못한 채, 09시엔 지면 실측이
+//      없어 METAR 습구온도(RH 64.5%로 더 건조해져 Tw≈-0.87℃)로 대체 판단한 결과 다시 '지속'
+//      (morning_persist, 미발송)으로 돌아간다 — 발송되지 않은 보류 기록은 sent=false로 쌓이므로
+//      (main() 동작 그대로 재현) maxAlerted·resolvedSent에 반영되지 않는다. 이 5시간 구간에서는
+//      실제로 카톡이 단 한 통도 나가지 않는다(지속·해소 전부 보류·미발송 — 야간 보류가 끝나기
+//      전에 METAR 추세가 다시 영하로 기운 경우라 이번 재현에서는 공교롭게 그렇다).
 {
   const res = loadFixtureRes(icing, '2026-02-11');
   const targetIso = icing.icingTargetIso(res.target);
+  const UNSENT_KINDS = new Set(['morning_persist', 'suppressed_after_morning', 'held_daytime', 'held_night', 'held_morning8']);
   let seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
   const hourly = [
     { h: 5, ground: 4, metarT: 2, metarRH: 86.6 },
     { h: 6, ground: 3.4, metarT: 2, metarRH: 86.6 },
     { h: 7, ground: 3.1, metarT: 2, metarRH: 74.8 }, // Tw≈-0.14℃(METAR만 영하)
     { h: 8, ground: 2.4, metarT: 2, metarRH: 74.8 },
-    { h: 9, ground: null, metarT: 2, metarRH: 64.5 }, // 지면 실측 없음 -> 이 시각만 METAR로 판단하되, 이미 해소 보냈으므로 재발송 없음
+    { h: 9, ground: null, metarT: 2, metarRH: 64.5 }, // 지면 실측 없음 -> 이 시각만 METAR로 판단
   ];
+  const allKinds = [];
   const sentKinds = [];
   hourly.forEach(row => {
     const recentGroundTs = row.ground === null
@@ -377,13 +391,18 @@ function check(name, cond, detail) {
       monitor24hEnabled: true, snowHit: { trigger: false }, icing,
     });
     if (kind) {
-      sentKinds.push({ h: row.h, kind });
-      seasonLog = seasonLog.concat([{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: kind }]);
+      allKinds.push({ h: row.h, kind });
+      const reallySent = !UNSENT_KINDS.has(kind);
+      if (reallySent) sentKinds.push({ h: row.h, kind });
+      seasonLog = seasonLog.concat([{ target: targetIso, sent: reallySent, is_manual: false, level: 2, alert_kind: kind }]);
     }
   });
-  check('12/21 재현: 05~09시 전부 해소 유지, 알림 1회(05시 morning_resolved만)',
-    sentKinds.length === 1 && sentKinds[0].h === 5 && sentKinds[0].kind === 'morning_resolved',
-    JSON.stringify(sentKinds));
+  check('12/21 재현: 05~07시 야간 보류·08시 조건 미충족·09시 지속 재판정 — 실제 발송 0건',
+    sentKinds.length === 0
+      && allKinds.filter(x => x.kind === 'held_night').length === 3
+      && allKinds.some(x => x.h === 8 && x.kind === 'held_morning8')
+      && allKinds.some(x => x.h === 9 && x.kind === 'morning_persist'),
+    JSON.stringify(allKinds));
 }
 
 // ---- 회귀: MONITOR_24H_ENABLED=false(실제 운영값)과 동등한 monitor24hEnabled:false를 주면
@@ -447,8 +466,11 @@ function check(name, cond, detail) {
 {
   const res = { level: 2, level_name: '주의', types: ['재결빙'] };
   const targetIso = '2026-12-23'; // 오늘(todayIso)과 다름 -> 이미 다음날을 보는 판정
+  // [알림 발송 시간 규칙, 2026-12-29] 이 테스트의 취지는 pastMorningWindowToday 억제가
+  // targetIso!==todayIso일 때 적용 안 됨을 보는 것 — 12:00~15:59 낮 보류(별개 기능, held_daytime)와
+  // 겹치지 않는 17시로 확인.
   const kind = decideAlertKind({
-    res, seasonLog: [], targetIso, kstHour: 13, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
+    res, seasonLog: [], targetIso, kstHour: 17, maxAlerted: 0, recentGroundTs: null, recentMetar: null,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: '2026-12-22',
   });
   check('8d. 대상일=내일이면 09시 이후라도 발송(initial)', kind === 'initial', `kind=${kind}`);
@@ -625,8 +647,11 @@ function check(name, cond, detail) {
       { target: tomorrowIso, sent: false, is_manual: false, level: 2, alert_kind: 'initial' }, // 내일 경보 발송 실패
     ];
     const maxAlertedTomorrow = 0; // sent:false라 maxAlertedLevel 계산 시 반영 안 됨(재발송 대상)
+    // [알림 발송 시간 규칙, 2026-12-29] decideAlertKind 쪽은 이 섹션의 취지(그룹별 독립 재시도)와
+    // 무관한 낮 보류(12:00~15:59)와 겹치지 않는 17시로 확인(decideTodayLateResolve는 11~14시
+    // 창이 필요하므로 아래는 그대로 12시 유지).
     const kindTomorrow = decideAlertKind({
-      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: maxAlertedTomorrow,
+      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 17, maxAlerted: maxAlertedTomorrow,
       recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
     });
     check('11a-1. 내일 경보 실패 기록 -> 다음 실행 재발송(initial)', kindTomorrow === 'initial', `kind=${kindTomorrow}`);
@@ -836,7 +861,9 @@ function check(name, cond, detail) {
     check('12f-3. decideTodayLateResolve도 해제 뒤 중복 방지(null)', r === null, `r=${JSON.stringify(r)}`);
   }
 
-  // 12g. 경보(initial)만 보낸 뒤(해제 없음) 07시·12시 지면 영상 -> 해소 1회
+  // 12g. 경보(initial)만 보낸 뒤(해제 없음) 07시·12시 지면 영상
+  // [알림 발송 시간 규칙, 2026-12-29] 07시는 야간 보류(22:00~07:59) 대상이라 held_night(기록만) —
+  // 실제 해소는 더 이상 나지 않고 08시 이후 재계산을 기다린다(자세한 시간대별 동작은 섹션 [13] 참고).
   {
     const seasonLog = [mk(2, 'initial')];
     const resNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [] };
@@ -845,7 +872,7 @@ function check(name, cond, detail) {
       res: resNormal, seasonLog, targetIso, kstHour: 7, maxAlerted: 2,
       recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
     });
-    check('12g-1. 경보만 보낸 뒤 07시 지면 영상 -> 해소 1회', k07 === 'morning_resolved', `kind=${k07}`);
+    check('12g-1. 경보만 보낸 뒤 07시 지면 영상 -> 야간 보류(기록만)', k07 === 'held_night', `kind=${k07}`);
 
     const k12 = decideAlertKind({
       res: resNormal, seasonLog, targetIso, kstHour: 12, maxAlerted: 2,
@@ -869,18 +896,22 @@ function check(name, cond, detail) {
     // 15시 escalate도 "오늘 지나간 아침 경보"로 억제된다(기존 동작, 회귀 아님). 강설 알림 자체가
     // 아침 유형이 아니므로 그 상호작용은 이 수정의 검증 대상이 아니다 — todayIso를 생략해(8f와
     // 같은 방식) 그 억제 조건이 성립하지 않게 하고 순수한 "강설 뒤 escalate" 동작만 본다.
+    // [알림 발송 시간 규칙, 2026-12-29] 15시는 낮 보류(12:00~15:59)와도 겹치므로, 이 테스트의
+    // 취지(강설 뒤 escalate 자체)와 무관한 17시로 확인.
     const res3 = { level: 3, level_name: '위험', types: ['증발냉각'], downgrade_types: [] };
     const kUp = decideAlertKind({
-      res: res3, seasonLog: seasonLog1, targetIso, kstHour: 15, maxAlerted: 2,
+      res: res3, seasonLog: seasonLog1, targetIso, kstHour: 17, maxAlerted: 2,
       recentGroundTs: null, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false },
     });
     check('12h-2. 강설 알림 뒤 위험 -> 1회(escalate)', kUp === 'escalate', `kind=${kUp}`);
 
+    // [알림 발송 시간 규칙, 2026-12-29] 07시는 야간 보류 대상이므로, 이 테스트의 취지(강설 뒤
+    // escalate 이후에도 해소가 정상 작동함)와 무관한 09시로 확인.
     const seasonLog2 = seasonLog1.concat([mk(3, 'escalate')]);
     const resNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [] };
     const groundWarm = { source: 'real', value: 1.2, ageHours: 0.3 };
     const kResolve = decideAlertKind({
-      res: resNormal, seasonLog: seasonLog2, targetIso, kstHour: 7, maxAlerted: 3,
+      res: resNormal, seasonLog: seasonLog2, targetIso, kstHour: 9, maxAlerted: 3,
       recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
     });
     check('12h-3. 다음날 아침 지면 영상 -> 해소 1회', kResolve === 'morning_resolved', `kind=${kResolve}`);

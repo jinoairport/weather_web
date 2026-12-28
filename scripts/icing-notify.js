@@ -3304,7 +3304,30 @@ function buildWeatherWarningMessage(ev, nowHHMM) {
   ]);
 }
 
-async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+/* [야간 보류, 2026-12-29] 22:00~07:59에는 한파(발표·해제 모두)와 대설 해제를 바로 보내지 않고
+   기록만 해 둔다(대설 발표/격상은 제외 — 시간과 관계없이 즉시 발송). 수동 실행은 보류 없음. */
+function isHeldWarningEvent(ev, kstHour, isManual) {
+  if (isManual) return false;
+  if (!isNightHoldHour(kstHour)) return false;
+  if (ev.type === '한파') return true;
+  if (ev.type === '대설' && ev.kind === 'cleared') return true;
+  return false;
+}
+
+/* 보류 큐에 쌓는다. 같은 유형에 반대 종류(발표 다음 해제, 또는 그 반대)가 이미 올라와 있으면
+   — 보류 중에 발표됐다가 다시 해제된(또는 그 반대) 경우이므로 — 메시지는 발표·해제 모두
+   보내지 않고 큐에서 지운다(취소). state[type] 자체(디듀프 추적)는 이 함수를 부르는 쪽에서
+   보류·취소 여부와 무관하게 항상 바로 갱신한다. */
+function applyHeldWarningEvent(heldWarnings, ev, nowMs) {
+  const existing = heldWarnings[ev.type];
+  if (existing && existing.kind !== ev.kind) {
+    delete heldWarnings[ev.type];
+    return;
+  }
+  heldWarnings[ev.type] = { kind: ev.kind, data: ev.kind === 'new' ? ev.w : ev.prev, confirmedAt: nowMs };
+}
+
+async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour, opts) {
   const o = opts || {};
   let warnings;
   try {
@@ -3348,15 +3371,36 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
 
   const rawEvents = diffWeatherWarnings(state, nowByType);
   const pending = state.__clearPending || {};
+  const heldWarnings = state.__heldWarnings || {};
   const events = [];
   let pendingChanged = false;
+  let stateChanged = false;
+  let heldStateChanged = false;
+
+  function updateDedupState(ev) {
+    if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null, stnId: ev.w.stnId || null };
+    else delete state[ev.type];
+    stateChanged = true;
+  }
+
+  // 대설 발표(격상 포함)는 시간과 무관하게 즉시 발송 — isHeldWarningEvent가 이미 그 경우 false.
+  function pushOrHold(ev) {
+    if (isHeldWarningEvent(ev, kstHour, isManual)) {
+      applyHeldWarningEvent(heldWarnings, ev, nowMs);
+      heldStateChanged = true;
+      updateDedupState(ev); // 메시지는 미루되, 디듀프 추적은 즉시 반영(보류·취소 어느 쪽이든)
+      console.log(`기상특보(${ev.type}) 야간 보류 — 알림은 08시 이후로 지연, 상태는 즉시 반영`);
+      return;
+    }
+    events.push(ev);
+  }
 
   rawEvents.forEach(ev => {
     if (ev.kind === 'new') {
       // 새로 확인된(또는 격상된) 특보는 긍정 증거이므로, 다른 stnId가 실패했더라도
       // 즉시 그대로 신뢰해 발송한다(①: 일부 통보문 실패가 발표 알림을 막지 않음).
       if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
-      events.push(ev);
+      pushOrHold(ev);
       return;
     }
     // 'cleared' 후보 — 명시 해제가 있으면 바로 확정. 단, matchCityInRegion은 건드리지
@@ -3370,7 +3414,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       } else {
         if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
         console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
-        events.push(ev);
+        pushOrHold(ev);
         return;
       }
     }
@@ -3394,7 +3438,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     if (p.misses >= WEATHER_WARNING_CLEAR_CONFIRM_MISSES && elapsedMs >= WEATHER_WARNING_CLEAR_CONFIRM_MS) {
       delete pending[ev.type];
       console.log(`기상특보(${ev.type}) 해제 확정 — 연속 ${p.misses}회 미확인, ${Math.round(elapsedMs / 60000)}분 경과`);
-      events.push(ev);
+      pushOrHold(ev);
     } else {
       console.log(`기상특보(${ev.type}) 특보 없음 ${p.misses}회차(${Math.round(elapsedMs / 60000)}분 경과) — 해제 보류`);
     }
@@ -3411,8 +3455,24 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     }
   });
 
+  // 야간 보류가 끝났으면(또는 수동 실행이면) 쌓인 보류 알림을 이번 실행에서 함께 내보낸다.
+  // state[type] 디듀프 추적은 보류 시점에 이미 반영했으므로, 여기서는 메시지 발송만 미룬다.
+  if (isManual || !isNightHoldHour(kstHour)) {
+    Object.keys(heldWarnings).forEach(type => {
+      const hw = heldWarnings[type];
+      const ev = hw.kind === 'new' ? { kind: 'new', type, w: hw.data, heldFlush: true } : { kind: 'cleared', type, prev: hw.data, heldFlush: true };
+      events.push(ev);
+    });
+  }
+
+  function saveAll() {
+    state.__clearPending = pending;
+    state.__heldWarnings = heldWarnings;
+    saveWeatherWarningState(state, statePath);
+  }
+
   if (!events.length) {
-    if (pendingChanged) { state.__clearPending = pending; saveWeatherWarningState(state, statePath); }
+    if (pendingChanged || stateChanged || heldStateChanged) saveAll();
     return;
   }
 
@@ -3428,7 +3488,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     );
   } catch (e) {
     console.log(`기상특보 알림: 토큰 갱신 실패(다음 실행에서 재시도) — ${e.message}`);
-    if (pendingChanged) { state.__clearPending = pending; saveWeatherWarningState(state, statePath); }
+    if (pendingChanged || stateChanged || heldStateChanged) saveAll();
     return;
   }
   const excludeUuids = new Set(
@@ -3436,7 +3496,6 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
   );
   const sendToFriends = !isManual;
 
-  let stateChanged = false;
   // eslint-disable-next-line no-restricted-syntax
   for (const ev of events) {
     const text = buildWeatherWarningMessage(ev, nowHHMM);
@@ -3447,18 +3506,14 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       }
       // eslint-disable-next-line no-await-in-loop
       await withKakaoRetry(() => doSendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK), '나에게 발송(기상특보)', () => {});
-      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null, stnId: ev.w.stnId || null };
-      else delete state[ev.type];
-      stateChanged = true;
-      console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}`);
+      if (!ev.heldFlush) updateDedupState(ev); // heldFlush는 보류 시점에 이미 반영됨
+      if (ev.heldFlush) { delete heldWarnings[ev.type]; heldStateChanged = true; }
+      console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}${ev.heldFlush ? '(야간 보류분)' : ''}`);
     } catch (e) {
       console.log(`기상특보 알림(${ev.kind}, ${ev.type}) 발송 실패(다음 실행에서 재시도): ${e.message}`);
     }
   }
-  if (stateChanged || pendingChanged) {
-    state.__clearPending = pending;
-    saveWeatherWarningState(state, statePath);
-  }
+  if (stateChanged || pendingChanged || heldStateChanged) saveAll();
 }
 
 /* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
@@ -3636,6 +3691,30 @@ function isInMonitorWindow(monitor24hEnabled, kstHour) {
   return monitor24hEnabled ? true : (kstHour >= 16 || kstHour < 5);
 }
 
+/* [알림 발송 시간 규칙 정리, 2026-12-29] 자동 실행에만 적용되는 발송 시간대 규칙 — 시각은
+   전부 상수로 둔다(앞서 받았던 07시·08시 기준 야간 제한 지시는 전부 이 내용으로 대체).
+   - 낮 보류(DAY_HOLD): 12:00~15:59, 내일 대상 결빙 경보(initial·escalate·re_escalate)를
+     보류하고 16시 이후 첫 성공 판정에서 그때 단계로 1회 발송.
+   - 야간 보류(NIGHT_HOLD): 22:00~07:59, 결빙 해소·재결빙·기상특보(대설 해제·한파 발표·해제)를
+     보류하고 08시 이후 유효하면 1회 발송(강설 알림·대설 특보 발표는 시간과 무관하게 즉시).
+   - 08시대 특수 조건(MORNING_CONDITION_H): 주의(2) initial·re_escalate는 북부산 실측 지면온도
+     등(morningStillIcyFromObs)이 아직 얼어 있을 때만 발송, 해소는 판정도 '정상'이어야 발송. */
+const DAY_HOLD_START_H = 12;
+const DAY_HOLD_END_H = 16; // 보류: [12,16) — 16시부터 정상 발송
+const NIGHT_HOLD_START_H = 22;
+const NIGHT_HOLD_END_H = 8; // 보류: [22,24) ∪ [0,8) — 8시부터 정상 처리
+const MORNING_CONDITION_H = 8;
+function isDayHoldHour(kstHour) { return kstHour >= DAY_HOLD_START_H && kstHour < DAY_HOLD_END_H; }
+function isNightHoldHour(kstHour) { return kstHour >= NIGHT_HOLD_START_H || kstHour < NIGHT_HOLD_END_H; }
+/* 08시대 주의(2) initial·re_escalate·해소 조건 — 위험(3)이거나 08시가 아니면 항상 통과.
+   실측이 없으면(null) 판정대로(통과) 보낸다 — 호출측이 "주의(2)"에만 넘겨준다는 전제. */
+function morning8GateOk(kstHour, recentGroundTs, recentMetar, icing) {
+  if (kstHour !== MORNING_CONDITION_H) return true;
+  const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
+  if (obsIcy === null) return true;
+  return obsIcy === true;
+}
+
 /* 기상청 재조회 실패 상세(시도별 kind) 분류 — main()과 테스트가 함께 쓰는 순수 함수로 분리.
    [2026-12-23 수정] js/icing.js가 icingRunJudge 결과에 실패 원인을 res.error_kind(언더스코어)로
    담는데, 여기서 r.errorKind(언더스코어 없음)를 찾는 이름 불일치가 있어 timeout/network/http/code
@@ -3702,7 +3781,12 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
       if (kstHour < 9) {
         if (res.level >= 2 && res.level > maxAlerted) return 'escalate';
         if (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel
-          && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) return 're_escalate';
+          && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) {
+          // [알림 발송 시간 규칙, 2026-12-29] 08시대 주의(2) re_escalate는 morning8GateOk가
+          // 통과할 때만 보낸다(위험(3)·08시가 아니면 항상 통과) — false면 여기서 반환하지
+          // 않고 아래로 흘러보내 '지속'(morning_persist, 기록만)으로 처리되게 한다.
+          if (res.level !== 2 || morning8GateOk(kstHour, recentGroundTs, recentMetar, icing)) return 're_escalate';
+        }
       }
       // [알림 줄이기, 2026-12-28] '지속'(정상 순서: 지속이 먼저)은 더 이상 카톡으로 보내지
       // 않는다 — main()이 이 kind를 messages=null로 처리해 판정 기록에만 남긴다(근거는
@@ -3717,7 +3801,11 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
       const groundReal = recentGroundTs
         && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
         && typeof recentGroundTs.value === 'number';
-      if (groundReal && recentGroundTs.value <= 0) return 'morning_reicing'; // 실제 재결빙만 허용, 발송
+      if (groundReal && recentGroundTs.value <= 0) {
+        // [알림 발송 시간 규칙, 2026-12-29] 재결빙도 야간 보류(22:00~07:59) 대상 — 보류 중엔
+        // 'held_night'로 기록만 하고 08시 이후 다시 계산될 때(reicingSent 여전히 false) 보낸다.
+        return isNightHoldHour(kstHour) ? 'held_night' : 'morning_reicing';
+      }
       return null;
     }
     // [해제 뒤 해소 중복 수정, 2026-12-28] currentLevel<2는 가장 최근에 실제로 보낸 상태가
@@ -3725,7 +3813,14 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     // 해소'를 보내면 이미 보낸 해제와 같은 내용을 중복으로 알리는 셈이라 막는다. 위험→주의로만
     // 하향한 경우(currentLevel=2, 2 미만이 아님)나 해제 뒤 re_escalate를 보낸 경우(currentLevel이
     // 다시 >=2로 갱신됨)는 이 조건에 걸리지 않아 해소가 정상적으로 나간다.
-    if (!stillIcy && !resolvedSent && currentLevel >= 2) return 'morning_resolved';
+    if (!stillIcy && !resolvedSent && currentLevel >= 2) {
+      // [알림 발송 시간 규칙, 2026-12-29] 해소도 22:00~07:59는 야간 보류(08시 이후 재계산돼
+      // 그때 조건도 맞으면 보낸다) — 08시대는 추가로 res.level<2(판정도 '정상')일 때만 보낸다.
+      // 09시 이후는 기존 조건(stillIcy·resolvedSent·currentLevel)만으로 그대로 보낸다.
+      if (isNightHoldHour(kstHour)) return 'held_night';
+      if (kstHour === MORNING_CONDITION_H && res.level >= 2) return 'held_morning8';
+      return 'morning_resolved';
+    }
     return null;
   }
   // [늦은 해소 알림, 2026-12-28] 아침 창(05~11시)이 끝날 때까지 지면이 녹지 못하면(흔한 패턴)
@@ -3768,8 +3863,18 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
       || (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel))) {
     return 'suppressed_after_morning';
   }
-  if (res.level >= 2 && maxAlerted < 2) return 'initial';
-  if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
+  // [알림 발송 시간 규칙, 2026-12-29] 낮 보류(12:00~15:59) — 내일 대상 결빙 경보는 주의·위험
+  // 모두 보류하고 16시 이후 첫 성공 판정에서 그때 단계로 1회 발송한다. 보류 기록은 sent=false로
+  // 남아 maxAlerted·currentLevel에 "보냄"으로 잡히지 않으므로, 다음 판정이 조건을 다시 계산해
+  // 밀린 알림을 쌓지 않고 그때그때의 단계로만 1회 나간다(main()이 held_daytime을 로그만 남김).
+  const dayHoldWindow = monitor24hEnabled && isDayHoldHour(kstHour);
+  if (res.level >= 2 && maxAlerted < 2) {
+    // [알림 발송 시간 규칙, 2026-12-29] 08시대 주의(2) 첫 경보(initial)는 morning8GateOk가
+    // 통과할 때만 보낸다 — false면 held_morning8로 기록만(다음 판정에서 다시 계산).
+    if (!morning8GateOk(kstHour, recentGroundTs, recentMetar, icing)) return 'held_morning8';
+    return dayHoldWindow ? 'held_daytime' : 'initial';
+  }
+  if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return dayHoldWindow ? 'held_daytime' : 'escalate';
   // [알림 줄이기 보완, 2026-12-28 / 2차 수정] 하향·해제(cleanup) 발송 뒤 다시 '주의' 이상이
   // 되면 1회 재알림한다. maxAlertedLevel(역대 최고 단계)만 보면 한 번 오른 날은 계속 그 단계로
   // 남아, 21시에 해제(또는 하향)를 보낸 뒤 다시 올라가도 escalate(res.level>maxAlerted) 조건을
@@ -3782,7 +3887,7 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   // 겹치지 않는다.
   if (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel
     && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) {
-    return 're_escalate';
+    return dayHoldWindow ? 'held_daytime' : 're_escalate';
   }
   // [24시간 전환 점검] 'cleanup'은 'initial'/'escalate'와 달리 재발송을 스스로 막는 상태 변화가
   // 없다(res.level<=maxAlerted 조건은 발송 후에도 그대로 참으로 남는다) — 매시간 1회 실행일 때는
@@ -3950,7 +4055,7 @@ async function main() {
   let weatherWarningStateBefore;
   try { weatherWarningStateBefore = fs.readFileSync(WEATHER_WARNING_STATE_PATH, 'utf8'); } catch (e) { weatherWarningStateBefore = null; }
   try {
-    await checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    await checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour);
   } catch (e) {
     console.log(`기상특보 알림 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
   }
@@ -4318,6 +4423,12 @@ async function main() {
       console.log(`발송: 아침 창(00~08시) 지난 뒤 새 경보 억제(단계 ${res.level_name}) — 기록만 남기고 보내지 않음`);
     } else if (kind === 'morning_persist') {
       console.log(`발송: 아침 결빙 지속(단계 ${res.level_name}) — 2026-12-28부터 카톡 미발송, 기록만 남김(근거는 결빙예측 페이지에서 확인)`);
+    } else if (kind === 'held_daytime') {
+      console.log(`발송: 낮 보류(12:00~15:59, 단계 ${res.level_name}) — 16시 이후 첫 성공 판정에서 그때 단계로 재계산, 지금은 기록만`);
+    } else if (kind === 'held_night') {
+      console.log(`발송: 야간 보류(22:00~07:59, 단계 ${res.level_name}) — 08시 이후 재계산해 유효하면 발송, 지금은 기록만`);
+    } else if (kind === 'held_morning8') {
+      console.log(`발송: 08시대 조건 미충족(단계 ${res.level_name}, 실측상 노면 회복 또는 판정 미회복) — 기록만`);
     } else {
       console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
     }
@@ -4494,6 +4605,7 @@ module.exports = {
   fmtHeaderDate, hourOnlyKo, precipPhrase, loadIcingModule,
   computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog, computeCorePeriodMaxPop,
   checkWeatherWarningAlert, pickWeatherWarningsOfInterest, diffWeatherWarnings,
+  isHeldWarningEvent, applyHeldWarningEvent,
   buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
   WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
   WEATHER_WARNING_CLEAR_CONFIRM_MISSES, WEATHER_WARNING_CLEAR_CONFIRM_MS, fmtTmFc,
@@ -4526,6 +4638,8 @@ module.exports = {
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
   buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind, decideTodayLateResolve,
+  isDayHoldHour, isNightHoldHour, morning8GateOk,
+  DAY_HOLD_START_H, DAY_HOLD_END_H, NIGHT_HOLD_START_H, NIGHT_HOLD_END_H, MORNING_CONDITION_H,
   isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, weatherErrorCode, fetchBukbusanGround,
   detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
   resolveAsosGroundReading,
