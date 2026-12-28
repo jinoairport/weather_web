@@ -299,6 +299,14 @@ function splitRegion(s) {
    가장 최근 통보문 하나(tmFc 기준)만 가져와 t6를 파싱해야 한다 (overview.js와 동일 방식). */
 var WRN_TYPES = ['태풍', '폭설', '대설', '호우', '강풍', '풍랑', '폭염', '한파', '건조', '황사', '뇌우', '안개'];
 
+/* 지역목록 안에 "(12일 09:00부터)"류로 발효시각이 섞여 오는 경우가 있어 best-effort로
+   추출(없으면 undefined — 이 API(t6)는 "종류 : 지역목록" 압축 형식이라 보장된 필드가
+   아니므로 화면·알림 어디서도 이 값의 존재를 전제하면 안 됨). */
+function extractEffectiveText(chunk) {
+  var m = chunk.match(/(\d{1,2}일\s*\d{1,2}(?::\d{2}|시(?:\s*\d{1,2}분)?))\s*(?:경|부터)?\s*발효/);
+  return m ? m[1].trim() : null;
+}
+
 /* t6 텍스트를 "종류 : 지역목록" 청크로 분리 → [{type, level, region}] (해상전용 제외) */
 function parseT6(t6) {
   var result = [];
@@ -310,13 +318,19 @@ function parseT6(t6) {
     var type = '';
     WRN_TYPES.forEach(function(k) { if (!type && titlePart.includes(k)) type = k; });
     if (!type || MARITIME_WARN_TITLES.includes(type)) return;
+    /* "한파주의보 해제"류 — 해제 통보문은 이 유형이 더는 활성이 아니라는 명시적 신호이므로
+       먼저 분리해야 한다(안 그러면 '주의보' 매치로 level이 잡혀 여전히 활성인 것처럼 오판됨). */
+    if (titlePart.includes('해제')) {
+      result.push({ type: type, level: null, region: region, cleared: true, effectiveText: null });
+      return;
+    }
     /* 중대경보를 먼저 체크해야 '경보' 포함 여부 오판을 막음 */
     var level = titlePart.includes('중대경보') ? '중대경보'
               : titlePart.includes('경보')    ? '경보'
               : titlePart.includes('주의보')  ? '주의보'
               : titlePart.includes('예비')    ? '예비특보' : '';
     if (!level) return;
-    result.push({ type: type, level: level, region: region });
+    result.push({ type: type, level: level, region: region, cleared: false, effectiveText: extractEffectiveText(chunk) });
   });
   return result;
 }
@@ -353,16 +367,26 @@ function matchCityInRegion(keyArr, region) {
   return best;
 }
 
-/* 활성 stnId별 최신 통보문(t6) 조회 → 전국 특보 원자료 배열 [{type,level,region,tmFc}] */
+/* 활성 stnId별 최신 통보문(t6) 조회 → { items:[{type,level,region,tmFc,effectiveText}],
+   clearedRaw:[{type,region}], failed }. failed는 "조회 자체가 실패"(목록 또는 stnId별
+   통보문 중 하나라도 네트워크/HTTP/파싱 실패)했다는 뜻으로, "정상 조회했는데 특보가
+   없음"과는 분명히 구분해야 한다(호출부가 이를 "특보 해제"로 오판하지 않도록). */
 async function fetchWrnList() {
+  var failed = false;
   var lu = new URL('https://apis.data.go.kr/1360000/WthrWrnInfoService/getWthrWrnList');
   lu.searchParams.set('serviceKey', CONFIG.API_KEY);
   lu.searchParams.set('pageNo',    '1');
   lu.searchParams.set('numOfRows', '200');
   lu.searchParams.set('dataType',  'JSON');
-  var lj = await fetchWithTimeout(lu.toString(), undefined, 15000).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+  var lRes = await fetchWithTimeout(lu.toString(), undefined, 15000).catch(function(){ return null; });
+  var lj = null;
+  if (!lRes || !lRes.ok) {
+    failed = true;
+  } else {
+    try { lj = await lRes.json(); } catch (e) { failed = true; }
+  }
   var lItems = lj && lj.response && lj.response.body && lj.response.body.items && lj.response.body.items.item;
-  if (!lItems) return [];
+  if (!lItems) return { items: [], clearedRaw: [], failed: failed };
   if (!Array.isArray(lItems)) lItems = [lItems];
 
   /* stnId별 가장 최근 tmFc — getWthrWrnMsg 호출 시 정확히 그 통보문만 지정해서 가져옴 */
@@ -373,6 +397,7 @@ async function fetchWrnList() {
   });
 
   var all = [];
+  var clearedRaw = [];
   await Promise.allSettled(Object.keys(stnLatest).map(async function(stnId) {
     var mu = new URL('https://apis.data.go.kr/1360000/WthrWrnInfoService/getWthrWrnMsg');
     mu.searchParams.set('serviceKey', CONFIG.API_KEY);
@@ -380,40 +405,55 @@ async function fetchWrnList() {
     mu.searchParams.set('tmFc',       stnLatest[stnId]);
     mu.searchParams.set('numOfRows',  '100');
     mu.searchParams.set('dataType',   'JSON');
-    var mj = await fetchWithTimeout(mu.toString(), undefined, 15000).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+    var mRes = await fetchWithTimeout(mu.toString(), undefined, 15000).catch(function(){ return null; });
+    if (!mRes || !mRes.ok) { failed = true; return; }
+    var mj;
+    try { mj = await mRes.json(); } catch (e) { failed = true; return; }
     var mItems = mj && mj.response && mj.response.body && mj.response.body.items && mj.response.body.items.item;
-    if (!mItems) return;
+    if (!mItems) return; // 이 stnId에 해당하는 통보문이 없는 정상 케이스(실패 아님)
     if (!Array.isArray(mItems)) mItems = [mItems];
     mItems.sort(function(a, b) { return (+(b.tmSeq || 0)) - (+(a.tmSeq || 0)); });
     var top = mItems[0];
     parseT6(top && top.t6).forEach(function(w) {
-      all.push({ type: w.type, level: w.level, region: w.region, tmFc: (top && top.tmFc) || stnLatest[stnId] });
+      if (w.cleared) { clearedRaw.push({ type: w.type, region: w.region }); return; }
+      all.push({ type: w.type, level: w.level, region: w.region, effectiveText: w.effectiveText, tmFc: (top && top.tmFc) || stnLatest[stnId] });
     });
   }));
-  return all;
+  return { items: all, clearedRaw: clearedRaw, failed: failed };
 }
 
 /* 기상청 기상특보 조회 — 활성 stnId 전체의 최신 통보문을 파싱해 선택 공항 키워드와
-   매칭되는 특보만 유형별로(최고 단계 우선, 동률이면 더 구체적인 지역 우선) 추려서 반환 */
+   매칭되는 특보만 유형별로(최고 단계 우선, 동률이면 더 구체적인 지역 우선) 추려서 반환.
+   반환값은 기존처럼 배열(웹 화면 호환 유지)이되, failed·explicitClears를 배열 프로퍼티로
+   덧붙인다(JSON.stringify 시 인덱스 요소만 직렬화되므로 저장 자료에는 영향 없음). */
 async function fetchWeatherWarning() {
   var keyArr = getCurrentWrnKeys();
-  var list;
-  try { list = await fetchWrnList(); } catch (e) { list = []; }
+  var r;
+  try { r = await fetchWrnList(); } catch (e) { r = { items: [], clearedRaw: [], failed: true }; }
 
   var best = {};
-  list.forEach(function(w) {
+  (r.items || []).forEach(function(w) {
     var m = matchCityInRegion(keyArr, w.region);
     if (!m.spec) return;
     var cur = best[w.type];
     if (!cur || wrnLevelRank(w.level) > wrnLevelRank(cur.level) ||
         (wrnLevelRank(w.level) === wrnLevelRank(cur.level) && m.spec > cur.spec)) {
-      best[w.type] = { type: w.type, level: w.level, tmFc: w.tmFc, spec: m.spec, area: m.area };
+      best[w.type] = { type: w.type, level: w.level, tmFc: w.tmFc, spec: m.spec, area: m.area, effectiveText: w.effectiveText };
     }
   });
 
-  return Object.values(best).map(function(w) {
-    return { wrnTitle: w.type + w.level, tmFc: w.tmFc, area: w.area };
+  var explicitClears = [];
+  (r.clearedRaw || []).forEach(function(c) {
+    var m = matchCityInRegion(keyArr, c.region);
+    if (m.spec && explicitClears.indexOf(c.type) === -1) explicitClears.push(c.type);
   });
+
+  var result = Object.values(best).map(function(w) {
+    return { wrnTitle: w.type + w.level, tmFc: w.tmFc, area: w.area, effectiveText: w.effectiveText || null };
+  });
+  result.failed = !!r.failed;
+  result.explicitClears = explicitClears;
+  return result;
 }
 
 /* localStorage 캐시 — 페이지 재로드 시에도 이전 데이터 복원 */

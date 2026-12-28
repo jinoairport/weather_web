@@ -3204,6 +3204,12 @@ const ICING_LEVEL_NAMES_FOR_REMINDER = ['정상', '관심', '주의', '위험'];
    쪽에서도(main()이 모드 분기 전에 부른다) 똑같이 동작해 특보 발표를 가장 빨리 알아챈다. */
 const WEATHER_WARNING_STATE_PATH = path.join(ROOT, 'data', 'weather-warning-state.json');
 const WEATHER_WARNING_TYPES = ['대설', '한파'];
+/* [거짓 해제 방지] "특보 없음"이 확인돼도 곧바로 해제로 보지 않고, 연속 2회 이상 +
+   첫 미확인 후 60분 이상 지났을 때만 해제로 확정한다(통보문 조회가 그 사이 1~2회
+   비어 오는 경우가 있었기 때문 — 2026-12-25~26 거짓 해제 6회 참고). 단, 통보문에
+   "○○ 해제"가 명시돼 있으면(explicitClears) 그 즉시 확정한다. */
+const WEATHER_WARNING_CLEAR_CONFIRM_MISSES = 2;
+const WEATHER_WARNING_CLEAR_CONFIRM_MS = 60 * 60 * 1000;
 
 function loadWeatherWarningState(filePath) {
   try { return JSON.parse(fs.readFileSync(filePath || WEATHER_WARNING_STATE_PATH, 'utf8')); } catch (e) { return {}; }
@@ -3242,21 +3248,31 @@ function diffWeatherWarnings(state, nowByType) {
   return events;
 }
 
+/* tmFc(KMA 발표시각, 'YYYYMMDDHHmm')를 'MM/DD HH:mm'으로 — 형식이 다르면 원문 그대로 */
+function fmtTmFc(tmFc) {
+  const s = String(tmFc || '');
+  if (!/^\d{12}$/.test(s)) return s || '시각 미상';
+  return `${s.slice(4, 6)}/${s.slice(6, 8)} ${s.slice(8, 10)}:${s.slice(10, 12)}`;
+}
+
 function buildWeatherWarningMessage(ev, nowHHMM) {
   if (ev.kind === 'cleared') {
     return composeWithLimit([
       { text: `[김해공항 노면결빙 예보] 기상특보 해제 (${nowHHMM} 확인)` },
-      { text: `·${ev.type} 특보(${ev.prev.wrnTitle}) 해제됨`, trimmable: true },
+      { text: `·${ev.type} 특보(${ev.prev.wrnTitle}) 해제됨 — 발표 ${fmtTmFc(ev.prev.tmFc)}`, trimmable: true },
     ]);
   }
+  // '발표'(통보문 자체의 공식 발표시각, tmFc)와 '(nowHHMM 확인)'(이 실행이 조회로 확인한
+  // 시각)은 다른 개념이라 구분해 표시. 발효시각은 통보문에 있을 때만(best-effort) 덧붙임.
+  const efLine = ev.w.effectiveText ? `, 발효 ${ev.w.effectiveText}` : '';
   return composeWithLimit([
     { text: `[김해공항 노면결빙 예보] 기상특보 발표 (${nowHHMM} 확인)` },
-    { text: `·${ev.w.wrnTitle} 발표(${ev.w.area})`, trimmable: true },
+    { text: `·${ev.w.wrnTitle} — 발표 ${fmtTmFc(ev.w.tmFc)}${efLine}(${ev.w.area})`, trimmable: true },
     { text: '→ 결빙 위험이 커질 수 있음, 노면·제설 대비 확인' },
   ]);
 }
 
-async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
+async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, opts) {
   const o = opts || {};
   let warnings;
   try {
@@ -3267,9 +3283,81 @@ async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoCl
   }
   const statePath = o.statePath;
   const state = loadWeatherWarningState(statePath);
+
+  // [조회 실패 ≠ 특보 없음] 목록 또는 부산 관할 통보문 중 하나라도 조회가 실패했으면(네트워크·
+  // HTTP·파싱) 상태를 절대 바꾸지 않는다 — 실패를 "방금 해제됨"으로 오판해 거짓 해제 알림을
+  // 보내는 문제(2026-12-25~26)를 막기 위함. 다음 실행에서 자연히 다시 시도된다.
+  if (warnings.failed) {
+    console.log('기상특보 조회 실패(목록 또는 부산 관할 통보문 조회 실패) — 상태 변경·알림 없이 건너뜀(다음 실행에서 재시도)');
+    return;
+  }
+
   const nowByType = pickWeatherWarningsOfInterest(warnings);
-  const events = diffWeatherWarnings(state, nowByType);
-  if (!events.length) return;
+  const explicitClears = new Set(warnings.explicitClears || []);
+  const activeSummary = (warnings.length
+    ? warnings.map(w => `${w.wrnTitle}(${w.area}, 발표${fmtTmFc(w.tmFc)})`).join('; ')
+    : '없음');
+
+  // 조회는 성공했는데 특보가 없게 나온 유형 — 원인 추적용으로 조회 성공 여부·명시 해제
+  // 여부·이번에 조회된 특보 전체(해당 유형이 아니더라도)를 로그에 남긴다(키·URL 제외).
+  WEATHER_WARNING_TYPES.forEach(type => {
+    if (!nowByType[type] && state[type]) {
+      console.log(`기상특보 확인: ${type} 특보 없음(조회 성공) — 이전 상태 ${state[type].wrnTitle}/${state[type].area}(발표 ${fmtTmFc(state[type].tmFc)}), 명시 해제 ${explicitClears.has(type) ? 'Y' : 'N'}, 이번 조회 전체: ${activeSummary}`);
+    }
+  });
+
+  const rawEvents = diffWeatherWarnings(state, nowByType);
+  const pending = state.__clearPending || {};
+  const events = [];
+  let pendingChanged = false;
+
+  rawEvents.forEach(ev => {
+    if (ev.kind === 'new') {
+      if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
+      events.push(ev);
+      return;
+    }
+    // 'cleared' 후보 — 명시 해제가 있으면 바로 확정, 없으면 연속 미확인 횟수·경과 시간을 본다.
+    if (explicitClears.has(ev.type)) {
+      if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
+      console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
+      events.push(ev);
+      return;
+    }
+    const p = pending[ev.type];
+    if (!p) {
+      pending[ev.type] = { since: nowMs, misses: 1 };
+      pendingChanged = true;
+      console.log(`기상특보(${ev.type}) 특보 없음 1회차 — 해제 보류(연속 ${WEATHER_WARNING_CLEAR_CONFIRM_MISSES}회 이상 + ${WEATHER_WARNING_CLEAR_CONFIRM_MS / 60000}분 경과 또는 명시 해제 시 발송)`);
+      return;
+    }
+    p.misses += 1;
+    pendingChanged = true;
+    const elapsedMs = nowMs - p.since;
+    if (p.misses >= WEATHER_WARNING_CLEAR_CONFIRM_MISSES && elapsedMs >= WEATHER_WARNING_CLEAR_CONFIRM_MS) {
+      delete pending[ev.type];
+      console.log(`기상특보(${ev.type}) 해제 확정 — 연속 ${p.misses}회 미확인, ${Math.round(elapsedMs / 60000)}분 경과`);
+      events.push(ev);
+    } else {
+      console.log(`기상특보(${ev.type}) 특보 없음 ${p.misses}회차(${Math.round(elapsedMs / 60000)}분 경과) — 해제 보류`);
+    }
+  });
+
+  // 특보가 다시 확인된 유형은 보류 취소. 같은 통보(wrnTitle·area 동일)로 복귀했으면
+  // diffWeatherWarnings가 이벤트 자체를 만들지 않으므로(prev===cur) 재발표 알림은
+  // 나가지 않는다 — 그 경우를 포함해 여기서 보류만 정리한다.
+  WEATHER_WARNING_TYPES.forEach(type => {
+    if (nowByType[type] && pending[type]) {
+      delete pending[type];
+      pendingChanged = true;
+      console.log(`기상특보(${type}) 해제 보류 취소 — 특보 재확인됨`);
+    }
+  });
+
+  if (!events.length) {
+    if (pendingChanged) { state.__clearPending = pending; saveWeatherWarningState(state, statePath); }
+    return;
+  }
 
   const doRefreshKakaoToken = o.refreshKakaoToken || refreshKakaoToken;
   const doSendKakaoFriendMessage = o.sendKakaoFriendMessage || sendKakaoFriendMessage;
@@ -3283,6 +3371,7 @@ async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoCl
     );
   } catch (e) {
     console.log(`기상특보 알림: 토큰 갱신 실패(다음 실행에서 재시도) — ${e.message}`);
+    if (pendingChanged) { state.__clearPending = pending; saveWeatherWarningState(state, statePath); }
     return;
   }
   const excludeUuids = new Set(
@@ -3301,7 +3390,7 @@ async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoCl
       }
       // eslint-disable-next-line no-await-in-loop
       await withKakaoRetry(() => doSendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK), '나에게 발송(기상특보)', () => {});
-      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc };
+      if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null };
       else delete state[ev.type];
       stateChanged = true;
       console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}`);
@@ -3309,7 +3398,10 @@ async function checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoCl
       console.log(`기상특보 알림(${ev.kind}, ${ev.type}) 발송 실패(다음 실행에서 재시도): ${e.message}`);
     }
   }
-  if (stateChanged) saveWeatherWarningState(state, statePath);
+  if (stateChanged || pendingChanged) {
+    state.__clearPending = pending;
+    saveWeatherWarningState(state, statePath);
+  }
 }
 
 /* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
@@ -3698,7 +3790,7 @@ async function main() {
   let weatherWarningStateBefore;
   try { weatherWarningStateBefore = fs.readFileSync(WEATHER_WARNING_STATE_PATH, 'utf8'); } catch (e) { weatherWarningStateBefore = null; }
   try {
-    await checkWeatherWarningAlert(nowHHMM, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
+    await checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
   } catch (e) {
     console.log(`기상특보 알림 확인 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
   }
@@ -4171,6 +4263,7 @@ module.exports = {
   checkWeatherWarningAlert, pickWeatherWarningsOfInterest, diffWeatherWarnings,
   buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
   WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
+  WEATHER_WARNING_CLEAR_CONFIRM_MISSES, WEATHER_WARNING_CLEAR_CONFIRM_MS, fmtTmFc,
   loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
   windowKeyOf, findLatestSuccessInWindow, latestPublishedForecastBaseTime, hasNewerForecastPublished,
   shouldSkipDuplicateJudge, appendFetchFailureLog,

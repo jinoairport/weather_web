@@ -176,34 +176,173 @@ function check(name, cond, extra) {
   const ev4 = n.diffWeatherWarnings(state, {});
   check('4f. 특보 해제 -> cleared 이벤트 1건', ev4.length === 1 && ev4[0].kind === 'cleared');
 }
-{
-  // checkWeatherWarningAlert 통합 — 실제 네트워크·카카오 호출 없이 주입 함수로 검증
-  // 실제 data/ 경로 금지 원칙 준수: statePath를 테스트 전용 경로로 지정(실제로는 쓰지 않음 —
-  // saveKakao를 모킹해 stateChanged일 때만 저장 로직이 타는지 메모리상에서 확인)
-  const calls = { friend: 0, me: 0 };
-  const fakeRefresh = async () => 'tok';
-  const fakeFriend = async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; };
-  const fakeMemo = async () => { calls.me++; };
-  const fakeFetch = async () => [{ wrnTitle: '한파주의보', area: '부산', tmFc: 't9' }];
-  // 상태 로딩은 빈 state(최초)로 시작 — loadWeatherWarningState(statePath)가 실제 파일을 읽으려
-  // 하므로 존재하지 않는 임시 경로를 줘서 항상 {}로 시작하게 한다(실제 data/ 미사용).
-  const tmpStatePath = require('path').join(require('os').tmpdir(), `__test_wrn_state_${Date.now()}.json`);
-  n.checkWeatherWarningAlert('10:05', false, 'k', 's', 't', {
-    fetchWeatherWarning: fakeFetch, statePath: tmpStatePath,
-    refreshKakaoToken: fakeRefresh, sendKakaoFriendMessage: fakeFriend, sendKakaoMemo: fakeMemo,
-  })
-    .then(() => {
-      const saved = n.loadWeatherWarningState(tmpStatePath);
-      check('5a. 발표 시 친구·나에게 모두 발송 시도', calls.friend === 1 && calls.me === 1);
-      check('5b. 성공 후 상태 파일에 한파 기록됨', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
-      try { require('fs').unlinkSync(tmpStatePath); } catch (e) { /* 무시 */ }
-      console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
-      process.exit(fail > 0 ? 1 : 0);
-    })
-    .catch(e => {
-      fail++;
-      console.log('FAIL: 5. checkWeatherWarningAlert 통합 시험 중 예외 -> ' + (e && e.message ? e.message : e));
-      console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
-      process.exit(1);
-    });
+/* 기상특보 fetch 모킹 헬퍼 — 배열에 failed·explicitClears를 js/api.js의 실제 반환 모양대로
+   덧붙인다(JSON.stringify는 인덱스 요소만 직렬화하므로 저장 자료에는 영향 없음, 기존 코드와 동일). */
+function fakeWarnings(list, opts) {
+  const o = opts || {};
+  const r = (list || []).slice();
+  r.failed = !!o.failed;
+  r.explicitClears = o.explicitClears || [];
+  return r;
 }
+function tmpStatePath() {
+  return require('path').join(require('os').tmpdir(), `__test_wrn_state_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
+}
+
+async function runWeatherWarningScenarios() {
+  const MIN = 60 * 1000;
+  const base = Date.now();
+
+  // ===== 5. checkWeatherWarningAlert 통합 — 발표 1회·반복 없음 =====
+  {
+    const calls = { friend: 0, me: 0 };
+    const fakeRefresh = async () => 'tok';
+    const fakeFriend = async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; };
+    const fakeMemo = async () => { calls.me++; };
+    const fakeFetch = async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't9' }]);
+    const statePath = tmpStatePath();
+    await n.checkWeatherWarningAlert('10:05', base, false, 'k', 's', 't', {
+      fetchWeatherWarning: fakeFetch, statePath,
+      refreshKakaoToken: fakeRefresh, sendKakaoFriendMessage: fakeFriend, sendKakaoMemo: fakeMemo,
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('5a. 발표 시 친구·나에게 모두 발송 시도', calls.friend === 1 && calls.me === 1);
+    check('5b. 성공 후 상태 파일에 한파 기록됨', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // ===== 6. 거짓 해제 방지 =====
+  // 6a. 목록/통보문 조회 실패 — 상태·알림 모두 변경 없음
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    await n.checkWeatherWarningAlert('10:05', base, false, 'k', 's', 't', {
+      fetchWeatherWarning: async () => fakeWarnings([], { failed: true }), statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6a. 조회 실패 -> 알림 없음', calls.friend === 0 && calls.me === 0);
+    check('6a. 조회 실패 -> 상태 그대로(한파 유지, 거짓 해제 아님)', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6b. 1회 미확인 후 복귀 — 해제 알림 없음, 재발표 알림도 없음(같은 통보 유지)
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    const opts = {
+      statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    await n.checkWeatherWarningAlert('11:00', base, false, 'k', 's', 't', { ...opts, fetchWeatherWarning: async () => fakeWarnings([]) });
+    await n.checkWeatherWarningAlert('11:30', base + 30 * MIN, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1' }]),
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6b. 1회 미확인 후 복귀 -> 알림 없음(해제·재발표 모두 없음)', calls.friend === 0 && calls.me === 0);
+    check('6b. 복귀 후 보류 상태 정리됨', !saved.__clearPending || !saved.__clearPending['한파']);
+    check('6b. 한파 상태 그대로 유지', saved['한파'] && saved['한파'].wrnTitle === '한파주의보');
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6c. 2회 연속 미확인이지만 60분 미경과 -> 아직 해제 안 함
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    const opts = {
+      statePath, fetchWeatherWarning: async () => fakeWarnings([]),
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    await n.checkWeatherWarningAlert('12:00', base, false, 'k', 's', 't', opts); // miss 1
+    await n.checkWeatherWarningAlert('12:20', base + 20 * MIN, false, 'k', 's', 't', opts); // miss 2, 경과 20분
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6c. 2회 연속 미확인+60분 미경과 -> 아직 해제 보류', calls.friend === 0 && calls.me === 0 && saved['한파']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6d. 2회 연속 미확인 + 60분 이상 경과 -> 해제 확정(1회만)
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    const opts = {
+      statePath, fetchWeatherWarning: async () => fakeWarnings([]),
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    await n.checkWeatherWarningAlert('13:00', base, false, 'k', 's', 't', opts); // miss 1
+    await n.checkWeatherWarningAlert('14:10', base + 70 * MIN, false, 'k', 's', 't', opts); // miss 2, 경과 70분 -> 해제
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6d. 2회+60분 경과 -> 해제 알림 1회', calls.friend === 1 && calls.me === 1);
+    check('6d. 해제 후 상태에서 한파 제거됨', !saved['한파']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6e. 통보문에 해제가 명시되면 1회 미확인만으로도 즉시 해제
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1' } }, statePath);
+    await n.checkWeatherWarningAlert('15:00', base, false, 'k', 's', 't', {
+      statePath, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: ['한파'] }),
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    });
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6e. 통보문 명시 해제 -> 1회 미확인만으로 즉시 해제', calls.friend === 1 && calls.me === 1 && !saved['한파']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+
+  // 6f. 2026-12-25~26 재현: 발표 1회 -> 중간 미확인 6회(해제 미확정) -> 실제 해제 1회
+  // 카톡 발송 총합이 발표 1회분+해제 1회분(친구·나에게 각 1회씩, 총 2+2)만 나가야 함.
+  {
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = {
+      statePath,
+      refreshKakaoToken: async () => 'tok',
+      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
+      sendKakaoMemo: async () => { calls.me++; },
+    };
+    // 발표
+    await n.checkWeatherWarningAlert('09:00', base, false, 'k', 's', 't', {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1' }]),
+    });
+    check('6f. 발표 1회 발송', calls.friend === 1 && calls.me === 1);
+    // 중간 미확인 6회(12분 간격 — 마지막 회차에서 misses=6, 경과=60분으로 해제 조건 충족)
+    for (let i = 1; i <= 6; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await n.checkWeatherWarningAlert(`09:${12 * i}`, base + 12 * i * MIN, false, 'k', 's', 't', {
+        ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+      });
+    }
+    const saved = n.loadWeatherWarningState(statePath);
+    check('6f. 발표+해제 각 1회씩만 발송(친구)', calls.friend === 2, `friend=${calls.friend}`);
+    check('6f. 발표+해제 각 1회씩만 발송(나에게)', calls.me === 2, `me=${calls.me}`);
+    check('6f. 최종 상태 — 한파 해제됨', !saved['한파']);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+}
+
+runWeatherWarningScenarios()
+  .then(() => {
+    console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
+    process.exit(fail > 0 ? 1 : 0);
+  })
+  .catch(e => {
+    fail++;
+    console.log('FAIL: 기상특보 알림 시험 중 예외 -> ' + (e && e.stack ? e.stack : e));
+    console.log(`\n합계: ${pass} PASS, ${fail} FAIL`);
+    process.exit(1);
+  });
