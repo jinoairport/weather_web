@@ -3699,7 +3699,13 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   // 있으면서(source 'real'/'real_delayed' — 멈춘 값(stale)·실측 없음(none)은 제외) 0℃를
   // 초과했으면 1회 보낸다. morning_resolved 알림 종류·1일 1회 캡을 그대로 재사용한다(main()이
   // kstHour로 "늦은 해소"인지 구분해 문구만 다르게 쓴다).
-  const lateResolveWindow = monitor24hEnabled && kstHour >= 11 && kstHour <= 14;
+  // [긴급 수정, 2026-12-28] targetIso===todayIso 조건 추가 — computeTarget은 정오에 대상일을
+  // 내일로 넘긴다. 이 조건이 없으면 정오 이후 11~14시 조건(kstHour 자체는 그대로 11~14)이
+  // "내일" 판정(res·maxAlerted·seasonLog 전부 내일 기준)에 적용돼, 내일 initial을 이미 보낸
+  // 상태에서 (오늘이 아니라 내일 대상으로) 지면이 영상이면 내일 치 '결빙 해소'가 잘못
+  // 나가는 사고가 있었다(아직 내일 아침이 오지도 않았는데 해소를 알리는 셈). 오늘 날짜가
+  // 아닌 대상일에는 이 분기 자체를 적용하지 않는다.
+  const lateResolveWindow = monitor24hEnabled && targetIso === todayIso && kstHour >= 11 && kstHour <= 14;
   if (lateResolveWindow && maxAlerted >= 2 && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) {
     const groundReal = recentGroundTs
       && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')

@@ -489,7 +489,7 @@ function check(name, cond, detail) {
   // 9a. 11시, 지면 실측 영상 -> 늦은 해소 발송(morning_resolved kind 재사용)
   const kindLate = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.5 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9a. 11시, 지면 실측 영상 -> 늦은 해소(morning_resolved)', kindLate === 'morning_resolved', `kind=${kindLate}`);
   if (kindLate === 'morning_resolved') {
@@ -500,35 +500,44 @@ function check(name, cond, detail) {
   // 9b. 14시(창 끝)도 여전히 적용
   const kindAt14 = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 14, maxAlerted: 2, recentGroundTs: { source: 'real', value: 0.3, ageHours: 0.3 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9b. 14시도 늦은 해소 적용', kindAt14 === 'morning_resolved', `kind=${kindAt14}`);
 
   // 9c. 15시(창 밖)는 더 이상 적용 안 됨 -> 09시 이후 억제 규칙으로 넘어감(발송 없음, level<2라 initial 대상도 아님)
   const kindAt15 = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 15, maxAlerted: 2, recentGroundTs: { source: 'real', value: 0.3, ageHours: 0.3 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9c. 15시(창 밖)는 늦은 해소 적용 안 됨', kindAt15 === null, `kind=${kindAt15}`);
+
+  // 9c-2. [긴급 수정, 2026-12-28] 정오 이후 computeTarget이 대상일을 "내일"로 넘긴 뒤라
+  //       targetIso!==todayIso면, kstHour가 11~14라도 늦은 해소를 적용하지 않는다(내일 아침이
+  //       오지도 않았는데 내일 대상으로 '결빙 해소'가 나가던 사고 재현 방지)
+  const kindTomorrowTarget = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.5, ageHours: 0.3 },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: '2000-01-01', // targetIso와 다른 날(오늘이 아님)
+  });
+  check('9c-2. 긴급수정: 대상일이 오늘이 아니면(=내일 판정) 늦은 해소 적용 안 됨', kindTomorrowTarget === null, `kind=${kindTomorrowTarget}`);
 
   // 9d. 지면 실측이 없음(source:'none') -> 보내지 않음
   const kindNoObs = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'none', value: null, ageHours: null },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9d. 지면 실측 없음 -> 늦은 해소 보내지 않음(kind=null)', kindNoObs === null, `kind=${kindNoObs}`);
 
   // 9e. 지면 실측이 멈춤(source:'stale') -> 보내지 않음
   const kindStale = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'stale', value: 0.5, ageHours: 1.0 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9e. 지면 실측 멈춤(stale) -> 늦은 해소 보내지 않음(kind=null)', kindStale === null, `kind=${kindStale}`);
 
   // 9f. 지면이 아직 영하(0℃ 이하) -> 해소 아님, 보내지 않음
   const kindStillIcy = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: -0.2, ageHours: 0.5 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9f. 지면 아직 영하 -> 늦은 해소 보내지 않음(kind=null)', kindStillIcy === null, `kind=${kindStillIcy}`);
 
@@ -536,7 +545,7 @@ function check(name, cond, detail) {
   const seasonLogResolved = seasonLog.concat([{ target: targetIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved' }]);
   const kindAlreadyResolved = decideAlertKind({
     res, seasonLog: seasonLogResolved, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.0, ageHours: 0.5 },
-    monitor24hEnabled: true, snowHit: { trigger: false },
+    monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9g. 이미 해소를 보냈으면 11~14시대 중복 발송 없음(kind=null)', kindAlreadyResolved === null, `kind=${kindAlreadyResolved}`);
 
