@@ -448,10 +448,14 @@ async function fetchWeatherWarning() {
     }
   });
 
+  /* region도 함께 넘긴다 — "부산(강서구 제외)"처럼 제외 문구가 섞인 해제는 호출부
+     (icing-notify.js)가 matchCityInRegion을 바꾸지 않고도 별도로 걸러낼 수 있게. */
   var explicitClears = [];
   (r.clearedRaw || []).forEach(function(c) {
     var m = matchCityInRegion(keyArr, c.region);
-    if (m.spec && explicitClears.indexOf(c.type) === -1) explicitClears.push(c.type);
+    if (m.spec && !explicitClears.some(function(e) { return e.type === c.type; })) {
+      explicitClears.push({ type: c.type, region: c.region });
+    }
   });
 
   var result = Object.values(best).map(function(w) {
