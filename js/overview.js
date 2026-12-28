@@ -863,10 +863,21 @@ function splitRegion(s) {
    괄호 깊이 인식 분리로 포함형/제외형 모두 정확히 처리 */
 function aptMatchSpec(apt, region) {
   var keys = apt.wrnKeys && apt.wrnKeys.length ? apt.wrnKeys : [apt.wrnCity || ''];
+  var districts = [];
+  keys.forEach(function(k) {
+    if (Array.isArray(k) && k.length === 2) districts.push(k[0]);
+  });
   var best = 0;
   splitRegion(region).forEach(function(seg) {
     var top = seg.replace(/\([^()]*\)/g, '').replace(/[()]/g, '').trim();
     var isExcl = /제외/.test(seg);
+    if (isExcl && districts.length) {
+      var em = seg.match(/\(([^)]+제외)\)/);
+      if (em) {
+        var exclList = em[1].replace(/\s*제외$/, '').trim().split(/\s*,\s*/).map(function(e) { return e.trim(); });
+        if (exclList.some(function(e) { return e && districts.some(function(d) { return e === d || d.startsWith(e); }); })) return;
+      }
+    }
     var s = keys.reduce(function(max, kw) {
       var score = 0;
       if (Array.isArray(kw)) {
