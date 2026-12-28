@@ -374,6 +374,18 @@ function matchCityInRegion(keyArr, region) {
      그 stnId가 다루는 지역의 특보 유무만 모르는 것이고, 다른 stnId(무관 지역)의 성공한
      결과는 그대로 신뢰할 수 있다. "정상 조회했는데 특보가 없음"과는 분명히 구분해야
      한다(호출부가 이를 "특보 해제"로 오판하지 않도록). */
+/* [기상특보 조회실패 판정 보강, 2026-12-28] data.go.kr 공통 응답은 response.header.resultCode로
+   성공·정상자료없음·오류를 구분한다 — '00'(NORMAL_SERVICE)과 '03'(NODATA_ERROR, "해당 자료
+   없음" — 전국에 특보가 없거나 이 지점에 통보문이 없는 정상 상황)은 실패가 아니다. 그 외
+   코드(서비스키 오류·한도초과·파라미터 오류 등)는 HTTP 200이어도 조회 실패로 본다. 헤더 자체가
+   없거나 resultCode를 모르면 보수적으로 실패로 본다(items가 비어 있는데 원인을 모르는 응답을
+   "특보 없음"으로 단정해 거짓 해제로 이어지지 않도록). */
+function wrnResultCode(j) {
+  return j && j.response && j.response.header && String(j.response.header.resultCode);
+}
+function wrnResultIsNoData(code) { return code === '03'; }
+function wrnResultIsNormal(code) { return code === '00'; }
+
 async function fetchWrnList() {
   var listFailed = false;
   var failedStnIds = [];
@@ -389,8 +401,18 @@ async function fetchWrnList() {
   } else {
     try { lj = await lRes.json(); } catch (e) { listFailed = true; }
   }
-  var lItems = lj && lj.response && lj.response.body && lj.response.body.items && lj.response.body.items.item;
-  if (!lItems) return { items: [], clearedRaw: [], listFailed: listFailed, failedStnIds: [] };
+  if (!listFailed) {
+    var lCode = wrnResultCode(lj);
+    if (wrnResultIsNoData(lCode)) {
+      return { items: [], clearedRaw: [], listFailed: false, failedStnIds: [] }; // 전국에 특보 없음(정상)
+    }
+    if (!wrnResultIsNormal(lCode)) {
+      listFailed = true; // resultCode가 '00'도 '03'도 아님 — HTTP 200이어도 조회 실패로 처리
+    }
+  }
+  var lItems = !listFailed && lj && lj.response && lj.response.body && lj.response.body.items && lj.response.body.items.item;
+  if (listFailed) return { items: [], clearedRaw: [], listFailed: true, failedStnIds: [] };
+  if (!lItems) return { items: [], clearedRaw: [], listFailed: true, failedStnIds: [] }; // resultCode='00'인데 items가 없음 — 예상 밖 응답, 조회 실패로 처리
   if (!Array.isArray(lItems)) lItems = [lItems];
 
   /* stnId별 가장 최근 tmFc — getWthrWrnMsg 호출 시 정확히 그 통보문만 지정해서 가져옴 */
@@ -413,8 +435,11 @@ async function fetchWrnList() {
     if (!mRes || !mRes.ok) { failedStnIds.push(stnId); return; }
     var mj;
     try { mj = await mRes.json(); } catch (e) { failedStnIds.push(stnId); return; }
+    var mCode = wrnResultCode(mj);
+    if (wrnResultIsNoData(mCode)) return; // 이 stnId에 해당하는 통보문이 없는 정상 케이스(실패 아님)
+    if (!wrnResultIsNormal(mCode)) { failedStnIds.push(stnId); return; } // resultCode가 '00'도 '03'도 아님 — 조회 실패
     var mItems = mj && mj.response && mj.response.body && mj.response.body.items && mj.response.body.items.item;
-    if (!mItems) return; // 이 stnId에 해당하는 통보문이 없는 정상 케이스(실패 아님)
+    if (!mItems) { failedStnIds.push(stnId); return; } // resultCode='00'인데 items가 없음 — 예상 밖 응답, 조회 실패로 처리
     if (!Array.isArray(mItems)) mItems = [mItems];
     mItems.sort(function(a, b) { return (+(b.tmSeq || 0)) - (+(a.tmSeq || 0)); });
     var top = mItems[0];

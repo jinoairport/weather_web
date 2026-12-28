@@ -3693,6 +3693,19 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     if (!stillIcy && !resolvedSent) return 'morning_resolved';
     return null;
   }
+  // [늦은 해소 알림, 2026-12-28] 아침 창(05~11시)이 끝날 때까지 지면이 녹지 못하면(흔한 패턴)
+  // inMorningWindow가 11시에 닫혀 버려 그날 '결빙 해소' 알림 자체가 영구히 빠졌다. 11~14시대에
+  // 한 번 더 확인해, 그날 아침 경보를 보냈는데(maxAlerted>=2) 아직 해소를 못 보냈고 지면 실측이
+  // 있으면서(source 'real'/'real_delayed' — 멈춘 값(stale)·실측 없음(none)은 제외) 0℃를
+  // 초과했으면 1회 보낸다. morning_resolved 알림 종류·1일 1회 캡을 그대로 재사용한다(main()이
+  // kstHour로 "늦은 해소"인지 구분해 문구만 다르게 쓴다).
+  const lateResolveWindow = monitor24hEnabled && kstHour >= 11 && kstHour <= 14;
+  if (lateResolveWindow && maxAlerted >= 2 && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) {
+    const groundReal = recentGroundTs
+      && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
+      && typeof recentGroundTs.value === 'number';
+    if (groundReal && recentGroundTs.value > 0) return 'morning_resolved';
+  }
   // [아침 창 지난 뒤 새 경보 억제, 2026-12-22] 아침 기준 유형(①~⑦, 00~08시 조건)은 대상일이
   // 바뀌기 전(정오 이전, computeTarget 기준 "오늘")이라도 09시 이후면 그 아침은 이미 지나간
   // 뒤라 현장에서 지금 취할 수 있는 조치가 없다 — 2026-12-22 09:23 재결빙 initial(그 전날
@@ -3781,10 +3794,13 @@ function buildMorningPersistMessage(res, nowHHMM, icing, opts) {
 }
 
 /* [결빙 해소] 05~11시 감시에서 주의 이상이었다가 정상·관심으로 내려간 최초 시점에 1통만 발송 */
-function buildResolvedMessage(res, nowHHMM) {
+function buildResolvedMessage(res, nowHHMM, opts) {
   const header = fmtHeaderDate(res.target);
+  // [늦은 해소 알림, 2026-12-28] 11~14시대에 뒤늦게 보내는 해소는 "오늘 아침 결빙 해소"로
+  // 명시해, 다음 날 새벽에 대한 경보로 오인되지 않게 한다(opts.late — main()이 kstHour로 판단).
+  const title = (opts && opts.late) ? `${header} 오늘 아침 결빙 해소` : `${header} 결빙 해소`;
   return composeWithLimit([
-    { text: `[김해공항 노면결빙 예보] ${header} 결빙 해소` },
+    { text: `[김해공항 노면결빙 예보] ${title}` },
     { text: `·지금(${nowHHMM}) 기준 노면이 회복돼 「${res.level_name}」 상태입니다`, trimmable: true },
     { text: '→ 이후 특이사항 없으면 추가 알림 없이 종료합니다' },
   ]);
@@ -4174,7 +4190,7 @@ async function main() {
   } else if (kind === 'morning_reicing') {
     messages = [[buildMorningPersistMessage(res, nowHHMM, icing, { reicing: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'morning_resolved') {
-    messages = [[buildResolvedMessage(res, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+    messages = [[buildResolvedMessage(res, nowHHMM, { late: kstHour >= 11 }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
   // kind === 'morning_persist'(아침 결빙 지속)는 더 이상 카톡을 보내지 않는다 — messages를
   // null로 두어 아래 !messages 분기가 판정 기록에만 남기도록 한다(요청 사항).

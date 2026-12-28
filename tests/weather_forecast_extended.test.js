@@ -177,10 +177,23 @@ function check(name, cond, extra) {
   check('4f. 특보 해제 -> cleared 이벤트 1건', ev4.length === 1 && ev4[0].kind === 'cleared');
 }
 
-async function fetchWeatherWarningWithT6(t6) {
+async function fetchWeatherWarningWithT6(t6, opts) {
+  const o = opts || {};
   const orig = global.fetch;
-  const listResp = { response: { body: { items: { item: [{ stnId: '159', tmFc: '202612251200' }] } } } };
-  const msgResp = { response: { body: { items: { item: [{ tmSeq: '1', tmFc: '202612251200', t6 }] } } } };
+  const listCode = o.listCode || '00';
+  const msgCode = o.msgCode || '00';
+  const listResp = {
+    response: {
+      header: { resultCode: listCode, resultMsg: 'OK' },
+      body: { items: { item: [{ stnId: '159', tmFc: '202612251200' }] } },
+    },
+  };
+  const msgResp = {
+    response: {
+      header: { resultCode: msgCode, resultMsg: 'OK' },
+      body: { items: { item: [{ tmSeq: '1', tmFc: '202612251200', t6 }] } },
+    },
+  };
   global.fetch = async (url) => {
     if (String(url).includes('getWthrWrnList')) return { ok: true, json: async () => listResp };
     if (String(url).includes('getWthrWrnMsg')) return { ok: true, json: async () => msgResp };
@@ -222,6 +235,50 @@ async function runWeatherWarningScenarios() {
 
     const r2 = await fetchWeatherWarningWithT6('o 한파주의보해제 : 부산');
     check('4g. 부산 전체 해제 -> explicitClears에 한파 포함', (r2.explicitClears || []).some(c => c.type === '한파'));
+  }
+
+  // ===== 4h. [조회실패 판정 보강, 2026-12-28] HTTP 200이어도 resultCode로 실패·정상자료없음을
+  //      구분한다(fetchWrnList/fetchWeatherWarning 실제 pipeline, getWthrWrnList·getWthrWrnMsg 모킹) =====
+  {
+    // 목록(getWthrWrnList) resultCode가 정상(00)도 자료없음(03)도 아니면 — 조회 실패(listFailed)
+    const rListErr = await fetchWeatherWarningWithT6('o 한파주의보 : 부산', { listCode: '22' }); // 22=한도초과 예시
+    check('4h-1. 목록 resultCode=22(오류) -> listFailed=true', rListErr.listFailed === true, `listFailed=${rListErr.listFailed}`);
+    check('4h-1b. 목록 조회 실패 -> items 비어있음(해제로 오판 금지)', rListErr.length === 0);
+
+    // 목록 resultCode=03(정상, 전국에 특보 없음) -> 실패 아님, 그냥 빈 목록
+    const rListNoData = await fetchWeatherWarningWithT6('o 한파주의보 : 부산', { listCode: '03' });
+    check('4h-2. 목록 resultCode=03(정상 자료없음) -> listFailed=false', rListNoData.listFailed === false, `listFailed=${rListNoData.listFailed}`);
+    check('4h-2b. resultCode=03 -> items도 비어있음(정상)', rListNoData.length === 0);
+
+    // 목록 resultCode=00인데 items가 없음(예상 밖) -> 조회 실패로 처리
+    const orig = global.fetch;
+    global.fetch = async (url) => {
+      if (String(url).includes('getWthrWrnList')) {
+        return { ok: true, json: async () => ({ response: { header: { resultCode: '00' }, body: { items: {} } } }) };
+      }
+      return { ok: false };
+    };
+    let rEmptyOk;
+    try {
+      // eslint-disable-next-line no-undef
+      rEmptyOk = await fetchWeatherWarning();
+    } finally {
+      global.fetch = orig;
+    }
+    check('4h-3. 목록 resultCode=00인데 items 없음(예상 밖) -> listFailed=true', rEmptyOk.listFailed === true, `listFailed=${rEmptyOk.listFailed}`);
+
+    // 통보문(getWthrWrnMsg) resultCode가 정상도 자료없음도 아니면 -> 그 stnId만 failedStnIds
+    const rMsgErr = await fetchWeatherWarningWithT6('o 한파주의보 : 부산', { msgCode: '99' });
+    check('4h-4. 통보문 resultCode=99(오류) -> failedStnIds에 159 포함', (rMsgErr.failedStnIds || []).includes('159'), JSON.stringify(rMsgErr.failedStnIds));
+
+    // 통보문 resultCode=03(정상, 이 지점 통보문 없음) -> 실패 아님
+    const rMsgNoData = await fetchWeatherWarningWithT6('o 한파주의보 : 부산', { msgCode: '03' });
+    check('4h-5. 통보문 resultCode=03(정상 자료없음) -> failedStnIds 비어있음', (rMsgNoData.failedStnIds || []).length === 0, JSON.stringify(rMsgNoData.failedStnIds));
+    check('4h-5b. 통보문 자료없음 -> items도 비어있음(이 지점 특보 없음, 실패 아님)', rMsgNoData.length === 0);
+
+    // 정상(00/00) 경로는 기존처럼 특보가 그대로 파싱됨(회귀)
+    const rOk = await fetchWeatherWarningWithT6('o 한파주의보 : 부산');
+    check('4h-6. 회귀: resultCode 둘 다 00 -> 정상 파싱(한파주의보 포함)', rOk.some(w => w.wrnTitle === '한파주의보'), JSON.stringify(rOk));
   }
 
   // ===== 5. checkWeatherWarningAlert 통합 — 발표 1회·반복 없음 =====
