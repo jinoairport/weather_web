@@ -75,5 +75,27 @@
    "obs_time_utc": "2026-12-24T04:00:00Z"
   },
   "processed_at": "2026-12-24 14:37"
+ },
+ {
+  "source_at": "Mon Dec 28 2026 18:15:00 GMT+0900 (Korean Standard Time)",
+  "measured_at": "Mon Dec 28 2026 18:14:00 GMT+0900 (Korean Standard Time)",
+  "bundle": "보도동선",
+  "mat1": "보도",
+  "t1": -2.6,
+  "mat2": "아스콘",
+  "t2": -2.8,
+  "state": "건조",
+  "road15212": null,
+  "bukbusan": {
+   "TS": 1.3,
+   "TA": 5.8,
+   "obs_time": "2026-12-28 18:00"
+  },
+  "metar": {
+   "T": 5,
+   "Td": -5,
+   "obs_time_utc": "2026-12-28T09:00:00Z"
+  },
+  "processed_at": "2026-12-28 18:37"
  }
 ]
