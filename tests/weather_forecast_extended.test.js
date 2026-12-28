@@ -237,6 +237,26 @@ async function runWeatherWarningScenarios() {
     check('4g. 부산 전체 해제 -> explicitClears에 한파 포함', (r2.explicitClears || []).some(c => c.type === '한파'));
   }
 
+  // ===== 4g-2. [matchCityInRegion 제외 문구 수정, 2026-12-30] 광역시급 키('부산')가 isExcl을
+  //      무시해 "강서구 제외"에서도 매칭되던 버그 수정 — 발표·해제 둘 다 확인
+  {
+    // 강서구(공항 소재 구) 제외 -> 해당 없음(발표도 explicitClears에 안 잡혀야 함 — 매칭 자체가 0)
+    const rExclAirport = await fetchWeatherWarningWithT6('o 한파주의보 : 부산(강서구 제외)');
+    check('4g-2a. 부산(강서구 제외) 발표 -> 해당 없음(매칭 0)', rExclAirport.length === 0, JSON.stringify(rExclAirport));
+
+    // 다른 구(부산동부)만 제외 -> 강서구는 그대로 포함되므로 해당(매칭됨)
+    const rExclOther = await fetchWeatherWarningWithT6('o 한파주의보 : 부산(부산동부 제외)');
+    check('4g-2b. 부산(부산동부 제외) 발표 -> 해당(강서구는 제외 안 됨)', rExclOther.some(w => w.wrnTitle === '한파주의보'), JSON.stringify(rExclOther));
+
+    // 해제도 동일 — 강서구 제외된 해제 문구는 애초에 우리 지역 해제가 아님(explicitClears 비어있음)
+    const rClearExclAirport = await fetchWeatherWarningWithT6('o 한파주의보해제 : 부산(강서구 제외)');
+    check('4g-2c. 부산(강서구 제외) 해제 -> explicitClears 비어있음(해당 없음)', (rClearExclAirport.explicitClears || []).length === 0, JSON.stringify(rClearExclAirport.explicitClears));
+
+    // 다른 구만 제외된 해제는 여전히 우리 지역 해제로 잡힘
+    const rClearExclOther = await fetchWeatherWarningWithT6('o 한파주의보해제 : 부산(부산동부 제외)');
+    check('4g-2d. 부산(부산동부 제외) 해제 -> explicitClears에 한파 포함(해당)', (rClearExclOther.explicitClears || []).some(c => c.type === '한파'), JSON.stringify(rClearExclOther.explicitClears));
+  }
+
   // ===== 4h. [조회실패 판정 보강, 2026-12-28] HTTP 200이어도 resultCode로 실패·정상자료없음을
   //      구분한다(fetchWrnList/fetchWeatherWarning 실제 pipeline, getWthrWrnList·getWthrWrnMsg 모킹) =====
   {
