@@ -147,5 +147,75 @@ check('0. 실제 운영 플래그 MONITOR_24H_ENABLED는 true(2026-12-16 운영 
   check('4c. 회귀: monitor24hEnabled=false에서도 cleanup 동작 그대로', kind3 === 'cleanup', `kind=${kind3}`);
 }
 
+// ---- [4d] [알림 줄이기, 2026-12-28] 21시 재판정 — 단계가 그대로(res.level===maxAlerted)면
+//      보낼 내용이 없으므로 cleanup을 보내지 않는다(기록만 남김, kind=null)
+{
+  const res = loadFixtureRes(icing, '2025-01-06');
+  res.level = 2; res.level_name = '주의'; // maxAlerted와 동일 — 변화 없음
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 21, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4d. 21시, 단계 그대로(주의=주의) -> cleanup 보내지 않음(kind=null)', kind === null, `kind=${kind}`);
+}
+
+// ---- [4e] [알림 줄이기 보완, 2026-12-28] 하향·해제 뒤 재상향(re_escalate) ----
+// 시나리오: 주의(initial) -> 21시 해제(cleanup, level 0) -> 02시 다시 주의(1회 재알림) ->
+//           정상(변화 없음, 발송 없음) -> 다시 주의(추가 발송 없음, 같은 날 1회 캡)
+{
+  const res = loadFixtureRes(icing, '2025-01-06');
+  const targetIso = icing.icingTargetIso(res.target);
+
+  // 21시: 해제(cleanup, level 0)까지 보낸 상태로 세팅(그 전에 주의로 initial이 있었다고 가정)
+  const resClear = loadFixtureRes(icing, '2025-01-06');
+  resClear.level = 0; resClear.level_name = '정상';
+  const seasonAfterCleanup = [
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+    { target: targetIso, sent: true, is_manual: false, level: 0, alert_kind: 'cleanup' },
+  ];
+
+  // 02시: 다시 '주의' -> re_escalate 1회
+  const res2 = loadFixtureRes(icing, '2025-01-06');
+  res2.level = 2; res2.level_name = '주의';
+  const kindReEscalate = decideAlertKind({
+    res: res2, seasonLog: seasonAfterCleanup, targetIso, kstHour: 2, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4e-2. 해제 뒤 다시 주의 -> re_escalate 1회 발송', kindReEscalate === 're_escalate', `kind=${kindReEscalate}`);
+
+  const seasonAfterReEscalate = seasonAfterCleanup.concat([
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 're_escalate' },
+  ]);
+
+  // 정상으로 다시 떨어짐 -> (아침 창·21시 어디에도 안 걸리는 15시) 자동 발송 없음
+  const res3 = loadFixtureRes(icing, '2025-01-06');
+  res3.level = 0; res3.level_name = '정상';
+  const kindBackToCalm = decideAlertKind({
+    res: res3, seasonLog: seasonAfterReEscalate, targetIso, kstHour: 15, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4e-3. 재상향 뒤 다시 정상(아침 창·21시 아님) -> 발송 없음', kindBackToCalm === null, `kind=${kindBackToCalm}`);
+
+  // 다시 주의 -> 이미 그날 re_escalate를 보냈으므로 추가 발송 없음
+  const res4 = loadFixtureRes(icing, '2025-01-06');
+  res4.level = 2; res4.level_name = '주의';
+  const kindNoMore = decideAlertKind({
+    res: res4, seasonLog: seasonAfterReEscalate, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4e-4. 같은 대상일, 두 번째 재상향 -> 추가 발송 없음(1회 캡)', kindNoMore === null, `kind=${kindNoMore}`);
+
+  // 회귀: 역대 최고보다 "더 높이" 올라가는 경우는 기존 escalate로 그대로 처리(겹치지 않음)
+  const res5 = loadFixtureRes(icing, '2025-01-06');
+  res5.level = 3; res5.level_name = '위험';
+  const kindHigherThanEver = decideAlertKind({
+    res: res5, seasonLog: seasonAfterCleanup, targetIso, kstHour: 3, maxAlerted: 2, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4e-5. 회귀: 역대 최고(2)보다 높은 위험(3)은 기존 escalate로 처리(re_escalate 아님)', kindHigherThanEver === 'escalate', `kind=${kindHigherThanEver}`);
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);

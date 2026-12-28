@@ -1305,7 +1305,7 @@ function build1Message(res, icing) {
       ? `${hourOnlyKo(res.precip_start_time) || '새벽'}경 ${precipPhrase(res.precip_kinds)}가 시작되면 바로 노면 결빙 예상`
       : `${hourOnlyKo(res.freeze_start_time) || '새벽'}경부터 노면 결빙(블랙아이스), 일출(${res.sunrise}) 후 해소 예상`;
     return composeWithLimit([
-      { text: `[김해공항 노면결빙 예보] ${header} 새벽 「위험」` },
+      { text: `[김해공항 노면결빙 예보] ${header} 새벽 대상 「위험」` },
       { text: `■예상: ${expect}`, trimmable: true },
       { text: `■조치: ${icing.icingActionText(res)}` },
       { text: '※이후 단계가 바뀌면 재판정 통보' },
@@ -1314,7 +1314,7 @@ function build1Message(res, icing) {
   // level === 2 (주의) — 저녁 결빙은 00~08시 판정보다 이르므로 제목·예상을 따로 쓴다
   if (res.types.includes('저녁결빙')) {
     return composeWithLimit([
-      { text: `[김해공항 노면결빙 예보] ${header} 오늘 저녁 「주의」` },
+      { text: `[김해공항 노면결빙 예보] ${header} 오늘 저녁 대상 「주의」` },
       { text: `■예상: ${hourOnlyKo(res.evening_freeze_start_time) || '저녁'}경부터 노면 결빙 가능`, trimmable: true },
       { text: `■조치: ${icing.icingActionText(res)}` },
       { text: '※이후 단계가 바뀌면 재판정 통보' },
@@ -1322,7 +1322,7 @@ function build1Message(res, icing) {
   }
   // 그 외(증발냉각/서리/재결빙/물고임/노면영하/조기회복/강풍) — 사유와 관계없이 공통 예상 문구
   return composeWithLimit([
-    { text: `[김해공항 노면결빙 예보] ${header} 새벽 「주의」` },
+    { text: `[김해공항 노면결빙 예보] ${header} 새벽 대상 「주의」` },
     { text: `■예상: 05~07시 취약구간 얇은 결빙 가능(일출 ${res.sunrise}, 06시 보행 전 확인 필요)`, trimmable: true },
     { text: `■조치: ${icing.icingActionText(res)}` },
     { text: '※이후 단계가 바뀌면 재판정 통보' },
@@ -1719,6 +1719,23 @@ function maxAlertedLevel(log, targetIso) {
     if (e.target === targetIso && e.sent && !e.is_manual && e.level > max) max = e.level;
   });
   return max;
+}
+
+/* [알림 줄이기 보완, 2026-12-28] "가장 최근에 실제로 보낸 알림의 단계" — maxAlertedLevel(그날
+   역대 최고 단계, 한 번 오르면 내려가지 않음)과 달리 하향·해제(cleanup) 뒤에는 다시 2 미만으로
+   내려간다. decideAlertKind가 "해제 뒤 재상향(re_escalate)"을 판단할 때만 쓴다 — 오전 9시 이후
+   억제(pastMorningWindowToday)·아침 지속/해소/재결빙 판단은 기존대로 maxAlertedLevel을 그대로
+   쓴다(그 규칙들은 바꾸지 않기로 함). initial·escalate·cleanup·re_escalate로 보낸 가장 최근 항목의
+   level이 "현재 상태"다(그 사이의 morning_resolved 등은 별도 흐름이라 상태 전이에 포함하지 않음). */
+function currentAlertedLevel(log, targetIso) {
+  let level = 0;
+  log.forEach(e => {
+    if (e.target === targetIso && e.sent && !e.is_manual
+      && (e.alert_kind === 'initial' || e.alert_kind === 'escalate' || e.alert_kind === 'cleanup' || e.alert_kind === 're_escalate')) {
+      level = e.level;
+    }
+  });
+  return level;
 }
 
 /* 가장 최근에 실제로 보낸 알림 — 재판정 문구의 "이전 상태" 비교 기준(수동 테스트 제외) */
@@ -2343,7 +2360,7 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     freeze_start_time: res.freeze_start_time, freeze_start_ms: res.freeze_start_ms,
     precip_start_time: res.precip_start_time, precip_start_ms: res.precip_start_ms,
     freeze_avg_wind: res.freeze_avg_wind,
-    alert_kind: alertKind, // 'initial' | 'escalate' | 'cleanup' | 'suppressed_after_morning' | null(발송 없음)
+    alert_kind: alertKind, // 'initial' | 'escalate' | 'cleanup' | 're_escalate' | 'suppressed_after_morning' | null(발송 없음)
     sent, // 친구·나에게 어느 한쪽이라도 성공하면 true(둘 다 독립 시도 — 아래 me_sent/friends_sent 참고)
     me_sent: sendDetail ? sendDetail.meSent : null, // true/false/null(발송 시도 자체가 없었음)
     friends_sent: sendDetail ? sendDetail.friendsSent : null, // {total, successCount, failCount} | null
@@ -3657,11 +3674,20 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     const persistSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_persist');
     const resolvedSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved');
     if (stillIcy && !persistSent) {
-      if (!resolvedSent) return 'morning_persist'; // 정상 순서: 지속이 먼저
+      // [알림 줄이기, 2026-12-28] '지속'(정상 순서: 지속이 먼저)은 더 이상 카톡으로 보내지
+      // 않는다 — main()이 이 kind를 messages=null로 처리해 판정 기록에만 남긴다(근거는
+      // 결빙예측 페이지에서 확인). persistSent는 실제로는 더 이상 sent:true로 쌓이지 않으므로
+      // 이 분기는 사실상 매번 그대로 반복해서 돌아오지만, 그게 의도된 동작이다.
+      if (!resolvedSent) return 'morning_persist';
+      // '해소 → 지속'은 보통 METAR 건조화 등으로 습구온도만 잠깐 오르내려 생기는 번복이므로
+      // 막되, 북부산 실측 지면온도가 실제로 ≤0℃로 내려간 경우(groundReal 기준)만 진짜
+      // 재결빙으로 보고 1회('morning_reicing'으로 별도 추적) 허용한다.
+      const reicingSent = alertKindSentForTarget(seasonLog, targetIso, 'morning_reicing');
+      if (reicingSent) return null;
       const groundReal = recentGroundTs
         && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
         && typeof recentGroundTs.value === 'number';
-      if (groundReal && recentGroundTs.value <= 0) return 'morning_persist'; // 실제 재결빙만 허용
+      if (groundReal && recentGroundTs.value <= 0) return 'morning_reicing'; // 실제 재결빙만 허용, 발송
       return null;
     }
     if (!stillIcy && !resolvedSent) return 'morning_resolved';
@@ -3683,12 +3709,24 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
   if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
+  // [알림 줄이기 보완, 2026-12-28] 하향·해제(cleanup) 발송 뒤 다시 '주의' 이상이 되면 1회
+  // 재알림한다. maxAlertedLevel(역대 최고 단계)만 보면 한 번 2 이상으로 오른 날은 계속 2
+  // 이상으로 남아, 21시에 해제를 보낸 뒤 새벽에 다시 주의가 되어도 escalate(res.level>maxAlerted)
+  // 조건을 못 만족해(맥스와 같은 단계라) 아무 알림도 나가지 않는 버그가 있었다.
+  // currentAlertedLevel(가장 최근에 실제로 보낸 단계)이 2 미만으로 내려간 적이 있어야만
+  // 조건이 성립하므로, 역대 최고보다 더 높이 올라가는 경우(위 escalate)와는 겹치지 않는다.
+  if (res.level >= 2 && maxAlerted >= 2 && currentAlertedLevel(seasonLog, targetIso) < 2
+    && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) {
+    return 're_escalate';
+  }
   // [24시간 전환 점검] 'cleanup'은 'initial'/'escalate'와 달리 재발송을 스스로 막는 상태 변화가
   // 없다(res.level<=maxAlerted 조건은 발송 후에도 그대로 참으로 남는다) — 매시간 1회 실행일 때는
   // kstHour===21에 해당하는 실행이 하루 1번뿐이라 우연히 안전했지만, MONITOR_24H_ENABLED(30분
   // 간격)에서는 21:00·21:30 두 번 다 이 조건을 만족해 같은 날 cleanup이 중복 발송될 수 있었다
   // — 다른 종류(daytime_snow 등)와 같은 alertKindSentForTarget 가드를 추가해 막는다.
-  if (kstHour === 21 && maxAlerted >= 2 && res.level <= maxAlerted
+  // [알림 줄이기, 2026-12-28] 단계가 그대로(res.level === maxAlerted)면 보낼 내용이 없으므로
+  // 더는 cleanup을 보내지 않는다 — 하향(res.level < maxAlerted)·완전 해제일 때만 발송.
+  if (kstHour === 21 && maxAlerted >= 2 && res.level < maxAlerted
     && !alertKindSentForTarget(seasonLog, targetIso, 'cleanup')) return 'cleanup';
   return null;
 }
@@ -3727,12 +3765,17 @@ function sixHourSnowOrFreezingRainUpgrade(forecastHourly, nowMs, icing) {
 /* [아침 결빙 지속] 05~11시 감시에서, 지난밤 이미 주의 이상으로 발송했는데 현재도 여전히
    주의 이상인 경우 — 반복 발송 금지 원칙과 같은 틀로, main() 쪽에서 상태(maxAlerted)를
    보고 호출 여부를 결정한다(이 함수 자체는 문구만 만든다). */
-function buildMorningPersistMessage(res, nowHHMM, icing) {
+/* opts.reicing: '해소' 발송 뒤 지면 실측이 다시 0℃ 이하가 된 "진짜 재결빙"(kind=morning_reicing)
+   전용 문구 — 평소 '지속'(kind=morning_persist, 2026-12-28부터 카톡 미발송·기록만)과 구분. */
+function buildMorningPersistMessage(res, nowHHMM, icing, opts) {
+  const reicing = !!(opts && opts.reicing);
   const header = fmtHeaderDate(res.target);
   return composeWithLimit([
-    { text: `[김해공항 노면결빙 예보] ${header} 결빙 지속 「${res.level_name}」` },
+    { text: `[김해공항 노면결빙 예보] ${header} ${reicing ? '재결빙' : '결빙 지속'} 「${res.level_name}」` },
     { text: `■현황: ${res.action}`, trimmable: true },
-    { text: `·지금(${nowHHMM}) 기준 새벽 결빙 조건이 아직 풀리지 않았습니다` },
+    { text: reicing
+      ? `·지금(${nowHHMM}) 기준 결빙 해소 후 노면이 다시 얼었습니다`
+      : `·지금(${nowHHMM}) 기준 새벽 결빙 조건이 아직 풀리지 않았습니다` },
     res.level >= 2 ? { text: `■조치: ${icing.icingActionText(res)}` } : null,
   ].filter(Boolean));
 }
@@ -4109,28 +4152,32 @@ async function main() {
     monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, todayIso: nowDisplay.slice(0, 10),
   });
 
+  // [알림 줄이기, 2026-12-28] 판정 근거(build2Message)는 더 이상 카톡으로 보내지 않는다(자동·
+  // 수동 모두) — 근거는 결빙예측 페이지(그래프)에서 직접 확인. build1Message 1통만 발송.
   let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
   if (isManual) {
     messages = res.level >= 2
-      ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]]
+      ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]]
       : [[buildCalmMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'initial') {
     // AI_RULE_ENABLED가 꺼진 지금은 res.ai.applied가 항상 false라 이 분기는 절대 타지 않는다
-    // (기존 build1Message+build2Message 2통 그대로) — 스위치가 켜진 뒤에야, 기존 판정이 아니라
-    // AI 보정만으로 '주의'가 된 경우 1통(buildAiCorrectedMessage)으로 대체된다.
+    // — 스위치가 켜진 뒤에야, 기존 판정이 아니라 AI 보정만으로 '주의'가 된 경우 1통
+    // (buildAiCorrectedMessage)으로 대체된다.
     const aiOnlyUpgrade = !!(res.ai && res.ai.applied);
     messages = aiOnlyUpgrade
       ? [[buildAiCorrectedMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]]
-      : [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)], [build2Message(res), '시간별 그래프 보기', linkWithSentTime(GRAPH_LINK, nowHHMM)]];
-  } else if (kind === 'escalate' || kind === 'cleanup') {
+      : [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+  } else if (kind === 'escalate' || kind === 'cleanup' || kind === 're_escalate') {
     messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'daytime_snow') {
     messages = [[buildDaytimeSnowMessage(snowHit, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
-  } else if (kind === 'morning_persist') {
-    messages = [[buildMorningPersistMessage(res, nowHHMM, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+  } else if (kind === 'morning_reicing') {
+    messages = [[buildMorningPersistMessage(res, nowHHMM, icing, { reicing: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'morning_resolved') {
     messages = [[buildResolvedMessage(res, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
+  // kind === 'morning_persist'(아침 결빙 지속)는 더 이상 카톡을 보내지 않는다 — messages를
+  // null로 두어 아래 !messages 분기가 판정 기록에만 남기도록 한다(요청 사항).
 
   // 참고자료 수집은 운영 판정·발송과 분리된 참고용 계산이라 우선순위가 낮다(판정→친구 발송→
   // 나에게 발송→판정 기록→이상 알림 순으로 지키고, 예산이 모자라면 이것부터 자른다) —
@@ -4158,6 +4205,8 @@ async function main() {
   if (!messages) {
     if (kind === 'suppressed_after_morning') {
       console.log(`발송: 아침 창(00~08시) 지난 뒤 새 경보 억제(단계 ${res.level_name}) — 기록만 남기고 보내지 않음`);
+    } else if (kind === 'morning_persist') {
+      console.log(`발송: 아침 결빙 지속(단계 ${res.level_name}) — 2026-12-28부터 카톡 미발송, 기록만 남김(근거는 결빙예측 페이지에서 확인)`);
     } else {
       console.log(`발송: 조건 미충족(단계 ${res.level_name}, 이미 알린 최고 단계 ${maxAlerted}) — 보내지 않음`);
     }
@@ -4289,7 +4338,7 @@ module.exports = {
   buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
   WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
   WEATHER_WARNING_CLEAR_CONFIRM_MISSES, WEATHER_WARNING_CLEAR_CONFIRM_MS, fmtTmFc,
-  loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, lastAlertEntry, detectExecutionGap,
+  loadSeasonLog, alreadyRanThisHour, maxAlertedLevel, currentAlertedLevel, lastAlertEntry, detectExecutionGap,
   windowKeyOf, findLatestSuccessInWindow, latestPublishedForecastBaseTime, hasNewerForecastPublished,
   shouldSkipDuplicateJudge, appendFetchFailureLog,
   sendAnomalyAlertCli, chunkArray, fetchFriendUuids, sendKakaoFriendMessage,

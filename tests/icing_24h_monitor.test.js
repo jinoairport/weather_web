@@ -197,6 +197,8 @@ function check(name, cond, detail) {
 }
 
 // ---- 4) 같은 상태 반복(same-state-repeat): 이미 morning_persist를 보낸 날 — 다시 보내면 안 됨
+//      (2026-12-28부터 morning_persist는 main()에서 실제로 카톡을 보내지 않지만, 이 가드
+//       자체는 과거 로그 호환을 위해 그대로 둔다 — 영향 없음)
 {
   const res = loadFixtureRes(icing, '2026-02-11');
   const targetIso = icing.icingTargetIso(res.target);
@@ -310,7 +312,25 @@ function check(name, cond, detail) {
     res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
-  check('5f. 해소 후 지면 실측 -0.5℃ -> 진짜 재결빙으로 보고 지속 1회 허용', kind === 'morning_persist', `kind=${kind}`);
+  check('5f. 해소 후 지면 실측 -0.5℃ -> 진짜 재결빙(morning_reicing)으로 1회 허용', kind === 'morning_reicing', `kind=${kind}`);
+}
+
+// ---- 5f-2) [알림 줄이기, 2026-12-28] morning_reicing은 kind 이름이 바뀌었어도 하루 1회만
+//            허용되어야 한다 — 이미 한 번 발송된 뒤 같은 조건이 반복되면 재발송하지 않음.
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  const seasonLog = [
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_resolved' },
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_reicing' },
+  ];
+  const recentGroundTs = { source: 'real', value: -0.3, ageHours: 0.2 }; // 여전히 영하
+  const kind = decideAlertKind({
+    res, seasonLog, targetIso, kstHour: 9, maxAlerted: 2, recentGroundTs,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing,
+  });
+  check('5f-2. morning_reicing 이미 발송됨 -> 같은 조건 반복돼도 재발송 안 함(kind=null)', kind === null, `kind=${kind}`);
 }
 
 // ---- 5g) '해소 → 지속'이 METAR만으로 다시 영하가 된 경우(지면은 실측이 없거나 영상)는
