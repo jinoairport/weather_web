@@ -2340,7 +2340,7 @@ function collectSurfaceTempMatches(icing, nowMs, overrides) {
 }
 
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit, isSupplementary) {
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit, isSupplementary, resolveBasis) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
@@ -2441,6 +2441,13 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
     // 사후 분석용 참고 기록. road15212Shadow()가 매 실행 직전에 캐시·일별 요약 파일을
     // 갱신해 두므로, 여기서는 그 결과만 읽는다(appendIcingLog 자체는 네트워크 호출 안 함).
     ...road15212LogFields(icing, res.target),
+    // [해소 근거 기록, 2026-12-30] alertKind==='morning_resolved'일 때만 채워진다 — 'ground'면
+    // 기존 지면(또는 실측 없을 때 예보 판정) 기준, 'road_air'면 지면은 아직 영하였지만 공항
+    // 기온·덕천 노면온도로 대신 해소 판단한 경우. 그 외 알림은 전부 null.
+    resolve_basis: resolveBasis ? resolveBasis.basis : null,
+    resolve_basis_ground: resolveBasis ? resolveBasis.ground : null,
+    resolve_basis_road_tr1: resolveBasis ? resolveBasis.road_tr1 : null,
+    resolve_basis_airport_t: resolveBasis ? resolveBasis.airport_t : null,
   });
   fs.writeFileSync(file, JSON.stringify(log, null, 1), 'utf8');
 }
@@ -3746,6 +3753,47 @@ function morning8GateOk(kstHour, recentGroundTs, recentMetar, icing) {
   return obsIcy === true;
 }
 
+/* [해소 조건 보강, 2026-12-30] 08:00~11:59 결빙 해소 판단에 쓸 덕천종점(15212) 최근 노면온도 —
+   road15212Shadow()가 이전 실행들에서 이미 채워 둔 캐시만 읽는다(발송을 늦추지 않기 위해
+   여기서 새로 네트워크 조회를 하지 않음 — 그 수집 자체가 발송이 끝난 뒤로 미뤄져 있음).
+   가장 최근 캐시 항목의 수집 시각(키)이 지금으로부터 60분 이내이고, 같은 값이 길게 반복되는
+   "멈춘 값"(detectRoad15212StaleStreak)이 아닐 때만 유효(fresh:true)로 본다. */
+const ROAD15212_RESOLVE_FRESH_MS = 60 * 60000;
+function buildRecentRoad15212(nowMs) {
+  const cache = loadRoad15212Cache();
+  const keys = Object.keys(cache).map(Number).sort((a, b) => b - a);
+  if (!keys.length) return { tr1: null, fresh: false, ageMs: null };
+  const k = keys[0];
+  const ageMs = nowMs - k;
+  if (ageMs < 0 || ageMs > ROAD15212_RESOLVE_FRESH_MS) return { tr1: null, fresh: false, ageMs };
+  const entry = cache[String(k)];
+  const tr1 = road15212ValueOrNull(entry.tr1_raw);
+  if (tr1 === null) return { tr1: null, fresh: false, ageMs };
+  const streak = detectRoad15212StaleStreak(cache, k, tr1);
+  if (streak.stale) return { tr1: null, fresh: false, ageMs, stale: true };
+  return { tr1, fresh: true, ageMs };
+}
+
+/* [해소 조건 보강, 2026-12-30] 08:00~11:59에, 북부산 지면이 아직 0℃ 이하라도 공항 METAR
+   기온과 덕천종점(15212) 노면온도가 둘 다 충분히 따뜻하면 '결빙 해소'로 본다 — 지면 센서
+   한 지점의 국소적 결빙 지속보다, 공항 기온·노면온도가 보여 주는 실제 노면 상태를 우선한다.
+   그날 강설 알림(daytime_snow)을 이미 보냈으면(쌓인 눈이 남아 있을 수 있어) 이 추가 조건은
+   쓰지 않고 기존 지면 기준만 적용한다. */
+const ROAD_AIR_RESOLVE_METAR_T_MIN = 3;
+const ROAD_AIR_RESOLVE_ROAD_TR1_MIN = 5;
+function roadAirResolveOk(kstHour, res, recentMetar, recentRoad15212, seasonLog, targetIso) {
+  if (kstHour < MORNING_CONDITION_H || kstHour >= 12) return false;
+  if (res.level >= 2) return false;
+  if (alertKindSentForTarget(seasonLog, targetIso, 'daytime_snow')) return false;
+  const metarReal = recentMetar
+    && (recentMetar.source === 'real' || recentMetar.source === 'real_delayed')
+    && recentMetar.value && typeof recentMetar.value.T === 'number';
+  if (!metarReal || recentMetar.value.T < ROAD_AIR_RESOLVE_METAR_T_MIN) return false;
+  if (!recentRoad15212 || !recentRoad15212.fresh || typeof recentRoad15212.tr1 !== 'number') return false;
+  if (recentRoad15212.tr1 < ROAD_AIR_RESOLVE_ROAD_TR1_MIN) return false;
+  return true;
+}
+
 /* 기상청 재조회 실패 상세(시도별 kind) 분류 — main()과 테스트가 함께 쓰는 순수 함수로 분리.
    [2026-12-23 수정] js/icing.js가 icingRunJudge 결과에 실패 원인을 res.error_kind(언더스코어)로
    담는데, 여기서 r.errorKind(언더스코어 없음)를 찾는 이름 불일치가 있어 timeout/network/http/code
@@ -3766,7 +3814,7 @@ function weatherErrorCode(r) {
 
 /* alert_kind 판단을 main()과 테스트가 함께 쓰는 순수 함수로 분리(monitor24hEnabled를
    인자로 받아, 실제 운영 플래그(MONITOR_24H_ENABLED)를 건드리지 않고도 테스트할 수 있게 함). */
-function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, monitor24hEnabled, snowHit, icing, todayIso }) {
+function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, recentRoad15212, monitor24hEnabled, snowHit, icing, todayIso }) {
   const inMorningWindow = monitor24hEnabled && kstHour >= 5 && kstHour < 11;
   // [알림 줄이기 보완 2차, 2026-12-28] currentLevel(가장 최근에 실제로 보낸 단계)이 역대 최고
   // (maxAlerted)보다 낮아진 적이 있어야 "하향·해제 뒤 재상향" 상태다 — 아침 창 상향(아래)·
@@ -3793,7 +3841,12 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   }
   if (inMorningWindow && maxAlerted >= 2) {
     const obsIcy = morningStillIcyFromObs(recentGroundTs, recentMetar, icing);
-    const stillIcy = obsIcy !== null ? obsIcy : res.level >= 2;
+    const groundStillIcy = obsIcy !== null ? obsIcy : res.level >= 2;
+    // [해소 조건 보강, 2026-12-30] 지면 센서는 아직 영하라도, 공항 기온·덕천 노면온도가 둘 다
+    // 충분히 따뜻하면(roadAirResolveOk) 해소로 본다 — 조건을 만족하면 groundStillIcy가 true여도
+    // stillIcy는 false로 내려가 아래 '해소' 분기로 흘러간다.
+    const roadAirOverride = roadAirResolveOk(kstHour, res, recentMetar, recentRoad15212, seasonLog, targetIso);
+    const stillIcy = groundStillIcy && !roadAirOverride;
     // [2026-12-21 3차 수정] '지속 → 해소'는 정상 순서이므로 둘 다 보낸다(각자 하루 한 번).
     // '해소 → 지속'은 보통 METAR 건조화 등으로 습구온도만 잠깐 오르내려 생기는 번복이므로
     // 막되, 북부산 실측 지면온도가 실제로 ≤0℃로 내려간 경우(groundReal 기준)만 진짜 재결빙으로
@@ -3833,9 +3886,25 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
         && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
         && typeof recentGroundTs.value === 'number';
       if (groundReal && recentGroundTs.value <= 0) {
-        // [알림 발송 시간 규칙, 2026-12-29] 재결빙도 야간 보류(22:00~07:59) 대상 — 보류 중엔
-        // 'held_night'로 기록만 하고 08시 이후 다시 계산될 때(reicingSent 여전히 false) 보낸다.
-        return isNightHoldHour(kstHour) ? 'held_night' : 'morning_reicing';
+        // [거짓 재결빙 방지, 2026-12-30] 북부산 지면 실측 하나만으로 재결빙을 단정하지 않고,
+        // 덕천 노면온도(유효하면 그 값) 또는 공항 METAR 기온(노면값이 없으면)으로 한 번 더
+        // 확인한다 — 둘 다 없으면(실측 전부 없음) 보내지 않는다.
+        const roadValid = recentRoad15212 && recentRoad15212.fresh && typeof recentRoad15212.tr1 === 'number';
+        let reicingConfirmed;
+        if (roadValid) {
+          reicingConfirmed = recentRoad15212.tr1 <= 0;
+        } else {
+          const metarReal = recentMetar
+            && (recentMetar.source === 'real' || recentMetar.source === 'real_delayed')
+            && recentMetar.value && typeof recentMetar.value.T === 'number';
+          reicingConfirmed = metarReal && recentMetar.value.T <= 0;
+        }
+        if (reicingConfirmed) {
+          // [알림 발송 시간 규칙, 2026-12-29] 재결빙도 야간 보류(22:00~07:59) 대상 — 보류
+          // 중엔 'held_night'로 기록만 하고 08시 이후 다시 계산될 때(reicingSent 여전히
+          // false) 보낸다.
+          return isNightHoldHour(kstHour) ? 'held_night' : 'morning_reicing';
+        }
       }
       return null;
     }
@@ -3855,26 +3924,28 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
     return null;
   }
   // [늦은 해소 알림, 2026-12-28] 아침 창(05~11시)이 끝날 때까지 지면이 녹지 못하면(흔한 패턴)
-  // inMorningWindow가 11시에 닫혀 버려 그날 '결빙 해소' 알림 자체가 영구히 빠졌다. 11~14시대에
+  // inMorningWindow가 11시에 닫혀 버려 그날 '결빙 해소' 알림 자체가 영구히 빠졌다. 11시대에
   // 한 번 더 확인해, 그날 아침 경보를 보냈는데(maxAlerted>=2) 아직 해소를 못 보냈고 지면 실측이
   // 있으면서(source 'real'/'real_delayed' — 멈춘 값(stale)·실측 없음(none)은 제외) 0℃를
   // 초과했으면 1회 보낸다. morning_resolved 알림 종류·1일 1회 캡을 그대로 재사용한다(main()이
   // kstHour로 "늦은 해소"인지 구분해 문구만 다르게 쓴다).
-  // [긴급 수정, 2026-12-28] targetIso===todayIso 조건 추가 — computeTarget은 정오에 대상일을
-  // 내일로 넘긴다. 이 조건이 없으면 정오 이후 11~14시 조건(kstHour 자체는 그대로 11~14)이
-  // "내일" 판정(res·maxAlerted·seasonLog 전부 내일 기준)에 적용돼, 내일 initial을 이미 보낸
-  // 상태에서 (오늘이 아니라 내일 대상으로) 지면이 영상이면 내일 치 '결빙 해소'가 잘못
-  // 나가는 사고가 있었다(아직 내일 아침이 오지도 않았는데 해소를 알리는 셈). 오늘 날짜가
-  // 아닌 대상일에는 이 분기 자체를 적용하지 않는다.
+  // [12:00 이후 해소 중단, 2026-12-30] computeTarget이 정오(kstHour>=12)에 대상일을 내일로
+  // 넘기므로 targetIso===todayIso 조건은 사실상 kstHour===11에서만 참이다(12시부터는 target이
+  // 이미 내일이라 이 조건 자체가 거짓) — 과거엔 kstHour<=14까지 범위를 열어 뒀었지만(죽은
+  // 조건이었음, decideTodayLateResolve라는 별도 경로가 정오 이후 "오늘" 대상을 명시로 다시
+  // 계산해 그 범위를 실제로 커버했다) 그 별도 경로를 제거하면서 범위를 11시대 하나로 명확히
+  // 좁힌다 — 11시대 이후(정오~14시)에는 오늘 대상 해소를 더 이상 보내지 않는다.
   // [해제 뒤 해소 중복 수정, 2026-12-28] currentLevel>=2 조건 추가 — 이미 cleanup으로 완전
   // 해제를 알린 뒤라면(currentLevel<2) 11~14시 늦은 해소도 중복이므로 보내지 않는다(05~11시
   // 블록과 동일한 취지).
-  const lateResolveWindow = monitor24hEnabled && targetIso === todayIso && kstHour >= 11 && kstHour <= 14;
+  const lateResolveWindow = monitor24hEnabled && targetIso === todayIso && kstHour === 11;
   if (lateResolveWindow && maxAlerted >= 2 && currentLevel >= 2 && !alertKindSentForTarget(seasonLog, targetIso, 'morning_resolved')) {
     const groundReal = recentGroundTs
       && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
       && typeof recentGroundTs.value === 'number';
     if (groundReal && recentGroundTs.value > 0) return 'morning_resolved';
+    // [해소 조건 보강, 2026-12-30] 11시대도 08~11:59 구간에 포함되므로 같은 추가 조건 적용.
+    if (roadAirResolveOk(kstHour, res, recentMetar, recentRoad15212, seasonLog, targetIso)) return 'morning_resolved';
   }
   // [아침 창 지난 뒤 새 경보 억제, 2026-12-22] 아침 기준 유형(①~⑦, 00~08시 조건)은 대상일이
   // 바뀌기 전(정오 이전, computeTarget 기준 "오늘")이라도 09시 이후면 그 아침은 이미 지나간
@@ -3934,29 +4005,11 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   return null;
 }
 
-/* [늦은 해소 알림 보완, 2026-12-28] 정오를 넘겨 computeTarget이 대상일을 "내일"로 넘긴 뒤에는
-   decideAlertKind의 모든 판단(res·maxAlerted·targetIso 기준)이 내일 기준이라 "오늘" 아침 경보의
-   해소를 다룰 수 없다(그래서 decideAlertKind 안의 lateResolveWindow는 targetIso===todayIso일
-   때만 작동하도록 제한해 뒀다 — 긴급 수정). 여기서는 todayIso 자체를 대상으로 완전히 독립된
-   판단을 한다 — res(내일 판정)나 kind(내일 기준)는 전혀 건드리지 않고, "오늘 치" 가짜 res만
-   만들어 돌려준다(level_name은 '정상'으로 고정 — 내일 판정의 단계를 끌어다 쓰면 안 됨, 이
-   함수의 반환값 자체가 "오늘은 해소됐다"는 뜻이라 항상 정상이다). targetIso===todayIso인
-   경우는 decideAlertKind가 이미 처리하므로 여기서는 보지 않는다(중복 발송·중복 기록 방지).
-   반환: null(보낼 것 없음) | { target, level:0, level_name:'정상', types:[], downgrade_types:[] } */
-function decideTodayLateResolve({ isManual, monitor24hEnabled, targetIso, todayIso, kstHour, seasonLog, recentGroundTs }) {
-  if (isManual || !monitor24hEnabled || targetIso === todayIso || kstHour < 11 || kstHour > 14) return null;
-  if (maxAlertedLevel(seasonLog, todayIso) < 2) return null;
-  if (alertKindSentForTarget(seasonLog, todayIso, 'morning_resolved')) return null;
-  // [해제 뒤 해소 중복 수정, 2026-12-28] 오늘 치 마지막으로 실제 보낸 상태가 이미 '주의
-  // 미만'(cleanup으로 완전 해제를 알렸음)이면 늦은 해소도 중복이라 보내지 않는다 —
-  // decideAlertKind의 05~11시·11~14시 블록과 동일한 취지.
-  if (currentAlertedLevel(seasonLog, todayIso) < 2) return null;
-  const groundReal = recentGroundTs
-    && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
-    && typeof recentGroundTs.value === 'number';
-  if (!(groundReal && recentGroundTs.value > 0)) return null;
-  return { target: todayIso, level: 0, level_name: '정상', types: [], downgrade_types: [] };
-}
+/* [12:00 이후 해소 중단, 2026-12-30] 과거엔 정오를 넘겨 computeTarget이 대상일을 "내일"로
+   넘긴 뒤(11~14시) "오늘" 아침 경보의 해소를 결빙 판정(내일 기준)과 별개로 다루기 위해
+   decideTodayLateResolve라는 독립 경로를 뒀었다. 이제 오늘 대상 해소는 11시대까지만
+   보내기로 정리하면서(decideAlertKind의 lateResolveWindow가 kstHour===11로 그 전부를
+   커버한다) 이 경로 자체를 제거했다 — 12:00 이후에는 더 이상 오늘 대상 해소를 보내지 않는다. */
 
 /* 지금부터 6시간 안에 눈 계열(PTY 2=비/눈, 3=눈, 6=빗방울눈날림, 7=눈날림) 또는 1℃ 이하에서
    내리는 비(PTY 1, T<=1)가 예보에 있으면 '주의' 이상으로 올릴 근거를 돌려준다.
@@ -4013,9 +4066,15 @@ function buildResolvedMessage(res, nowHHMM, opts) {
   // [늦은 해소 알림, 2026-12-28] 11~14시대에 뒤늦게 보내는 해소는 "오늘 아침 결빙 해소"로
   // 명시해, 다음 날 새벽에 대한 경보로 오인되지 않게 한다(opts.late — main()이 kstHour로 판단).
   const title = (opts && opts.late) ? `${header} 오늘 아침 결빙 해소` : `${header} 결빙 해소`;
+  // [해소 문구 수정, 2026-12-30] 예보 판정(res.level)은 아직 주의·위험인데 실측(지면·공항
+  // 기온·노면온도)이 보여 주는 근거로 해소를 보내는 경우, "「주의」/「위험」 상태입니다"라고
+  // 쓰면 방금 전 경보와 모순돼 보인다 — 그 경우만 문구를 바꾼다(정상·관심이면 기존 그대로).
+  const statusLine = res.level >= 2
+    ? `·지금(${nowHHMM}) 기준 실측 기준 노면이 회복된 것으로 보입니다`
+    : `·지금(${nowHHMM}) 기준 노면이 회복돼 「${res.level_name}」 상태입니다`;
   return composeWithLimit([
     { text: `[김해공항 노면결빙 예보] ${title}` },
-    { text: `·지금(${nowHHMM}) 기준 노면이 회복돼 「${res.level_name}」 상태입니다`, trimmable: true },
+    { text: statusLine, trimmable: true },
     { text: '→ 이후 특이사항 없으면 추가 알림 없이 종료합니다' },
   ]);
 }
@@ -4202,6 +4261,7 @@ async function main() {
   const prevEveningGroundTs = findPrevEveningGroundTs(targetIso, icing);
   const recentGroundTs = buildRecentGroundTs(nowMs, icing);
   const recentMetar = buildRecentMetar(nowMs, icing);
+  const recentRoad15212 = buildRecentRoad15212(nowMs);
   const metarPastHours = buildMetarPastHours(nowMs, icing);
 
   // [2026-12-23 추가] 북부산 지면온도가 같은 값으로 멈춰(GROUND_STALE_STREAK_HOURS 이상 연속)
@@ -4379,20 +4439,26 @@ async function main() {
   // "결빙 지속", 영상이면 "결빙 해소" — 실측이 전혀 없을 때만 예보 판정(res.level)으로 대체.
   // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
-    res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
+    res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar, recentRoad15212,
     monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, todayIso: todayDisplayIso,
   });
 
-  // [늦은 해소 알림 보완, 2026-12-28] 정오를 넘겨 targetIso가 "내일"이 된 뒤에도 "오늘" 아침
-  // 경보의 해소를 놓치지 않게, res·kind(내일 기준)와 완전히 독립된 두 번째 판단을 추가한다
-  // — 같은 실행에서 내일 첫 경보(kind)가 있어도 둘 다 정상 발송된다(decideTodayLateResolve 참고).
-  const todayResolveRes = decideTodayLateResolve({
-    isManual, monitor24hEnabled: MONITOR_24H_ENABLED, targetIso, todayIso: todayDisplayIso,
-    kstHour, seasonLog, recentGroundTs,
-  });
-  const todayResolveMsg = todayResolveRes
-    ? [buildResolvedMessage(todayResolveRes, nowHHMM, { late: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]
-    : null;
+  // [해소 근거 기록, 2026-12-30] kind==='morning_resolved'일 때만 의미 있다 — decideAlertKind와
+  // 같은 입력으로 roadAirResolveOk를 다시 계산해(부작용 없는 순수 함수라 두 번 불러도 결과는
+  // 같다) 이번 해소가 지면 기준인지, 지면은 영하인데 공항·노면 실측으로 대신 판단했는지 가린다.
+  let resolveBasis = null;
+  if (kind === 'morning_resolved') {
+    const groundReal = recentGroundTs
+      && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
+      && typeof recentGroundTs.value === 'number';
+    const roadAirOverride = roadAirResolveOk(kstHour, res, recentMetar, recentRoad15212, seasonLog, targetIso);
+    resolveBasis = {
+      basis: (groundReal && recentGroundTs.value > 0) ? 'ground' : (roadAirOverride ? 'road_air' : 'ground'),
+      ground: groundReal ? recentGroundTs.value : null,
+      road_tr1: (recentRoad15212 && typeof recentRoad15212.tr1 === 'number') ? recentRoad15212.tr1 : null,
+      airport_t: (recentMetar && recentMetar.value && typeof recentMetar.value.T === 'number') ? recentMetar.value.T : null,
+    };
+  }
 
   // [알림 줄이기, 2026-12-28] 판정 근거(build2Message)는 더 이상 카톡으로 보내지 않는다(자동·
   // 수동 모두) — 근거는 결빙예측 페이지(그래프)에서 직접 확인. build1Message 1통만 발송.
@@ -4444,14 +4510,7 @@ async function main() {
     return collectLowPriorityReferenceData(icing, target, res, nowMs);
   };
 
-  // [늦은 해소 알림 — 독립 발송/기록, 2026-12-28 재수정] 내일 판정(tomorrowMessages·kind·res,
-  // target=targetIso)과 오늘 늦은 해소(todayResolveMsg·todayResolveRes, target=todayDisplayIso)는
-  // 완전히 분리된 메시지로 다룬다 — 한쪽의 발송 성공이 다른 쪽을 sent=true로 만들면 안 된다
-  // (alertKindSentForTarget이 target+alert_kind+sent로 재시도 여부를 가리므로, 공유하면 한쪽이
-  // 성공한 걸 핑계로 다른 쪽을 영영 재시도 안 하거나 반대로 영원히 재시도하는 문제가 생긴다).
-  // tomorrowMessages가 없어도(보낼 내일 알림이 없어도) 내일 판정은 매 실행 항상 기록한다 —
-  // "늦은 해소만 보낸 실행에서 내일 판정 기록은 sent=false로 남을 것".
-  if (!tomorrowMessages && !todayResolveMsg) {
+  if (!tomorrowMessages) {
     if (kind === 'suppressed_after_morning') {
       console.log(`발송: 아침 창(00~08시) 지난 뒤 새 경보 억제(단계 ${res.level_name}) — 기록만 남기고 보내지 않음`);
     } else if (kind === 'morning_persist') {
@@ -4499,9 +4558,6 @@ async function main() {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 토큰 갱신 실패: ${e.message}`, nowDisplay);
     const refF = await maybeCollectReferenceData();
     appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
-    if (todayResolveRes) {
-      appendIcingLog(todayResolveRes, false, 'morning_resolved', false, nowDisplay, null, null, icing, { meSent: false, friendsSent: null }, undefined, undefined, true);
-    }
     fail(`카카오 토큰 갱신 실패: ${e.message}`);
     return;
   }
@@ -4563,11 +4619,6 @@ async function main() {
   if (tomorrowMessages) {
     tomorrowResult = await sendMessageGroup('내일 판정', tomorrowMessages);
   }
-  let todayResolveResult = { meSent: false, meError: null, friendsSent: null };
-  if (todayResolveMsg) {
-    todayResolveResult = await sendMessageGroup('오늘 늦은 해소', [todayResolveMsg]);
-  }
-
   // 참고 자료 수집(METAR 실측 등)·(95,76) 시험 판정·공항 METAR 그림자 판정은 운영 판정·카톡
   // 발송(나에게·친구 모두)과 완전히 분리된 참고용 계산이라, 외부 서버가 느려도(2026-12-07
   // 사상 AWS 504 사례) 알림이 늦어지지 않도록 모든 발송이 끝난 뒤로 미뤄둔다 — 같은 입력
@@ -4583,28 +4634,13 @@ async function main() {
   const tomorrowSentOverall = tomorrowMessages
     ? (tomorrowResult.meSent || (sendToFriends && tomorrowResult.friendsSent ? tomorrowResult.friendsSent.successCount > 0 : false))
     : false;
-  const todayFriendsAllFailed = !!todayResolveMsg && sendToFriends
-    && todayResolveResult.friendsSent && todayResolveResult.friendsSent.total > 0 && todayResolveResult.friendsSent.successCount === 0;
-  const todaySentOverall = todayResolveMsg
-    ? (todayResolveResult.meSent || (sendToFriends && todayResolveResult.friendsSent ? todayResolveResult.friendsSent.successCount > 0 : false))
-    : false;
-
   // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다 — 내일 판정은 매 실행 항상 기록.
   appendIcingLog(
     res, isManual, isManual ? null : kind, tomorrowSentOverall, nowDisplay, grid9576, shadowMetar, icing,
     { meSent: tomorrowMessages ? tomorrowResult.meSent : null, friendsSent: tomorrowMessages ? tomorrowResult.friendsSent : null },
     { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit,
+    undefined, resolveBasis,
   );
-  // [늦은 해소 알림 보완, 2026-12-28] 오늘 치 늦은 해소는 내일 판정과 별도 기록(target=오늘
-  // 날짜, alert_kind='morning_resolved', is_supplementary=true)으로 남긴다 — 내일의 initial·
-  // 해소 상태(위 호출)에는 전혀 영향을 주지 않고, 중복 실행 판단에도 끼어들지 않는다.
-  if (todayResolveRes) {
-    appendIcingLog(
-      todayResolveRes, false, 'morning_resolved', todaySentOverall, nowDisplay, null, null, icing,
-      { meSent: todayResolveResult.meSent, friendsSent: todayResolveResult.friendsSent },
-      undefined, undefined, true,
-    );
-  }
 
   // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로
   // 처리한다 — 두 그룹 중 하나라도 실패하면 실행 자체를 실패로 보고한다.
@@ -4612,18 +4648,9 @@ async function main() {
     fail(`카카오 메시지 전송 실패("나에게", 내일 판정): ${tomorrowResult.meError ? tomorrowResult.meError.message : 'unknown'}`);
     return;
   }
-  if (todayResolveMsg && !todayResolveResult.meSent) {
-    fail(`카카오 메시지 전송 실패("나에게", 오늘 늦은 해소): ${todayResolveResult.meError ? todayResolveResult.meError.message : 'unknown'}`);
-    return;
-  }
   if (tomorrowFriendsAllFailed) {
     const codes = Array.from(new Set(tomorrowResult.friendsSent.failCodes)).join(', ');
     fail(`친구 발송 전체 실패(내일 판정, ${tomorrowResult.friendsSent.failCount}명, 코드 ${codes})`);
-    return;
-  }
-  if (todayFriendsAllFailed) {
-    const codes = Array.from(new Set(todayResolveResult.friendsSent.failCodes)).join(', ');
-    fail(`친구 발송 전체 실패(오늘 늦은 해소, ${todayResolveResult.friendsSent.failCount}명, 코드 ${codes})`);
     return;
   }
 }
@@ -4670,7 +4697,8 @@ module.exports = {
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
-  buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind, decideTodayLateResolve,
+  buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
+  buildRecentRoad15212, roadAirResolveOk,
   isDayHoldHour, isNightHoldHour, morning8GateOk,
   DAY_HOLD_START_H, DAY_HOLD_END_H, NIGHT_HOLD_START_H, NIGHT_HOLD_END_H, MORNING_CONDITION_H,
   isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, weatherErrorCode, fetchBukbusanGround,

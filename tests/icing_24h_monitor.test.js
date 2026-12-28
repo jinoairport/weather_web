@@ -12,7 +12,8 @@ const mod = require(path.join(ROOT, 'scripts', 'icing-notify.js'));
 const {
   loadIcingModule, loadFixtureRes, decideAlertKind, sixHourSnowOrFreezingRainUpgrade,
   buildMorningPersistMessage, buildResolvedMessage, buildDaytimeSnowMessage,
-  buildAiCorrectedMessage, DAYTIME_SNOW_REALERT_GAP_MS, decideTodayLateResolve,
+  buildAiCorrectedMessage, DAYTIME_SNOW_REALERT_GAP_MS,
+  buildRecentRoad15212, roadAirResolveOk,
 } = mod;
 
 const icing = loadIcingModule('dummy-key-for-test');
@@ -314,11 +315,15 @@ function check(name, cond, detail) {
     { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'morning_resolved' },
   ];
   const recentGroundTs = { source: 'real', value: -0.5, ageHours: 0.5 }; // 지면 실측이 실제로 영하
+  // [거짓 재결빙 방지, 2026-12-30] 지면 실측 하나만으로는 더 이상 재결빙을 확정하지 않는다 —
+  // 덕천 노면온도(유효하면 그 값) 또는 공항 METAR 기온으로 한 번 더 확인해야 하므로, 여기서는
+  // METAR가 영하임을 같이 넘겨 재결빙 확정 조건을 만족시킨다(도로 캐시는 없다는 전제).
+  const recentMetar = { source: 'real', value: { T: -1, RH: 85 } };
   const kind = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs,
+    res, seasonLog, targetIso, kstHour: 8, maxAlerted: 2, recentGroundTs, recentMetar,
     monitor24hEnabled: true, snowHit: { trigger: false }, icing,
   });
-  check('5f. 해소 후 지면 실측 -0.5℃ -> 진짜 재결빙(morning_reicing)으로 1회 허용', kind === 'morning_reicing', `kind=${kind}`);
+  check('5f. 해소 후 지면 실측 -0.5℃+METAR -1℃ 확인 -> 진짜 재결빙(morning_reicing)으로 1회 허용', kind === 'morning_reicing', `kind=${kind}`);
 }
 
 // ---- 5f-2) [알림 줄이기, 2026-12-28] morning_reicing은 kind 이름이 바뀌었어도 하루 1회만
@@ -519,12 +524,13 @@ function check(name, cond, detail) {
     check('9a-2. 늦은 해소 메시지 -> "오늘 아침 결빙 해소" 포함(다음날 새벽과 구분)', msg.includes('오늘 아침 결빙 해소'), msg);
   }
 
-  // 9b. 14시(창 끝)도 여전히 적용
+  // 9b. [12:00 이후 해소 중단, 2026-12-30] 늦은 해소 창이 11시 하나로 좁혀져 14시는 더 이상
+  //     적용 안 됨(과거엔 11~14시 전부 적용됐었다 — 그 경로 자체가 제거됨)
   const kindAt14 = decideAlertKind({
     res, seasonLog, targetIso, kstHour: 14, maxAlerted: 2, recentGroundTs: { source: 'real', value: 0.3, ageHours: 0.3 },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
-  check('9b. 14시도 늦은 해소 적용', kindAt14 === 'morning_resolved', `kind=${kindAt14}`);
+  check('9b. [변경] 14시는 더 이상 늦은 해소 적용 안 됨(12시 이후 해소 중단)', kindAt14 === null, `kind=${kindAt14}`);
 
   // 9c. 15시(창 밖)는 더 이상 적용 안 됨 -> 09시 이후 억제 규칙으로 넘어감(발송 없음, level<2라 initial 대상도 아님)
   const kindAt15 = decideAlertKind({
@@ -537,197 +543,200 @@ function check(name, cond, detail) {
   //       targetIso!==todayIso면, kstHour가 11~14라도 늦은 해소를 적용하지 않는다(내일 아침이
   //       오지도 않았는데 내일 대상으로 '결빙 해소'가 나가던 사고 재현 방지)
   const kindTomorrowTarget = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.5, ageHours: 0.3 },
+    res, seasonLog, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.5, ageHours: 0.3 },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: '2000-01-01', // targetIso와 다른 날(오늘이 아님)
   });
   check('9c-2. 긴급수정: 대상일이 오늘이 아니면(=내일 판정) 늦은 해소 적용 안 됨', kindTomorrowTarget === null, `kind=${kindTomorrowTarget}`);
 
   // 9d. 지면 실측이 없음(source:'none') -> 보내지 않음
   const kindNoObs = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'none', value: null, ageHours: null },
+    res, seasonLog, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'none', value: null, ageHours: null },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9d. 지면 실측 없음 -> 늦은 해소 보내지 않음(kind=null)', kindNoObs === null, `kind=${kindNoObs}`);
 
   // 9e. 지면 실측이 멈춤(source:'stale') -> 보내지 않음
   const kindStale = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'stale', value: 0.5, ageHours: 1.0 },
+    res, seasonLog, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'stale', value: 0.5, ageHours: 1.0 },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9e. 지면 실측 멈춤(stale) -> 늦은 해소 보내지 않음(kind=null)', kindStale === null, `kind=${kindStale}`);
 
   // 9f. 지면이 아직 영하(0℃ 이하) -> 해소 아님, 보내지 않음
   const kindStillIcy = decideAlertKind({
-    res, seasonLog, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: -0.2, ageHours: 0.5 },
+    res, seasonLog, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'real', value: -0.2, ageHours: 0.5 },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
   check('9f. 지면 아직 영하 -> 늦은 해소 보내지 않음(kind=null)', kindStillIcy === null, `kind=${kindStillIcy}`);
 
-  // 9g. 이미 아침 창(05~11시) 안에서 정상적으로 해소를 보냈다면, 11~14시대에 중복 발송 없음
+  // 9g. 이미 아침 창(05~11시) 안에서 정상적으로 해소를 보냈다면, 11시대에 중복 발송 없음
   const seasonLogResolved = seasonLog.concat([{ target: targetIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved' }]);
   const kindAlreadyResolved = decideAlertKind({
-    res, seasonLog: seasonLogResolved, targetIso, kstHour: 12, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.0, ageHours: 0.5 },
+    res, seasonLog: seasonLogResolved, targetIso, kstHour: 11, maxAlerted: 2, recentGroundTs: { source: 'real', value: 1.0, ageHours: 0.5 },
     monitor24hEnabled: true, snowHit: { trigger: false }, todayIso: targetIso,
   });
-  check('9g. 이미 해소를 보냈으면 11~14시대 중복 발송 없음(kind=null)', kindAlreadyResolved === null, `kind=${kindAlreadyResolved}`);
+  check('9g. 이미 해소를 보냈으면 11시대 중복 발송 없음(kind=null)', kindAlreadyResolved === null, `kind=${kindAlreadyResolved}`);
 
   // 9h. 일반 해소 메시지(opts 없음·late:false)는 기존 문구 그대로("오늘 아침" 없이)
   const msgNormal = buildResolvedMessage(res, '08:05');
   check('9h. 일반(아침 창 내) 해소 메시지는 "오늘 아침" 문구 없음(회귀)', !msgNormal.includes('오늘 아침 결빙 해소') && msgNormal.includes('결빙 해소'), msgNormal);
 }
 
-// ---- [10] [늦은 해소 알림 보완, 2026-12-28] decideTodayLateResolve — 정오를 넘겨 targetIso가
-//      "내일"이 된 뒤에도 "오늘" 아침 경보의 해소를 독립적으로 판단(res·kind는 내일 기준 그대로)
+// ---- [10] [해소 조건 보강, 2026-12-30] 08:00~11:59 공항 METAR·덕천(15212) 노면온도 기반
+//      road_air 해소 오버라이드(지면 센서가 아직 영하라도 공항·노면이 충분히 따뜻하면 해소),
+//      거짓 재결빙 방지(재결빙도 노면·기온으로 재확인), 12:00 이후 해소 중단, 해소 문구(level>=2)
 {
-  const todayIso = '2026-12-28';
-  const tomorrowIso = '2026-12-29';
-  const seasonLog = [{ target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const res0 = loadFixtureRes(icing, '2026-02-11');
+  res0.level = 0; res0.level_name = '정상'; res0.types = []; res0.downgrade_types = [];
+  const targetIso = icing.icingTargetIso(res0.target);
+  const seasonLogAlerted = [{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+  const groundIcy = { source: 'real', value: -0.2, ageHours: 0.3 };
+  const metarWarm = t => ({ source: 'real', value: { T: t, RH: 80 } });
+  const roadFresh = tr1 => ({ tr1, fresh: true, ageMs: 10 * 60000 });
+  const roadStale = { tr1: null, fresh: false, ageMs: 70 * 60000 };
 
-  // 10a. 정오 이후(대상=내일), 오늘 경보 있고 해소 안 보냄, 지면 실측 영상 -> 오늘 치 해소 돌려줌
-  const r1 = decideTodayLateResolve({
-    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  // 10a. 08시, 지면 -0.2(영하)·도로 5.5(>=5)·기온 3(>=3)·판정 정상(level<2) -> road_air 해소 1회
+  const k10a = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
   });
-  check('10a. 대상=내일, 오늘 미해소+지면 영상 -> 오늘 날짜로 해소 반환', !!r1 && r1.target === todayIso && r1.level === 0 && r1.level_name === '정상', JSON.stringify(r1));
+  check('10a. 08시 지면영하+도로5.5(>=5)+기온3(>=3)+판정정상 -> road_air 해소 1회', k10a === 'morning_resolved', `kind=${k10a}`);
 
-  // 10b. 메시지 문구가 내일 판정 단계가 아니라 항상 "정상"으로 고정되는지
-  if (r1) {
-    const msg = buildResolvedMessage(r1, '12:07', { late: true });
-    check('10b. 메시지에 "정상" 표시(내일 판정 단계 아님), "오늘 아침" 포함', msg.includes('「정상」') && msg.includes('오늘 아침 결빙 해소'), msg);
-  }
-
-  // 10c. targetIso===todayIso(아직 정오 전)면 decideAlertKind 쪽이 처리하므로 여기서는 null
-  const r2 = decideTodayLateResolve({
-    isManual: false, monitor24hEnabled: true, targetIso: todayIso, todayIso, kstHour: 12,
-    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  // 10b. 도로 4.9(5℃ 미만) -> 해소 없음(기록만)
+  const k10b = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(4.9),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
   });
-  check('10c. targetIso===todayIso -> null(중복 방지, decideAlertKind가 처리)', r2 === null, `r2=${r2}`);
+  check('10b. 도로 4.9(<5) -> 해소 없음', k10b !== 'morning_resolved', `kind=${k10b}`);
 
-  // 10d. 수동 실행(isManual=true)이면 적용 안 됨
-  const r3 = decideTodayLateResolve({
-    isManual: true, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  // 10c. 기온 2.9(3℃ 미만) -> 해소 없음
+  const k10c = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(2.9), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
   });
-  check('10d. 수동 실행 -> 적용 안 됨(null)', r3 === null, `r3=${r3}`);
+  check('10c. 기온 2.9(<3) -> 해소 없음', k10c !== 'morning_resolved', `kind=${k10c}`);
 
-  // 10e. 오늘 이미 해소를 보냈으면 중복 없음
-  const seasonLogResolved = seasonLog.concat([{ target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved' }]);
-  const r4 = decideTodayLateResolve({
-    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-    seasonLog: seasonLogResolved, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  // 10d. 판정이 아직 '주의'(level=2) -> road_air 조건 적용 안 됨(res.level<2 요구)
+  const res2 = Object.assign({}, res0, { level: 2, level_name: '주의', types: ['증발냉각'] });
+  const k10d = decideAlertKind({
+    res: res2, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
   });
-  check('10e. 오늘 이미 해소 보냈으면 중복 없음(null)', r4 === null, `r4=${r4}`);
+  check('10d. 판정 주의(level=2) -> 해소 없음', k10d !== 'morning_resolved', `kind=${k10d}`);
 
-  // 10f. 오늘 경보 자체가 없었으면(maxAlerted<2) 적용 안 됨
-  const r5 = decideTodayLateResolve({
-    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-    seasonLog: [], recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  // 10e-1~3. 도로 값 70분 경과·멈춤(stale)·없음 -> 지면 영하 그대로라 해소 없음
+  const k10e1 = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadStale,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
   });
-  check('10f. 오늘 경보 없음 -> 적용 안 됨(null)', r5 === null, `r5=${r5}`);
+  check('10e-1. 도로 값 70분 경과(fresh:false) -> 해소 없음', k10e1 !== 'morning_resolved', `kind=${k10e1}`);
+  const k10e2 = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: { tr1: 5.5, fresh: false, stale: true, ageMs: 10 * 60000 },
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10e-2. 도로 값 멈춤(stale) -> 해소 없음', k10e2 !== 'morning_resolved', `kind=${k10e2}`);
+  const k10e3 = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: undefined,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10e-3. 도로 값 없음 -> 해소 없음', k10e3 !== 'morning_resolved', `kind=${k10e3}`);
+
+  // 10f. 07시(MORNING_CONDITION_H=8 미만)는 road_air 조건이 아예 적용 안 됨(gate 자체가 시간으로 막음)
+  const k10f = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 7, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10f. 07시(08시 미만) -> road_air 미적용, 해소 없음', k10f !== 'morning_resolved', `kind=${k10f}`);
+
+  // 10g. 그 대상일에 강설 알림(daytime_snow)을 이미 보냈으면 road_air 추가 조건 비적용
+  const seasonLogSnow = seasonLogAlerted.concat([{ target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'daytime_snow' }]);
+  const k10g = decideAlertKind({
+    res: res0, seasonLog: seasonLogSnow, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(5), recentRoad15212: roadFresh(8),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10g. 강설 알림 보낸 날 -> road_air 적용 안 됨(지면 영하 그대로라 해소 없음)', k10g !== 'morning_resolved', `kind=${k10g}`);
+
+  // 10g-2. 강설 알림 보낸 날이라도, 지면 자체가 0.5(영상)면 기존 지면 기준만으로 해소(ground)
+  const k10g2 = decideAlertKind({
+    res: res0, seasonLog: seasonLogSnow, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: 0.5, ageHours: 0.3 }, recentMetar: metarWarm(5), recentRoad15212: roadFresh(8),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10g-2. 강설 알림 보낸 날, 지면 자체 영상(0.5) -> 기존 지면 기준으로 해소 1회', k10g2 === 'morning_resolved', `kind=${k10g2}`);
+
+  // 10h. 지면 0.5(도로 값 없음), 판정 정상 -> 기존 지면 기준으로 해소 1회(ground, override 불필요)
+  const k10h = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 8, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: 0.5, ageHours: 0.3 }, recentMetar: null, recentRoad15212: undefined,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10h. 지면 0.5(도로 없음), 판정 정상 -> 해소 1회(ground)', k10h === 'morning_resolved', `kind=${k10h}`);
+
+  // 10i. 11:37(kstHour=11, 늦은 해소 창)에 road_air 조건 만족 -> 1회
+  const k10i = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 11, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10i. 11시대 road_air 조건 만족 -> 해소 1회', k10i === 'morning_resolved', `kind=${k10i}`);
+
+  // 10j. 12:07(kstHour=12) 이후 처음 조건을 만족해도 -> 발송 없음(12:00 이후 해소 중단)
+  const k10j = decideAlertKind({
+    res: res0, seasonLog: seasonLogAlerted, targetIso, kstHour: 12, maxAlerted: 2,
+    recentGroundTs: groundIcy, recentMetar: metarWarm(3), recentRoad15212: roadFresh(5.5),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10j. 12시 이후 처음 조건 만족 -> 해소 없음(12시 이후 해소 중단)', k10j !== 'morning_resolved', `kind=${k10j}`);
+
+  // 10k. 거짓 재결빙 방지 — 해소를 이미 보낸 뒤, 북부산 지면 실측 재영하(-0.5)만으로는 부족하고
+  //      도로·기온으로 한 번 더 확인해야 재결빙(morning_reicing)으로 본다
+  const seasonLogResolvedFirst = seasonLogAlerted.concat([{ target: targetIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved' }]);
+  // 10k-1. 지면 -0.5, 도로 -0.3(유효, <=0) -> 재결빙 1회
+  const k10k1 = decideAlertKind({
+    res: res0, seasonLog: seasonLogResolvedFirst, targetIso, kstHour: 9, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: -0.5, ageHours: 0.3 }, recentMetar: null, recentRoad15212: roadFresh(-0.3),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10k-1. 지면-0.5+도로-0.3(유효,<=0) -> 재결빙 1회', k10k1 === 'morning_reicing', `kind=${k10k1}`);
+  // 10k-2. 지면 -0.5, 도로 2(유효, >0) -> 없음(도로가 영상이면 재결빙 아님)
+  const k10k2 = decideAlertKind({
+    res: res0, seasonLog: seasonLogResolvedFirst, targetIso, kstHour: 9, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: -0.5, ageHours: 0.3 }, recentMetar: null, recentRoad15212: roadFresh(2),
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10k-2. 지면-0.5+도로2(유효,>0) -> 재결빙 없음', k10k2 !== 'morning_reicing', `kind=${k10k2}`);
+  // 10k-3. 지면 -0.5, 도로 없음, 기온 -1 -> 재결빙 1회(METAR로 대체 확인)
+  const k10k3 = decideAlertKind({
+    res: res0, seasonLog: seasonLogResolvedFirst, targetIso, kstHour: 9, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: -0.5, ageHours: 0.3 }, recentMetar: metarWarm(-1), recentRoad15212: undefined,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10k-3. 지면-0.5+도로없음+기온-1 -> 재결빙 1회', k10k3 === 'morning_reicing', `kind=${k10k3}`);
+  // 10k-4. 지면 -0.5, 도로 없음, 기온 2 -> 없음(METAR도 영상이면 거짓 재결빙으로 보고 보내지 않음)
+  const k10k4 = decideAlertKind({
+    res: res0, seasonLog: seasonLogResolvedFirst, targetIso, kstHour: 9, maxAlerted: 2,
+    recentGroundTs: { source: 'real', value: -0.5, ageHours: 0.3 }, recentMetar: metarWarm(2), recentRoad15212: undefined,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('10k-4. 지면-0.5+도로없음+기온2 -> 재결빙 없음', k10k4 !== 'morning_reicing', `kind=${k10k4}`);
+
+  // 10l. 해소 문구 수정 — 09시 지면 영상·판정 위험(level>=2)이면 "「위험」 상태입니다" 대신
+  //      "실측 기준 노면이 회복된 것으로 보입니다"로 표시
+  const resDanger = Object.assign({}, res0, { level: 3, level_name: '위험', types: ['증발냉각'] });
+  const msgDanger = buildResolvedMessage(resDanger, '09:07');
+  check('10l. level>=2 해소 메시지에 「위험」 상태 문구 없음, 대체 문구 있음',
+    !msgDanger.includes('「위험」') && msgDanger.includes('실측 기준 노면이 회복된 것으로 보입니다'), msgDanger);
 }
 
-// ---- [11] [알림 줄이기 보완 3차, 2026-12-28] 늦은 해소(오늘)·내일 판정의 발송 결과가 서로
-//      독립적으로 기록되는지 — main()은 각 그룹을 appendIcingLog에 자기 자신의 sent로만 남기므로,
-//      다음 실행이 decideAlertKind·decideTodayLateResolve로 그 로그를 다시 읽었을 때 "실패한
-//      쪽만" 재발송 대상이 되고 "성공한 쪽"은 재발송 대상에서 빠지는지를 로그 상태로 직접 검증한다
-//      (main() 자체는 export되지 않아 직접 호출할 수 없으므로, main()이 appendIcingLog에 쓸
-//      것과 동일한 모양의 로그를 구성해 "다음 실행"을 재현하는 방식으로 확인한다).
-{
-  const todayIso = '2026-12-28';
-  const tomorrowIso = '2026-12-29';
-  const resTomorrow = { level: 2, level_name: '주의', types: ['증발냉각'], downgrade_types: [], target: tomorrowIso, ai: { applied: false } };
-  const groundRealWarm = { source: 'real', value: 0.8, ageHours: 0.3 };
-
-  // 11a. 해소(오늘) 성공 + 내일 경보(initial) 실패(sent:false)로 기록된 상태 ->
-  //      다음 실행: 내일 경보는 재발송(initial), 오늘 해소는 재발송 없음(null)
-  {
-    const seasonLog = [
-      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }, // 오늘 아침 경보(이전에 이미 보냈던 전제)
-      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true }, // 늦은 해소 성공
-      { target: tomorrowIso, sent: false, is_manual: false, level: 2, alert_kind: 'initial' }, // 내일 경보 발송 실패
-    ];
-    const maxAlertedTomorrow = 0; // sent:false라 maxAlertedLevel 계산 시 반영 안 됨(재발송 대상)
-    // [알림 발송 시간 규칙, 2026-12-29] decideAlertKind 쪽은 이 섹션의 취지(그룹별 독립 재시도)와
-    // 무관한 낮 보류(12:00~15:59)와 겹치지 않는 17시로 확인(decideTodayLateResolve는 11~14시
-    // 창이 필요하므로 아래는 그대로 12시 유지).
-    const kindTomorrow = decideAlertKind({
-      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 17, maxAlerted: maxAlertedTomorrow,
-      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
-    });
-    check('11a-1. 내일 경보 실패 기록 -> 다음 실행 재발송(initial)', kindTomorrow === 'initial', `kind=${kindTomorrow}`);
-
-    const resolveToday = decideTodayLateResolve({
-      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-      seasonLog, recentGroundTs: groundRealWarm,
-    });
-    check('11a-2. 오늘 해소 성공 기록 -> 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
-  }
-
-  // 11b. 반대: 내일 경보 성공(sent:true) + 오늘 해소 실패(sent:false)로 기록된 상태 ->
-  //      다음 실행: 내일 경보는 재발송 없음(이미 그 단계 도달), 오늘 해소는 재발송(지면 영상 유지 시)
-  {
-    const seasonLog = [
-      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
-      { target: todayIso, sent: false, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true }, // 늦은 해소 실패
-      { target: tomorrowIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }, // 내일 경보 성공
-    ];
-    const maxAlertedTomorrow = 2; // sent:true라 이미 2로 반영됨 -> 같은 단계면 재발송 없음
-    const kindTomorrow = decideAlertKind({
-      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: maxAlertedTomorrow,
-      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
-    });
-    check('11b-1. 내일 경보 성공 기록 -> 같은 단계, 재발송 없음(null)', kindTomorrow === null, `kind=${kindTomorrow}`);
-
-    const resolveToday = decideTodayLateResolve({
-      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-      seasonLog, recentGroundTs: groundRealWarm,
-    });
-    check('11b-2. 오늘 해소 실패 기록 -> 다음 실행 재발송(해소 반환)', !!resolveToday && resolveToday.target === todayIso, `resolveToday=${JSON.stringify(resolveToday)}`);
-  }
-
-  // 11c. 늦은 해소만 보낸 실행(내일은 보낼 내용 자체가 없음, 이미 정상) -> 내일 판정 로그는
-  //      sent:false로 남고(요청 3), 오늘 해소는 sent:true로 독립 기록 -> 다음 실행에서 내일은
-  //      여전히 아무것도 안 보내고(정상 유지), 오늘 해소는 재발송 없음
-  {
-    const seasonLog = [
-      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
-      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true },
-      { target: tomorrowIso, sent: false, is_manual: false, level: 1, alert_kind: null }, // 내일은 정상(보낼 것 없음), sent:false로 기록됨
-    ];
-    const resTomorrowNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [], target: tomorrowIso, ai: { applied: false } };
-    const kindTomorrow = decideAlertKind({
-      res: resTomorrowNormal, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: 0,
-      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
-    });
-    check('11c-1. 내일 정상(보낼 것 없음) -> 다음도 null', kindTomorrow === null, `kind=${kindTomorrow}`);
-
-    const resolveToday = decideTodayLateResolve({
-      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-      seasonLog, recentGroundTs: groundRealWarm,
-    });
-    check('11c-2. 오늘 해소 이미 성공 -> 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
-  }
-
-  // 11d. 둘 다 성공 -> 다음 실행에서 둘 다 재발송 없음
-  {
-    const seasonLog = [
-      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
-      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true },
-      { target: tomorrowIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
-    ];
-    const kindTomorrow = decideAlertKind({
-      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: 2,
-      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
-    });
-    check('11d-1. 둘 다 성공 -> 내일 재발송 없음(null)', kindTomorrow === null, `kind=${kindTomorrow}`);
-
-    const resolveToday = decideTodayLateResolve({
-      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-      seasonLog, recentGroundTs: groundRealWarm,
-    });
-    check('11d-2. 둘 다 성공 -> 오늘 해소 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
-  }
-}
 
 // ---- [12] [05~08시 상향 누락 / 해제 뒤 해소 중복 / 강설 알림 뒤 재상향 중복 수정, 2026-12-28]
 {
@@ -850,15 +859,10 @@ function check(name, cond, detail) {
       res: resNormal, seasonLog, targetIso, kstHour: 12, maxAlerted: 2,
       recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
     });
-    check('12f-2. 해제 뒤 12시(늦은 해소 창) 지면 영상 -> 해소 없음(중복 방지)', k12 === null, `kind=${k12}`);
-
-    // decideTodayLateResolve(정오 넘어 targetIso가 내일이 된 경우)도 동일하게 막혀야 함
-    const tomorrowIso = '2026-12-30';
-    const r = decideTodayLateResolve({
-      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
-      seasonLog, recentGroundTs: groundWarm,
-    });
-    check('12f-3. decideTodayLateResolve도 해제 뒤 중복 방지(null)', r === null, `r=${JSON.stringify(r)}`);
+    // [12:00 이후 해소 중단, 2026-12-30] 늦은 해소 창은 kstHour===11 하나뿐이라 12시는 애초에
+    // 해당 없음(res.level<2라 pastMorningWindowToday 쪽 조건도 전혀 걸리지 않음) -> null은 유지되나
+    // 사유가 "중복 방지"가 아니라 "12시 이후 늦은 해소 자체가 없음"으로 바뀌었다.
+    check('12f-2. 해제 뒤 12시(늦은 해소 창 아님) 지면 영상 -> 해소 없음', k12 === null, `kind=${k12}`);
   }
 
   // 12g. 경보(initial)만 보낸 뒤(해제 없음) 07시·12시 지면 영상
@@ -874,11 +878,19 @@ function check(name, cond, detail) {
     });
     check('12g-1. 경보만 보낸 뒤 07시 지면 영상 -> 야간 보류(기록만)', k07 === 'held_night', `kind=${k07}`);
 
+    // [12:00 이후 해소 중단, 2026-12-30] 늦은 해소 창은 kstHour===11 하나뿐이다 — 11시에는
+    // 해소 1회, 12시는 더 이상 적용되지 않는다(과거엔 12시도 늦은 해소 창이었음).
+    const k11 = decideAlertKind({
+      res: resNormal, seasonLog, targetIso, kstHour: 11, maxAlerted: 2,
+      recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('12g-2. 경보만 보낸 뒤 11시(늦은 해소 창) 지면 영상 -> 해소 1회', k11 === 'morning_resolved', `kind=${k11}`);
+
     const k12 = decideAlertKind({
       res: resNormal, seasonLog, targetIso, kstHour: 12, maxAlerted: 2,
       recentGroundTs: groundWarm, recentMetar: null, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
     });
-    check('12g-2. 경보만 보낸 뒤 12시(늦은 해소) 지면 영상 -> 해소 1회', k12 === 'morning_resolved', `kind=${k12}`);
+    check('12g-3. [변경] 12시는 더 이상 늦은 해소 창 아님 -> 해소 없음', k12 === null, `kind=${k12}`);
   }
 
   // 12h. 강설 알림(주의) 뒤 같은 주의 -> 발송 없음. 이후 위험 -> 1회(escalate). 아침 지면 영상 -> 해소 1회
