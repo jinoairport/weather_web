@@ -918,5 +918,27 @@ function check(name, cond, detail) {
   }
 }
 
+// ---- [13] 2026-12-30 버그 수정: 08시대 morning8GateOk는 주의(2)에만 적용, 위험(3)은 무조건 발송
+{
+  const res = loadFixtureRes(icing, '2026-02-11');
+  const targetIso = icing.icingTargetIso(res.target);
+  const groundWarm = { source: 'real', value: 1.5, ageHours: 0.5 }; // 지면 영상 -> morningStillIcyFromObs=false
+  // 13a. 08시 첫 위험(3) + 지면 영상 -> morning8GateOk 조건과 무관하게 즉시 발송(initial)
+  const res3 = { ...res, level: 3, level_name: '위험' };
+  const kDanger = decideAlertKind({
+    res: res3, seasonLog: [], targetIso, kstHour: 8, maxAlerted: 0, recentGroundTs: groundWarm,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('13a. 08시 첫 위험 + 지면 영상 -> 즉시 발송(initial)', kDanger === 'initial', `kind=${kDanger}`);
+
+  // 13b. 08시 첫 주의(2) + 지면 영상 -> 기존대로 보류(held_morning8, 회귀 확인)
+  const res2 = { ...res, level: 2, level_name: '주의' };
+  const kCaution = decideAlertKind({
+    res: res2, seasonLog: [], targetIso, kstHour: 8, maxAlerted: 0, recentGroundTs: groundWarm,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('13b. 08시 첫 주의 + 지면 영상 -> 발송 없음(held_morning8, 회귀 확인)', kCaution === 'held_morning8', `kind=${kCaution}`);
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);

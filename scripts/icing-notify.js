@@ -3304,27 +3304,50 @@ function buildWeatherWarningMessage(ev, nowHHMM) {
   ]);
 }
 
-/* [야간 보류, 2026-12-29] 22:00~07:59에는 한파(발표·해제 모두)와 대설 해제를 바로 보내지 않고
-   기록만 해 둔다(대설 발표/격상은 제외 — 시간과 관계없이 즉시 발송). 수동 실행은 보류 없음. */
-function isHeldWarningEvent(ev, kstHour, isManual) {
+/* [알린 상태 재설계, 2026-12-30] 유형별로 "추적 상태"(state[type] — 지금 발효 중인 특보, 기존
+   그대로 diffWeatherWarnings+해제 보류(pending)·명시 해제로 갱신)와 "알린 상태"
+   (state.__notified[type] — 마지막으로 실제 발송에 성공한 내용)를 따로 둔다. 매 실행 끝에
+   유형별로 두 상태를 비교해 다를 때만 그 차이(발표/해제/바뀐 특보 발표)를 1통만 보낸다.
+   한파는 발표·해제·변경 전부, 대설은 해제만 22:00~07:59에는 비교·발송 자체를 건너뛴다(그냥
+   다음 실행에서 처음부터 다시 비교 — 추적 상태만 바뀌어 있으면 됨). 보류 중 발표→해제(또는
+   반대)가 겹치면 최종 추적 상태가 보류 전 알린 상태와 같아져 자연히 메시지가 나가지 않는다 —
+   별도의 "취소" 처리가 필요 없다. */
+function isHeldWarningDiff(type, trackedExists, kstHour, isManual) {
   if (isManual) return false;
   if (!isNightHoldHour(kstHour)) return false;
-  if (ev.type === '한파') return true;
-  if (ev.type === '대설' && ev.kind === 'cleared') return true;
+  if (type === '한파') return true;
+  if (type === '대설') return !trackedExists; // 대설은 해제만 보류, 발표·격상은 즉시
   return false;
 }
 
-/* 보류 큐에 쌓는다. 같은 유형에 반대 종류(발표 다음 해제, 또는 그 반대)가 이미 올라와 있으면
-   — 보류 중에 발표됐다가 다시 해제된(또는 그 반대) 경우이므로 — 메시지는 발표·해제 모두
-   보내지 않고 큐에서 지운다(취소). state[type] 자체(디듀프 추적)는 이 함수를 부르는 쪽에서
-   보류·취소 여부와 무관하게 항상 바로 갱신한다. */
-function applyHeldWarningEvent(heldWarnings, ev, nowMs) {
-  const existing = heldWarnings[ev.type];
-  if (existing && existing.kind !== ev.kind) {
-    delete heldWarnings[ev.type];
-    return;
+function warningContentEqual(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.wrnTitle === b.wrnTitle && a.area === b.area;
+}
+
+/* 구버전 상태 파일(__notified 없음)을 처음 읽을 때, 지금 추적 중인 내용을 이미 알린 것으로
+   간주해 배포 직후 중복 발송을 막는다. 단, 구버전의 보류 큐(__heldWarnings)에 아직 실제로
+   보내지 못한 항목이 남아 있으면 유실 없이 넘겨준다(발표 보류 중이었던 유형은 "아직 안 알린
+   것"으로, 해제 보류 중이었던 유형은 "예전 내용을 알린 것"으로 되돌려 다음 비교에서 그대로
+   나가게 한다). */
+function migrateNotifiedState(state) {
+  if (state.__notified) {
+    delete state.__heldWarnings;
+    return state.__notified;
   }
-  heldWarnings[ev.type] = { kind: ev.kind, data: ev.kind === 'new' ? ev.w : ev.prev, confirmedAt: nowMs };
+  const notified = {};
+  WEATHER_WARNING_TYPES.forEach(type => {
+    if (state[type]) notified[type] = { ...state[type] };
+  });
+  const leftover = state.__heldWarnings || {};
+  Object.keys(leftover).forEach(type => {
+    const hw = leftover[type];
+    if (hw.kind === 'new') delete notified[type];
+    else if (hw.kind === 'cleared') notified[type] = { ...hw.data };
+  });
+  delete state.__heldWarnings;
+  return notified;
 }
 
 async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, kstHour, opts) {
@@ -3371,36 +3394,33 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
 
   const rawEvents = diffWeatherWarnings(state, nowByType);
   const pending = state.__clearPending || {};
-  const heldWarnings = state.__heldWarnings || {};
-  const events = [];
+  const notified = migrateNotifiedState(state);
   let pendingChanged = false;
   let stateChanged = false;
-  let heldStateChanged = false;
 
-  function updateDedupState(ev) {
+  function updateTrackedState(ev) {
     if (ev.kind === 'new') state[ev.type] = { wrnTitle: ev.w.wrnTitle, area: ev.w.area, tmFc: ev.w.tmFc, effectiveText: ev.w.effectiveText || null, stnId: ev.w.stnId || null };
     else delete state[ev.type];
     stateChanged = true;
   }
 
-  // 대설 발표(격상 포함)는 시간과 무관하게 즉시 발송 — isHeldWarningEvent가 이미 그 경우 false.
-  function pushOrHold(ev) {
-    if (isHeldWarningEvent(ev, kstHour, isManual)) {
-      applyHeldWarningEvent(heldWarnings, ev, nowMs);
-      heldStateChanged = true;
-      updateDedupState(ev); // 메시지는 미루되, 디듀프 추적은 즉시 반영(보류·취소 어느 쪽이든)
-      console.log(`기상특보(${ev.type}) 야간 보류 — 알림은 08시 이후로 지연, 상태는 즉시 반영`);
-      return;
-    }
-    events.push(ev);
-  }
+  // 대설 발표(격상 포함)는 "비교해서 다르면 보낸다"는 일반 규칙과 무관하게 항상 즉시 보낸다
+  // (명시 지시: 시간·보류와 관계없이 즉시 발송) — 아래 추적↔알린 상태 비교 대상에서 제외한다
+  // (안 그러면 즉시 보낸 뒤 같은 실행 안에서 비교 단계가 "이미 같다"고 다시 판단해 끝나버려
+  // 결과는 맞지만, 비교 단계가 아예 이 유형을 건드리지 않게 명확히 분리해 둔다).
+  const diffEvents = [];
+  const handledImmediately = new Set();
 
   rawEvents.forEach(ev => {
     if (ev.kind === 'new') {
       // 새로 확인된(또는 격상된) 특보는 긍정 증거이므로, 다른 stnId가 실패했더라도
-      // 즉시 그대로 신뢰해 발송한다(①: 일부 통보문 실패가 발표 알림을 막지 않음).
+      // 즉시 그대로 추적 상태에 반영한다(①: 일부 통보문 실패가 발표 알림을 막지 않음).
       if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
-      pushOrHold(ev);
+      updateTrackedState(ev);
+      if (ev.type === '대설') {
+        diffEvents.push({ kind: 'new', type: ev.type, w: ev.w });
+        handledImmediately.add(ev.type);
+      }
       return;
     }
     // 'cleared' 후보 — 명시 해제가 있으면 바로 확정. 단, matchCityInRegion은 건드리지
@@ -3414,7 +3434,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       } else {
         if (pending[ev.type]) { delete pending[ev.type]; pendingChanged = true; }
         console.log(`기상특보(${ev.type}) 해제 확정 — 통보문에 해제가 명시됨`);
-        pushOrHold(ev);
+        updateTrackedState(ev);
         return;
       }
     }
@@ -3438,15 +3458,15 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     if (p.misses >= WEATHER_WARNING_CLEAR_CONFIRM_MISSES && elapsedMs >= WEATHER_WARNING_CLEAR_CONFIRM_MS) {
       delete pending[ev.type];
       console.log(`기상특보(${ev.type}) 해제 확정 — 연속 ${p.misses}회 미확인, ${Math.round(elapsedMs / 60000)}분 경과`);
-      pushOrHold(ev);
+      updateTrackedState(ev);
     } else {
       console.log(`기상특보(${ev.type}) 특보 없음 ${p.misses}회차(${Math.round(elapsedMs / 60000)}분 경과) — 해제 보류`);
     }
   });
 
-  // 특보가 다시 확인된 유형은 보류 취소. 같은 통보(wrnTitle·area 동일)로 복귀했으면
-  // diffWeatherWarnings가 이벤트 자체를 만들지 않으므로(prev===cur) 재발표 알림은
-  // 나가지 않는다 — 그 경우를 포함해 여기서 보류만 정리한다.
+  // 특보가 다시 확인된 유형은 해제 보류(pending) 취소. 같은 통보(wrnTitle·area 동일)로
+  // 복귀했으면 diffWeatherWarnings가 이벤트 자체를 만들지 않으므로(prev===cur) 재발표
+  // 알림은 나가지 않는다 — 그 경우를 포함해 여기서 pending만 정리한다.
   WEATHER_WARNING_TYPES.forEach(type => {
     if (nowByType[type] && pending[type]) {
       delete pending[type];
@@ -3455,24 +3475,32 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     }
   });
 
-  // 야간 보류가 끝났으면(또는 수동 실행이면) 쌓인 보류 알림을 이번 실행에서 함께 내보낸다.
-  // state[type] 디듀프 추적은 보류 시점에 이미 반영했으므로, 여기서는 메시지 발송만 미룬다.
-  if (isManual || !isNightHoldHour(kstHour)) {
-    Object.keys(heldWarnings).forEach(type => {
-      const hw = heldWarnings[type];
-      const ev = hw.kind === 'new' ? { kind: 'new', type, w: hw.data, heldFlush: true } : { kind: 'cleared', type, prev: hw.data, heldFlush: true };
-      events.push(ev);
-    });
-  }
+  // 추적 상태(state[type], 위에서 이미 최신으로 갱신됨)와 알린 상태(notified[type])를 유형별로
+  // 비교해 다를 때만 그 차이를 1통으로 보낸다(대설 발표류는 위에서 이미 즉시 처리해 제외).
+  // 한파는 발표·해제·변경 전부, 대설은 해제만 야간에 보류 — 보류 중에는 비교 자체를 건너뛰고
+  // 다음 실행에서 그때의 추적 상태로 다시 비교한다(보류 중 발표→해제가 겹치면 추적 상태가
+  // 알린 상태와 같아져 자연히 메시지가 나가지 않는다).
+  WEATHER_WARNING_TYPES.forEach(type => {
+    if (handledImmediately.has(type)) return;
+    const tracked = state[type] || null;
+    const was = notified[type] || null;
+    if (warningContentEqual(tracked, was)) return;
+    if (isHeldWarningDiff(type, !!tracked, kstHour, isManual)) {
+      console.log(`기상특보(${type}) 야간 보류 — 알림 비교를 08시 이후로 미룸(추적 상태만 갱신됨)`);
+      return;
+    }
+    if (tracked) diffEvents.push({ kind: 'new', type, w: tracked });
+    else diffEvents.push({ kind: 'cleared', type, prev: was });
+  });
 
   function saveAll() {
     state.__clearPending = pending;
-    state.__heldWarnings = heldWarnings;
+    state.__notified = notified;
     saveWeatherWarningState(state, statePath);
   }
 
-  if (!events.length) {
-    if (pendingChanged || stateChanged || heldStateChanged) saveAll();
+  if (!diffEvents.length) {
+    if (pendingChanged || stateChanged) saveAll();
     return;
   }
 
@@ -3488,7 +3516,7 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
     );
   } catch (e) {
     console.log(`기상특보 알림: 토큰 갱신 실패(다음 실행에서 재시도) — ${e.message}`);
-    if (pendingChanged || stateChanged || heldStateChanged) saveAll();
+    if (pendingChanged || stateChanged) saveAll();
     return;
   }
   const excludeUuids = new Set(
@@ -3496,8 +3524,9 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
   );
   const sendToFriends = !isManual;
 
+  let notifiedChanged = false;
   // eslint-disable-next-line no-restricted-syntax
-  for (const ev of events) {
+  for (const ev of diffEvents) {
     const text = buildWeatherWarningMessage(ev, nowHHMM);
     try {
       if (sendToFriends) {
@@ -3506,14 +3535,16 @@ async function checkWeatherWarningAlert(nowHHMM, nowMs, isManual, kakaoRestKey, 
       }
       // eslint-disable-next-line no-await-in-loop
       await withKakaoRetry(() => doSendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK), '나에게 발송(기상특보)', () => {});
-      if (!ev.heldFlush) updateDedupState(ev); // heldFlush는 보류 시점에 이미 반영됨
-      if (ev.heldFlush) { delete heldWarnings[ev.type]; heldStateChanged = true; }
-      console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}${ev.heldFlush ? '(야간 보류분)' : ''}`);
+      // 알린 상태는 발송 성공 때만 갱신(실패하면 다음 실행에서 같은 차이로 재시도).
+      if (ev.kind === 'new') notified[ev.type] = { ...ev.w };
+      else delete notified[ev.type];
+      notifiedChanged = true;
+      console.log(`기상특보 알림 발송: ${ev.kind === 'new' ? ev.w.wrnTitle : `${ev.type} 해제`}`);
     } catch (e) {
       console.log(`기상특보 알림(${ev.kind}, ${ev.type}) 발송 실패(다음 실행에서 재시도): ${e.message}`);
     }
   }
-  if (stateChanged || pendingChanged || heldStateChanged) saveAll();
+  if (stateChanged || pendingChanged || notifiedChanged) saveAll();
 }
 
 /* 참고 자료 수집(METAR 실측·북부산 지면온도·사상 AWS)·(95,76) 시험 판정·공항 METAR 그림자
@@ -3869,9 +3900,11 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   // 밀린 알림을 쌓지 않고 그때그때의 단계로만 1회 나간다(main()이 held_daytime을 로그만 남김).
   const dayHoldWindow = monitor24hEnabled && isDayHoldHour(kstHour);
   if (res.level >= 2 && maxAlerted < 2) {
-    // [알림 발송 시간 규칙, 2026-12-29] 08시대 주의(2) 첫 경보(initial)는 morning8GateOk가
-    // 통과할 때만 보낸다 — false면 held_morning8로 기록만(다음 판정에서 다시 계산).
-    if (!morning8GateOk(kstHour, recentGroundTs, recentMetar, icing)) return 'held_morning8';
+    // [알림 발송 시간 규칙, 2026-12-29 / 2026-12-30 버그 수정] 08시대 주의(2) 첫 경보(initial)만
+    // morning8GateOk가 통과할 때 보낸다 — false면 held_morning8로 기록만(다음 판정에서 다시
+    // 계산). 위험(3)은 res.level===2 조건에 걸리지 않아 조건 없이 그대로 발송된다(이전에는
+    // 단계 구분 없이 적용해 08시대 첫 위험까지 지면 영상이면 보류되는 버그가 있었다).
+    if (res.level === 2 && !morning8GateOk(kstHour, recentGroundTs, recentMetar, icing)) return 'held_morning8';
     return dayHoldWindow ? 'held_daytime' : 'initial';
   }
   if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return dayHoldWindow ? 'held_daytime' : 'escalate';
@@ -4605,7 +4638,7 @@ module.exports = {
   fmtHeaderDate, hourOnlyKo, precipPhrase, loadIcingModule,
   computeTarget, winterSeasonLabel, cautionReasonTag, appendIcingLog, computeCorePeriodMaxPop,
   checkWeatherWarningAlert, pickWeatherWarningsOfInterest, diffWeatherWarnings,
-  isHeldWarningEvent, applyHeldWarningEvent,
+  isHeldWarningDiff, warningContentEqual, migrateNotifiedState,
   buildWeatherWarningMessage, loadWeatherWarningState, saveWeatherWarningState,
   WEATHER_WARNING_STATE_PATH, WEATHER_WARNING_TYPES,
   WEATHER_WARNING_CLEAR_CONFIRM_MISSES, WEATHER_WARNING_CLEAR_CONFIRM_MS, fmtTmFc,

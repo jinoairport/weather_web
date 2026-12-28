@@ -540,124 +540,225 @@ async function runWeatherWarningScenarios() {
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
 
-  // ===== 7. 야간 보류(22:00~07:59) — 2026-12-29 지시 =====
-  // 한파(발표·해제 모두)·대설 해제는 보류, 대설 발표(격상 포함)는 시간과 무관하게 즉시 발송.
-  {
-    // 7a. 23시 한파특보 발표 -> 보류(미발송), 08시에도 유효 -> 1회 발송
-    const calls = { friend: 0, me: 0 };
-    const statePath = tmpStatePath();
-    const opts = {
+  // ===== 7. 야간 보류 — 추적 상태 vs 알린 상태 비교(2026-12-30 재설계) =====
+  // 한파(발표·해제·변경 전부)·대설 해제는 야간(22:00~07:59)에 비교·발송을 미루고 08시 이후
+  // 재비교해 그때도 다르면 유형별 1통만 보낸다. 대설 발표(격상 포함)는 시간과 무관하게 즉시.
+  function makeOpts(calls, statePath, extra) {
+    return {
       statePath,
       refreshKakaoToken: async () => 'tok',
       sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
       sendKakaoMemo: async () => { calls.me++; },
+      ...extra,
     };
-    await n.checkWeatherWarningAlert('23:00', base, false, 'k', 's', 't', 23, {
+  }
+  {
+    // 7a. 한파주의보 알림(주간) -> 23시 경보 격상(보류) -> 06시 해제(보류) -> 08시 해제 1통만
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('10:00', base, false, 'k', 's', 't', 10, {
       ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
     });
-    check('7a. 23시 한파 발표 -> 보류(미발송)', calls.friend === 0 && calls.me === 0);
-    const afterHold = n.loadWeatherWarningState(statePath);
-    check('7a. 디듀프 상태는 즉시 반영됨(다음 비교 기준)', afterHold['한파'] && afterHold['한파'].wrnTitle === '한파주의보');
-    check('7a. 보류 큐에 쌓임', afterHold.__heldWarnings && afterHold.__heldWarnings['한파'] && afterHold.__heldWarnings['한파'].kind === 'new');
-    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
-      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    check('7a. 10시 발표 즉시 발송', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('23:00', base + 13 * 60 * MIN, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파경보', area: '부산', tmFc: 't2', stnId: '159' }]),
     });
-    check('7a. 08시 여전히 유효 -> 1회 발송', calls.friend === 1 && calls.me === 1);
-    const afterFlush = n.loadWeatherWarningState(statePath);
-    check('7a. 보류 큐 비워짐', !afterFlush.__heldWarnings || !afterFlush.__heldWarnings['한파']);
+    check('7a. 23시 경보 격상 -> 보류(미발송)', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('06:00', base + 20 * 60 * MIN, false, 'k', 's', 't', 6, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산' }] }),
+    });
+    check('7a. 06시 해제도 보류(미발송)', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('08:00', base + 22 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+    });
+    check('7a. 08시 해제 1통만(누적 2)', calls.friend === 2 && calls.me === 2);
+    await n.checkWeatherWarningAlert('09:00', base + 23 * 60 * MIN, false, 'k', 's', 't', 9, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+    });
+    check('7a. 09시 반복 없음', calls.friend === 2 && calls.me === 2);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
   {
-    // 7b. 23시 한파특보 발표(보류) -> 08시 전에 해제됨 -> 발표·해제 모두 발송 없음(취소)
+    // 7b. 한파주의보 알림 -> 23시 해제(보류) -> 05시 한파경보(보류) -> 08시 한파경보 발표 1통만
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
-    const opts = {
-      statePath,
-      refreshKakaoToken: async () => 'tok',
-      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
-      sendKakaoMemo: async () => { calls.me++; },
-    };
-    await n.checkWeatherWarningAlert('23:00', base, false, 'k', 's', 't', 23, {
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('10:00', base, false, 'k', 's', 't', 10, {
       ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
     });
-    // 해제는 2회 연속 미확인 + 60분 경과(또는 명시 해제)로 확정 — 03시에 명시 해제로 즉시 확정되게 함
-    await n.checkWeatherWarningAlert('03:00', base + 4 * 60 * MIN, false, 'k', 's', 't', 3, {
-      ...opts,
-      fetchWeatherWarning: async () => fakeWarnings([], {
-        explicitClears: [{ type: '한파', region: '부산' }],
-      }),
+    await n.checkWeatherWarningAlert('23:00', base + 13 * 60 * MIN, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산' }] }),
     });
-    check('7b. 03시 명시 해제 -> 보류 중 취소(발송 없음)', calls.friend === 0 && calls.me === 0);
-    const afterCancel = n.loadWeatherWarningState(statePath);
-    check('7b. 디듀프 상태도 해제로 반영됨', !afterCancel['한파']);
-    check('7b. 보류 큐도 비워짐(취소)', !afterCancel.__heldWarnings || !afterCancel.__heldWarnings['한파']);
-    // 08시가 돼도 플러시할 보류 항목이 없으므로 아무것도 발송되지 않음
-    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
-      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+    await n.checkWeatherWarningAlert('05:00', base + 19 * 60 * MIN, false, 'k', 's', 't', 5, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파경보', area: '부산', tmFc: 't2', stnId: '159' }]),
     });
-    check('7b. 08시에도 추가 발송 없음', calls.friend === 0 && calls.me === 0);
+    check('7b. 23시 해제·05시 격상 모두 보류(미발송)', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('08:00', base + 22 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파경보', area: '부산', tmFc: 't2', stnId: '159' }]),
+    });
+    check('7b. 08시 한파경보 발표 1통만(누적 2)', calls.friend === 2 && calls.me === 2);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
   {
-    // 7c. 03시 한파특보 해제(명시 해제 없이 일반 조건) -> 보류, 08시 이후 해제 1회
+    // 7c. 한파주의보 알림 -> 23시 해제(보류) -> 05시 같은 한파주의보 재발표(보류)
+    //     -> 08시 최종 1통 이하, 해제 알림은 없음
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
-    const opts = {
-      statePath,
-      refreshKakaoToken: async () => 'tok',
-      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
-      sendKakaoMemo: async () => { calls.me++; },
-    };
-    // 발표는 주간에 이미 끝난 상태로 시작(state에 직접 기록)
-    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, statePath);
-    await n.checkWeatherWarningAlert('03:00', base, false, 'k', 's', 't', 3, {
-      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
-    }); // miss 1
-    await n.checkWeatherWarningAlert('04:10', base + 70 * MIN, false, 'k', 's', 't', 4, {
-      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
-    }); // miss 2, 70분 경과 -> 해제 확정되지만 야간이라 보류
-    check('7c. 03~04시 해제 확정돼도 야간 보류(미발송)', calls.friend === 0 && calls.me === 0);
-    const afterHold = n.loadWeatherWarningState(statePath);
-    check('7c. 디듀프 상태는 이미 해제 반영', !afterHold['한파']);
-    check('7c. 보류 큐에 해제로 쌓임', afterHold.__heldWarnings && afterHold.__heldWarnings['한파'] && afterHold.__heldWarnings['한파'].kind === 'cleared');
-    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
-      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('10:00', base, false, 'k', 's', 't', 10, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
     });
-    check('7c. 08시 이후 해제 1회 발송', calls.friend === 1 && calls.me === 1);
+    check('7c. 10시 발표 1통', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('23:00', base + 13 * 60 * MIN, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산' }] }),
+    });
+    await n.checkWeatherWarningAlert('05:00', base + 19 * 60 * MIN, false, 'k', 's', 't', 5, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't3', stnId: '159' }]),
+    });
+    await n.checkWeatherWarningAlert('08:00', base + 22 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't3', stnId: '159' }]),
+    });
+    check('7c. 최종 1통 이하(해제 알림 없이 10시 발표만 유지)', calls.friend === 1 && calls.me === 1, `friend=${calls.friend}`);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
   {
-    // 7d. 대설특보는 발표(격상 포함)는 야간에도 즉시 발송 — 보류 대상 아님
+    // 7d. 대설주의보 알림 -> 23시 해제(보류) -> 05시 재발표(즉시) -> 08시 해제 없음
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
-    const opts = {
-      statePath,
-      refreshKakaoToken: async () => 'tok',
-      sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
-      sendKakaoMemo: async () => { calls.me++; },
-    };
-    await n.checkWeatherWarningAlert('03:00', base, false, 'k', 's', 't', 3, {
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('10:00', base, false, 'k', 's', 't', 10, {
       ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '대설주의보', area: '부산서부', tmFc: 't1', stnId: '159' }]),
     });
-    check('7d. 03시 대설 발표 -> 즉시 발송(보류 아님)', calls.friend === 1 && calls.me === 1);
-    const saved = n.loadWeatherWarningState(statePath);
-    check('7d. 보류 큐에 쌓이지 않음', !saved.__heldWarnings || !saved.__heldWarnings['대설']);
+    check('7d. 10시 발표 1통', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('23:00', base + 13 * 60 * MIN, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '대설', region: '부산서부' }] }),
+    });
+    check('7d. 23시 해제는 보류(미발송)', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('05:00', base + 19 * 60 * MIN, false, 'k', 's', 't', 5, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '대설주의보', area: '부산서부', tmFc: 't3', stnId: '159' }]),
+    });
+    check('7d. 05시 재발표 즉시 1통(누적 2)', calls.friend === 2 && calls.me === 2);
+    await n.checkWeatherWarningAlert('08:00', base + 22 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '대설주의보', area: '부산서부', tmFc: 't3', stnId: '159' }]),
+    });
+    check('7d. 08시 해제 없음(추가 발송 없음)', calls.friend === 2 && calls.me === 2);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
   {
-    // 7e. 수동 실행은 야간에도 보류 없이 즉시 발송
+    // 7e. 23시 한파주의보 발표(보류) -> 08시 첫 실행에서 이미 해제 -> 발송 없음(둘 다 안 알림)
     const calls = { friend: 0, me: 0 };
     const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('23:00', base, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([], { explicitClears: [{ type: '한파', region: '부산' }] }),
+    });
+    check('7e. 23시 발표 -> 08시 첫 실행서 이미 해제 -> 발송 없음', calls.friend === 0 && calls.me === 0);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7f. 23시 한파주의보 발표(보류) -> 08시 유효 -> 발표 1통, 09시 반복 없음
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    await n.checkWeatherWarningAlert('23:00', base, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7f. 23시 발표 보류(미발송)', calls.friend === 0 && calls.me === 0);
+    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7f. 08시 유효 -> 발표 1통', calls.friend === 1 && calls.me === 1);
+    await n.checkWeatherWarningAlert('09:00', base + 10 * 60 * MIN, false, 'k', 's', 't', 9, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7f. 09시 반복 없음', calls.friend === 1 && calls.me === 1);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7g. 03시 한파 해제(일반 조건, 명시 해제 없이) -> 08시 해제 1통
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    n.saveWeatherWarningState({ __notified: { 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, statePath);
+    await n.checkWeatherWarningAlert('03:00', base, false, 'k', 's', 't', 3, { ...opts, fetchWeatherWarning: async () => fakeWarnings([]) }); // miss 1
+    await n.checkWeatherWarningAlert('04:10', base + 70 * MIN, false, 'k', 's', 't', 4, { ...opts, fetchWeatherWarning: async () => fakeWarnings([]) }); // miss 2, 70분 -> 확정
+    check('7g. 03~04시 해제 확정돼도 야간 보류(미발송)', calls.friend === 0 && calls.me === 0);
+    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, { ...opts, fetchWeatherWarning: async () => fakeWarnings([]) });
+    check('7g. 08시 해제 1통', calls.friend === 1 && calls.me === 1);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7h. 08시 발송 실패 -> 다음 실행에서 1통(알린 상태는 성공 때만 갱신)
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    let fail = true;
     const opts = {
       statePath,
       refreshKakaoToken: async () => 'tok',
       sendKakaoFriendMessage: async () => { calls.friend++; return { total: 1, successCount: 1, failCount: 0, failCodes: [] }; },
-      sendKakaoMemo: async () => { calls.me++; },
+      sendKakaoMemo: async () => { if (fail) throw new Error('일시 오류'); calls.me++; },
     };
+    await n.checkWeatherWarningAlert('23:00', base, false, 'k', 's', 't', 23, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    await n.checkWeatherWarningAlert('08:00', base + 9 * 60 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7h. 08시 발송 실패 -> 알린 상태 갱신 안 됨', calls.friend === 1 && calls.me === 0);
+    fail = false;
+    await n.checkWeatherWarningAlert('08:10', base + 9 * 60 * MIN + 10 * MIN, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7h. 다음 실행에서 1통 성공', calls.friend === 2 && calls.me === 1);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7i. 기존 형식 상태 파일(__notified 없음)로 첫 실행 -> 중복 발송 없음
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    n.saveWeatherWarningState({ 한파: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } }, statePath);
+    await n.checkWeatherWarningAlert('10:00', base, false, 'k', 's', 't', 10, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7i. 구버전 상태 파일 첫 실행 -> 중복 발송 없음', calls.friend === 0 && calls.me === 0);
+    // 이번 실행은 추적·알린 상태가 이미 같아(마이그레이션으로 동기화) 아무것도 바뀌지 않으므로
+    // 상태 파일을 다시 쓰지 않는다 — 다음에 실제 변화(해제 등)가 생기면 그때 저장되며, 그래도
+    // 중복 발송이 없다는 점을 추가로 확인한다.
+    await n.checkWeatherWarningAlert('10:30', base + 30 * MIN, false, 'k', 's', 't', 10, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
+    });
+    check('7i. 같은 내용 재확인해도 반복 발송 없음', calls.friend === 0 && calls.me === 0);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7j. 기존 형식 상태 파일 + 남은 __heldWarnings(해제 보류 중) -> 유실 없이 이전돼 해제가 나감
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
+    // 구버전에서는 보류 중에도 추적 상태(state[type])가 이미 삭제돼 있었다(한파 자체가 없음).
+    n.saveWeatherWarningState({
+      __heldWarnings: { 한파: { kind: 'cleared', data: { wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' } } },
+    }, statePath);
+    await n.checkWeatherWarningAlert('08:00', base, false, 'k', 's', 't', 8, {
+      ...opts, fetchWeatherWarning: async () => fakeWarnings([]),
+    });
+    check('7j. 남은 보류(해제)가 유실 없이 이전돼 08시에 해제 1통', calls.friend === 1 && calls.me === 1);
+    try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
+  }
+  {
+    // 7k. 수동 실행은 야간에도 보류 없이 즉시 발송
+    const calls = { friend: 0, me: 0 };
+    const statePath = tmpStatePath();
+    const opts = makeOpts(calls, statePath);
     await n.checkWeatherWarningAlert('03:00', base, true, 'k', 's', 't', 3, {
       ...opts, fetchWeatherWarning: async () => fakeWarnings([{ wrnTitle: '한파주의보', area: '부산', tmFc: 't1', stnId: '159' }]),
     });
-    check('7e. 수동 실행 -> 야간에도 즉시 발송(me만, 친구 미발송)', calls.friend === 0 && calls.me === 1);
+    check('7k. 수동 실행 -> 야간에도 즉시 발송(me만, 친구 미발송)', calls.friend === 0 && calls.me === 1);
     try { require('fs').unlinkSync(statePath); } catch (e) { /* 무시 */ }
   }
 }
