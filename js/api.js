@@ -367,12 +367,16 @@ function matchCityInRegion(keyArr, region) {
   return best;
 }
 
-/* 활성 stnId별 최신 통보문(t6) 조회 → { items:[{type,level,region,tmFc,effectiveText}],
-   clearedRaw:[{type,region}], failed }. failed는 "조회 자체가 실패"(목록 또는 stnId별
-   통보문 중 하나라도 네트워크/HTTP/파싱 실패)했다는 뜻으로, "정상 조회했는데 특보가
-   없음"과는 분명히 구분해야 한다(호출부가 이를 "특보 해제"로 오판하지 않도록). */
+/* 활성 stnId별 최신 통보문(t6) 조회 → { items:[{type,level,region,tmFc,effectiveText,stnId}],
+   clearedRaw:[{type,region,stnId}], listFailed, failedStnIds }.
+   - listFailed: getWthrWrnList 자체가 실패 — 어떤 stnId가 있는지조차 모르므로 완전 블랙아웃.
+   - failedStnIds: 목록은 받았지만 그 중 일부 stnId의 통보문(getWthrWrnMsg) 조회만 실패 —
+     그 stnId가 다루는 지역의 특보 유무만 모르는 것이고, 다른 stnId(무관 지역)의 성공한
+     결과는 그대로 신뢰할 수 있다. "정상 조회했는데 특보가 없음"과는 분명히 구분해야
+     한다(호출부가 이를 "특보 해제"로 오판하지 않도록). */
 async function fetchWrnList() {
-  var failed = false;
+  var listFailed = false;
+  var failedStnIds = [];
   var lu = new URL('https://apis.data.go.kr/1360000/WthrWrnInfoService/getWthrWrnList');
   lu.searchParams.set('serviceKey', CONFIG.API_KEY);
   lu.searchParams.set('pageNo',    '1');
@@ -381,12 +385,12 @@ async function fetchWrnList() {
   var lRes = await fetchWithTimeout(lu.toString(), undefined, 15000).catch(function(){ return null; });
   var lj = null;
   if (!lRes || !lRes.ok) {
-    failed = true;
+    listFailed = true;
   } else {
-    try { lj = await lRes.json(); } catch (e) { failed = true; }
+    try { lj = await lRes.json(); } catch (e) { listFailed = true; }
   }
   var lItems = lj && lj.response && lj.response.body && lj.response.body.items && lj.response.body.items.item;
-  if (!lItems) return { items: [], clearedRaw: [], failed: failed };
+  if (!lItems) return { items: [], clearedRaw: [], listFailed: listFailed, failedStnIds: [] };
   if (!Array.isArray(lItems)) lItems = [lItems];
 
   /* stnId별 가장 최근 tmFc — getWthrWrnMsg 호출 시 정확히 그 통보문만 지정해서 가져옴 */
@@ -406,30 +410,32 @@ async function fetchWrnList() {
     mu.searchParams.set('numOfRows',  '100');
     mu.searchParams.set('dataType',   'JSON');
     var mRes = await fetchWithTimeout(mu.toString(), undefined, 15000).catch(function(){ return null; });
-    if (!mRes || !mRes.ok) { failed = true; return; }
+    if (!mRes || !mRes.ok) { failedStnIds.push(stnId); return; }
     var mj;
-    try { mj = await mRes.json(); } catch (e) { failed = true; return; }
+    try { mj = await mRes.json(); } catch (e) { failedStnIds.push(stnId); return; }
     var mItems = mj && mj.response && mj.response.body && mj.response.body.items && mj.response.body.items.item;
     if (!mItems) return; // 이 stnId에 해당하는 통보문이 없는 정상 케이스(실패 아님)
     if (!Array.isArray(mItems)) mItems = [mItems];
     mItems.sort(function(a, b) { return (+(b.tmSeq || 0)) - (+(a.tmSeq || 0)); });
     var top = mItems[0];
     parseT6(top && top.t6).forEach(function(w) {
-      if (w.cleared) { clearedRaw.push({ type: w.type, region: w.region }); return; }
-      all.push({ type: w.type, level: w.level, region: w.region, effectiveText: w.effectiveText, tmFc: (top && top.tmFc) || stnLatest[stnId] });
+      if (w.cleared) { clearedRaw.push({ type: w.type, region: w.region, stnId: stnId }); return; }
+      all.push({ type: w.type, level: w.level, region: w.region, effectiveText: w.effectiveText, tmFc: (top && top.tmFc) || stnLatest[stnId], stnId: stnId });
     });
   }));
-  return { items: all, clearedRaw: clearedRaw, failed: failed };
+  return { items: all, clearedRaw: clearedRaw, listFailed: listFailed, failedStnIds: failedStnIds };
 }
 
 /* 기상청 기상특보 조회 — 활성 stnId 전체의 최신 통보문을 파싱해 선택 공항 키워드와
    매칭되는 특보만 유형별로(최고 단계 우선, 동률이면 더 구체적인 지역 우선) 추려서 반환.
-   반환값은 기존처럼 배열(웹 화면 호환 유지)이되, failed·explicitClears를 배열 프로퍼티로
-   덧붙인다(JSON.stringify 시 인덱스 요소만 직렬화되므로 저장 자료에는 영향 없음). */
+   반환값은 기존처럼 배열(웹 화면 호환 유지)이되, listFailed·failedStnIds·explicitClears를
+   배열 프로퍼티로 덧붙인다(JSON.stringify 시 인덱스 요소만 직렬화되므로 저장 자료에는
+   영향 없음). failedStnIds는 "무관 지역의 통보문 조회 실패가 우리 지역 해제 판단을
+   막지 않게" 호출부(icing-notify.js)가 상태에 기억해 둔 stnId와 대조하는 용도다. */
 async function fetchWeatherWarning() {
   var keyArr = getCurrentWrnKeys();
   var r;
-  try { r = await fetchWrnList(); } catch (e) { r = { items: [], clearedRaw: [], failed: true }; }
+  try { r = await fetchWrnList(); } catch (e) { r = { items: [], clearedRaw: [], listFailed: true, failedStnIds: [] }; }
 
   var best = {};
   (r.items || []).forEach(function(w) {
@@ -438,7 +444,7 @@ async function fetchWeatherWarning() {
     var cur = best[w.type];
     if (!cur || wrnLevelRank(w.level) > wrnLevelRank(cur.level) ||
         (wrnLevelRank(w.level) === wrnLevelRank(cur.level) && m.spec > cur.spec)) {
-      best[w.type] = { type: w.type, level: w.level, tmFc: w.tmFc, spec: m.spec, area: m.area, effectiveText: w.effectiveText };
+      best[w.type] = { type: w.type, level: w.level, tmFc: w.tmFc, spec: m.spec, area: m.area, effectiveText: w.effectiveText, stnId: w.stnId };
     }
   });
 
@@ -449,9 +455,10 @@ async function fetchWeatherWarning() {
   });
 
   var result = Object.values(best).map(function(w) {
-    return { wrnTitle: w.type + w.level, tmFc: w.tmFc, area: w.area, effectiveText: w.effectiveText || null };
+    return { wrnTitle: w.type + w.level, tmFc: w.tmFc, area: w.area, effectiveText: w.effectiveText || null, stnId: w.stnId };
   });
-  result.failed = !!r.failed;
+  result.listFailed = !!r.listFailed;
+  result.failedStnIds = r.failedStnIds || [];
   result.explicitClears = explicitClears;
   return result;
 }
