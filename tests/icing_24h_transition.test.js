@@ -217,5 +217,45 @@ check('0. 실제 운영 플래그 MONITOR_24H_ENABLED는 true(2026-12-16 운영 
   check('4e-5. 회귀: 역대 최고(2)보다 높은 위험(3)은 기존 escalate로 처리(re_escalate 아님)', kindHigherThanEver === 'escalate', `kind=${kindHigherThanEver}`);
 }
 
+// ---- [4f] [알림 줄이기 보완 2차, 2026-12-28] 위험(3) -> 하향(cleanup, 주의=2) -> 다시 위험(3)도
+//      재상향 1회 발송한다(기존엔 currentLevel<2만 봐서 "<2가 아닌" 이 경우가 안 나갔던 버그)
+{
+  const res = loadFixtureRes(icing, '2025-01-06');
+  const targetIso = icing.icingTargetIso(res.target);
+
+  // 위험(initial, level3) -> 21시 하향(cleanup, level2) 상태로 세팅
+  const seasonAfterDowngrade = [
+    { target: targetIso, sent: true, is_manual: false, level: 3, alert_kind: 'initial' },
+    { target: targetIso, sent: true, is_manual: false, level: 2, alert_kind: 'cleanup' },
+  ];
+
+  // 02시: 다시 위험(3) -> re_escalate 1회(새벽, 09시 이전이라 억제 안 됨)
+  const res2 = loadFixtureRes(icing, '2025-01-06');
+  res2.level = 3; res2.level_name = '위험';
+  const kindReEscalateDanger = decideAlertKind({
+    res: res2, seasonLog: seasonAfterDowngrade, targetIso, kstHour: 2, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false },
+  });
+  check('4f-1. 위험->하향(주의)->다시 위험 -> re_escalate 1회 발송', kindReEscalateDanger === 're_escalate', `kind=${kindReEscalateDanger}`);
+
+  // ---- [4g] 09시 이후에는 re_escalate도 지난 아침 경보로 보고 억제(저녁결빙 제외) ----
+  const res3 = loadFixtureRes(icing, '2025-01-06');
+  res3.level = 3; res3.level_name = '위험'; res3.types = ['재결빙'];
+  const kindSuppressedReEscalate = decideAlertKind({
+    res: res3, seasonLog: seasonAfterDowngrade, targetIso, kstHour: 11, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('4g-1. 09시 이후 re_escalate 대상 -> suppressed_after_morning으로 억제', kindSuppressedReEscalate === 'suppressed_after_morning', `kind=${kindSuppressedReEscalate}`);
+
+  // 저녁결빙이 섞여 있으면 09시 이후라도 억제하지 않고 정상 발송(기존 규칙 그대로)
+  const res4 = loadFixtureRes(icing, '2025-01-06');
+  res4.level = 3; res4.level_name = '위험'; res4.types = ['저녁결빙'];
+  const kindEveningNotSuppressed = decideAlertKind({
+    res: res4, seasonLog: seasonAfterDowngrade, targetIso, kstHour: 11, maxAlerted: 3, recentGroundTs: null,
+    monitor24hEnabled: true, snowHit: { trigger: false }, icing, todayIso: targetIso,
+  });
+  check('4g-2. 09시 이후라도 저녁결빙 섞이면 re_escalate 그대로 발송(억제 안 됨)', kindEveningNotSuppressed === 're_escalate', `kind=${kindEveningNotSuppressed}`);
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);

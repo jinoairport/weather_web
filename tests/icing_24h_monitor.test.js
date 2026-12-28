@@ -12,7 +12,7 @@ const mod = require(path.join(ROOT, 'scripts', 'icing-notify.js'));
 const {
   loadIcingModule, loadFixtureRes, decideAlertKind, sixHourSnowOrFreezingRainUpgrade,
   buildMorningPersistMessage, buildResolvedMessage, buildDaytimeSnowMessage,
-  buildAiCorrectedMessage, DAYTIME_SNOW_REALERT_GAP_MS,
+  buildAiCorrectedMessage, DAYTIME_SNOW_REALERT_GAP_MS, decideTodayLateResolve,
 } = mod;
 
 const icing = loadIcingModule('dummy-key-for-test');
@@ -552,6 +552,56 @@ function check(name, cond, detail) {
   // 9h. 일반 해소 메시지(opts 없음·late:false)는 기존 문구 그대로("오늘 아침" 없이)
   const msgNormal = buildResolvedMessage(res, '08:05');
   check('9h. 일반(아침 창 내) 해소 메시지는 "오늘 아침" 문구 없음(회귀)', !msgNormal.includes('오늘 아침 결빙 해소') && msgNormal.includes('결빙 해소'), msgNormal);
+}
+
+// ---- [10] [늦은 해소 알림 보완, 2026-12-28] decideTodayLateResolve — 정오를 넘겨 targetIso가
+//      "내일"이 된 뒤에도 "오늘" 아침 경보의 해소를 독립적으로 판단(res·kind는 내일 기준 그대로)
+{
+  const todayIso = '2026-12-28';
+  const tomorrowIso = '2026-12-29';
+  const seasonLog = [{ target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }];
+
+  // 10a. 정오 이후(대상=내일), 오늘 경보 있고 해소 안 보냄, 지면 실측 영상 -> 오늘 치 해소 돌려줌
+  const r1 = decideTodayLateResolve({
+    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  });
+  check('10a. 대상=내일, 오늘 미해소+지면 영상 -> 오늘 날짜로 해소 반환', !!r1 && r1.target === todayIso && r1.level === 0 && r1.level_name === '정상', JSON.stringify(r1));
+
+  // 10b. 메시지 문구가 내일 판정 단계가 아니라 항상 "정상"으로 고정되는지
+  if (r1) {
+    const msg = buildResolvedMessage(r1, '12:07', { late: true });
+    check('10b. 메시지에 "정상" 표시(내일 판정 단계 아님), "오늘 아침" 포함', msg.includes('「정상」') && msg.includes('오늘 아침 결빙 해소'), msg);
+  }
+
+  // 10c. targetIso===todayIso(아직 정오 전)면 decideAlertKind 쪽이 처리하므로 여기서는 null
+  const r2 = decideTodayLateResolve({
+    isManual: false, monitor24hEnabled: true, targetIso: todayIso, todayIso, kstHour: 12,
+    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  });
+  check('10c. targetIso===todayIso -> null(중복 방지, decideAlertKind가 처리)', r2 === null, `r2=${r2}`);
+
+  // 10d. 수동 실행(isManual=true)이면 적용 안 됨
+  const r3 = decideTodayLateResolve({
+    isManual: true, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+    seasonLog, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  });
+  check('10d. 수동 실행 -> 적용 안 됨(null)', r3 === null, `r3=${r3}`);
+
+  // 10e. 오늘 이미 해소를 보냈으면 중복 없음
+  const seasonLogResolved = seasonLog.concat([{ target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved' }]);
+  const r4 = decideTodayLateResolve({
+    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+    seasonLog: seasonLogResolved, recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  });
+  check('10e. 오늘 이미 해소 보냈으면 중복 없음(null)', r4 === null, `r4=${r4}`);
+
+  // 10f. 오늘 경보 자체가 없었으면(maxAlerted<2) 적용 안 됨
+  const r5 = decideTodayLateResolve({
+    isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+    seasonLog: [], recentGroundTs: { source: 'real', value: 0.8, ageHours: 0.3 },
+  });
+  check('10f. 오늘 경보 없음 -> 적용 안 됨(null)', r5 === null, `r5=${r5}`);
 }
 
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);

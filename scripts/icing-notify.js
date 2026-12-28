@@ -3712,6 +3712,10 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
       && typeof recentGroundTs.value === 'number';
     if (groundReal && recentGroundTs.value > 0) return 'morning_resolved';
   }
+  // [알림 줄이기 보완 2차, 2026-12-28] currentLevel(가장 최근에 실제로 보낸 단계)이 역대 최고
+  // (maxAlerted)보다 낮아진 적이 있어야 "하향·해제 뒤 재상향" 상태다 — 아침 창 억제·re_escalate
+  // 둘 다 이 값을 쓰므로 미리 한 번만 계산한다.
+  const currentLevel = currentAlertedLevel(seasonLog, targetIso);
   // [아침 창 지난 뒤 새 경보 억제, 2026-12-22] 아침 기준 유형(①~⑦, 00~08시 조건)은 대상일이
   // 바뀌기 전(정오 이전, computeTarget 기준 "오늘")이라도 09시 이후면 그 아침은 이미 지나간
   // 뒤라 현장에서 지금 취할 수 있는 조치가 없다 — 2026-12-22 09:23 재결빙 initial(그 전날
@@ -3720,21 +3724,29 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   // 기존대로 보낸다(res.types에 '저녁결빙'이 있으면 억제하지 않음). 지속·해소·강설·특보 등
   // 다른 알림 종류는 이 블록보다 위에서 이미 처리됐거나(daytime_snow) 이 조건(level>=2 &&
   // maxAlerted<2 또는 상향)과 모양이 달라 영향받지 않는다.
+  // [알림 줄이기 보완 2차, 2026-12-28] re_escalate(아래)가 낼 알림도 같은 규칙으로 억제한다 —
+  // 09시 이후에는 그날 아침에 대해 "다시 상향됐다"는 알림도 이미 지나간 아침 경보일 뿐이다.
   const pastMorningWindowToday = monitor24hEnabled && targetIso === todayIso && kstHour >= 9
     && !(Array.isArray(res.types) && res.types.includes('저녁결빙'));
   if (pastMorningWindowToday
-    && ((res.level >= 2 && maxAlerted < 2) || (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2))) {
+    && ((res.level >= 2 && maxAlerted < 2)
+      || (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2)
+      || (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel))) {
     return 'suppressed_after_morning';
   }
   if (res.level >= 2 && maxAlerted < 2) return 'initial';
   if (res.level >= 2 && res.level > maxAlerted && maxAlerted >= 2) return 'escalate';
-  // [알림 줄이기 보완, 2026-12-28] 하향·해제(cleanup) 발송 뒤 다시 '주의' 이상이 되면 1회
-  // 재알림한다. maxAlertedLevel(역대 최고 단계)만 보면 한 번 2 이상으로 오른 날은 계속 2
-  // 이상으로 남아, 21시에 해제를 보낸 뒤 새벽에 다시 주의가 되어도 escalate(res.level>maxAlerted)
-  // 조건을 못 만족해(맥스와 같은 단계라) 아무 알림도 나가지 않는 버그가 있었다.
-  // currentAlertedLevel(가장 최근에 실제로 보낸 단계)이 2 미만으로 내려간 적이 있어야만
-  // 조건이 성립하므로, 역대 최고보다 더 높이 올라가는 경우(위 escalate)와는 겹치지 않는다.
-  if (res.level >= 2 && maxAlerted >= 2 && currentAlertedLevel(seasonLog, targetIso) < 2
+  // [알림 줄이기 보완, 2026-12-28 / 2차 수정] 하향·해제(cleanup) 발송 뒤 다시 '주의' 이상이
+  // 되면 1회 재알림한다. maxAlertedLevel(역대 최고 단계)만 보면 한 번 오른 날은 계속 그 단계로
+  // 남아, 21시에 해제(또는 하향)를 보낸 뒤 다시 올라가도 escalate(res.level>maxAlerted) 조건을
+  // 못 만족해(맥스와 같거나 낮은 단계라) 아무 알림도 나가지 않는 버그가 있었다.
+  // [2차 수정] 처음엔 currentLevel<2(주의 미만으로 떨어진 경우)만 다뤘는데, 위험(3)→주의(2)로
+  // 하향한 뒤 다시 위험(3)이 되는 경우(currentLevel=2, 2 미만이 아님)도 안 나가는 같은 문제가
+  // 있어, "역대 최고보다 낮아진 뒤 그보다(또는 그 전 단계보다) 다시 오르는" 일반형으로 넓힌다 —
+  // currentLevel<maxAlerted(하향·해제가 있었음) && res.level>currentLevel(그보다 다시 오름).
+  // 역대 최고보다 더 높이 올라가는 경우(위 escalate, currentLevel===maxAlerted일 때만 가능)와는
+  // 겹치지 않는다.
+  if (res.level >= 2 && currentLevel < maxAlerted && res.level > currentLevel
     && !alertKindSentForTarget(seasonLog, targetIso, 're_escalate')) {
     return 're_escalate';
   }
@@ -3748,6 +3760,26 @@ function decideAlertKind({ res, seasonLog, targetIso, kstHour, maxAlerted, recen
   if (kstHour === 21 && maxAlerted >= 2 && res.level < maxAlerted
     && !alertKindSentForTarget(seasonLog, targetIso, 'cleanup')) return 'cleanup';
   return null;
+}
+
+/* [늦은 해소 알림 보완, 2026-12-28] 정오를 넘겨 computeTarget이 대상일을 "내일"로 넘긴 뒤에는
+   decideAlertKind의 모든 판단(res·maxAlerted·targetIso 기준)이 내일 기준이라 "오늘" 아침 경보의
+   해소를 다룰 수 없다(그래서 decideAlertKind 안의 lateResolveWindow는 targetIso===todayIso일
+   때만 작동하도록 제한해 뒀다 — 긴급 수정). 여기서는 todayIso 자체를 대상으로 완전히 독립된
+   판단을 한다 — res(내일 판정)나 kind(내일 기준)는 전혀 건드리지 않고, "오늘 치" 가짜 res만
+   만들어 돌려준다(level_name은 '정상'으로 고정 — 내일 판정의 단계를 끌어다 쓰면 안 됨, 이
+   함수의 반환값 자체가 "오늘은 해소됐다"는 뜻이라 항상 정상이다). targetIso===todayIso인
+   경우는 decideAlertKind가 이미 처리하므로 여기서는 보지 않는다(중복 발송·중복 기록 방지).
+   반환: null(보낼 것 없음) | { target, level:0, level_name:'정상', types:[], downgrade_types:[] } */
+function decideTodayLateResolve({ isManual, monitor24hEnabled, targetIso, todayIso, kstHour, seasonLog, recentGroundTs }) {
+  if (isManual || !monitor24hEnabled || targetIso === todayIso || kstHour < 11 || kstHour > 14) return null;
+  if (maxAlertedLevel(seasonLog, todayIso) < 2) return null;
+  if (alertKindSentForTarget(seasonLog, todayIso, 'morning_resolved')) return null;
+  const groundReal = recentGroundTs
+    && (recentGroundTs.source === 'real' || recentGroundTs.source === 'real_delayed')
+    && typeof recentGroundTs.value === 'number';
+  if (!(groundReal && recentGroundTs.value > 0)) return null;
+  return { target: todayIso, level: 0, level_name: '정상', types: [], downgrade_types: [] };
 }
 
 /* 지금부터 6시간 안에 눈 계열(PTY 2=비/눈, 3=눈, 6=빗방울눈날림, 7=눈날림) 또는 1℃ 이하에서
@@ -4160,6 +4192,7 @@ async function main() {
 
   const maxAlerted = maxAlertedLevel(seasonLog, targetIso);
   const prior = lastAlertEntry(seasonLog, targetIso);
+  const todayDisplayIso = nowDisplay.slice(0, 10);
 
   // 관심(1)은 자동 실행에서 발송 대상이 아니다 — initial·escalate 둘 다 level>=2를 요구한다.
   // (이전 코드는 else if(res.level > maxAlerted)를 level>=2 조건 없이 걸어둬서, 관심(1)·
@@ -4171,8 +4204,19 @@ async function main() {
   // 둘 다 하루 한 번만(반복 발송 금지, alert_kind로 확인).
   const kind = decideAlertKind({
     res, seasonLog, targetIso, kstHour, maxAlerted, recentGroundTs, recentMetar,
-    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, todayIso: nowDisplay.slice(0, 10),
+    monitor24hEnabled: MONITOR_24H_ENABLED, snowHit, icing, todayIso: todayDisplayIso,
   });
+
+  // [늦은 해소 알림 보완, 2026-12-28] 정오를 넘겨 targetIso가 "내일"이 된 뒤에도 "오늘" 아침
+  // 경보의 해소를 놓치지 않게, res·kind(내일 기준)와 완전히 독립된 두 번째 판단을 추가한다
+  // — 같은 실행에서 내일 첫 경보(kind)가 있어도 둘 다 정상 발송된다(decideTodayLateResolve 참고).
+  const todayResolveRes = decideTodayLateResolve({
+    isManual, monitor24hEnabled: MONITOR_24H_ENABLED, targetIso, todayIso: todayDisplayIso,
+    kstHour, seasonLog, recentGroundTs,
+  });
+  const todayResolveMsg = todayResolveRes
+    ? [buildResolvedMessage(todayResolveRes, nowHHMM, { late: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]
+    : null;
 
   // [알림 줄이기, 2026-12-28] 판정 근거(build2Message)는 더 이상 카톡으로 보내지 않는다(자동·
   // 수동 모두) — 근거는 결빙예측 페이지(그래프)에서 직접 확인. build1Message 1통만 발송.
@@ -4200,6 +4244,13 @@ async function main() {
   }
   // kind === 'morning_persist'(아침 결빙 지속)는 더 이상 카톡을 보내지 않는다 — messages를
   // null로 두어 아래 !messages 분기가 판정 기록에만 남기도록 한다(요청 사항).
+
+  // [늦은 해소 알림 보완, 2026-12-28] 내일 판정(kind)이 메시지를 안 만들었어도(messages=null)
+  // 오늘 치 늦은 해소가 있으면 보내야 하므로 여기서 합친다 — 그래야 아래 !messages 조기 반환이
+  // 오늘 해소까지 막지 않는다. 내일 첫 경보가 같이 있으면 한 실행에서 두 메시지 모두 나간다.
+  if (todayResolveMsg) {
+    messages = (messages || []).concat([todayResolveMsg]);
+  }
 
   // 참고자료 수집은 운영 판정·발송과 분리된 참고용 계산이라 우선순위가 낮다(판정→친구 발송→
   // 나에게 발송→판정 기록→이상 알림 순으로 지키고, 예산이 모자라면 이것부터 자른다) —
@@ -4266,6 +4317,9 @@ async function main() {
     await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 토큰 갱신 실패: ${e.message}`, nowDisplay);
     const refF = await maybeCollectReferenceData();
     appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
+    if (todayResolveRes) {
+      appendIcingLog(todayResolveRes, false, 'morning_resolved', false, nowDisplay, null, null, icing, { meSent: false, friendsSent: null }, undefined, undefined);
+    }
     fail(`카카오 토큰 갱신 실패: ${e.message}`);
     return;
   }
@@ -4334,6 +4388,12 @@ async function main() {
 
   // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다.
   appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
+  // [늦은 해소 알림 보완, 2026-12-28] 오늘 치 늦은 해소는 내일 판정과 별도 기록(target=오늘
+  // 날짜, alert_kind='morning_resolved')으로 남긴다 — 내일의 initial·해소 상태(위 호출)에는
+  // 전혀 영향을 주지 않는다. 같은 배치로 함께 보냈으므로 발송 성공 여부도 같은 sentOverall을 쓴다.
+  if (todayResolveRes) {
+    appendIcingLog(todayResolveRes, false, 'morning_resolved', sentOverall, nowDisplay, null, null, icing, { meSent, friendsSent }, undefined, undefined);
+  }
 
   // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로 처리한다.
   if (!meSent) {
@@ -4388,7 +4448,7 @@ module.exports = {
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
-  buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind,
+  buildDaytimeSnowMessage, alertKindSentForTarget, morningStillIcyFromObs, decideAlertKind, decideTodayLateResolve,
   isInMonitorWindow, MONITOR_24H_ENABLED, weatherErrorKind, weatherErrorCode, fetchBukbusanGround,
   detectStaleGroundStreak, GROUND_STALE_STREAK_HOURS, GROUND_STALE_TA_RANGE_C,
   resolveAsosGroundReading,
