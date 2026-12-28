@@ -65,8 +65,14 @@ check('시크릿 누락(KMA)은 여전히 fail()', SRC.includes("if (!kmaKey) fa
 check('시크릿 누락(카카오)은 여전히 fail()', SRC.includes("fail('KAKAO_REST_KEY / KAKAO_CLIENT_SECRET / KAKAO_REFRESH_TOKEN 시크릿을 확인하세요.');"));
 check('카카오 재시도 래퍼 전체 실패는 여전히 fail()', SRC.includes('fail(`${label} 실패 — 발송하지 않고 종료합니다.`);'));
 check('카카오 토큰 갱신 실패는 여전히 fail()', SRC.includes('fail(`카카오 토큰 갱신 실패: ${e.message}`);'));
-check('카카오 "나에게" 발송 실패는 여전히 fail()', SRC.includes('fail(`카카오 메시지 전송 실패("나에게"): ${meError ? meError.message : \'unknown\'}`);'));
-check('친구 발송 전체 실패는 여전히 fail()', SRC.includes('fail(`친구 발송 전체 실패(${friendsSent.failCount}명, 코드 ${codes})`);'));
+// [늦은 해소 알림 보완 3차, 2026-12-28] 내일 판정·오늘 늦은 해소 그룹이 서로 독립적으로
+// 발송·기록되도록 바뀌면서, "나에게"·친구 전체 실패도 그룹별로 각자 자기 결과(tomorrowResult·
+// todayResolveResult)만 보고 라벨(내일 판정/오늘 늦은 해소)을 붙여 fail()한다(한쪽 실패가
+// 다른 쪽 발송 성공 여부를 가리지 않게).
+check('카카오 "나에게" 발송 실패(내일 판정)는 여전히 fail()', SRC.includes('fail(`카카오 메시지 전송 실패("나에게", 내일 판정): ${tomorrowResult.meError ? tomorrowResult.meError.message : \'unknown\'}`);'));
+check('카카오 "나에게" 발송 실패(오늘 늦은 해소)는 여전히 fail()', SRC.includes('fail(`카카오 메시지 전송 실패("나에게", 오늘 늦은 해소): ${todayResolveResult.meError ? todayResolveResult.meError.message : \'unknown\'}`);'));
+check('친구 발송 전체 실패(내일 판정)는 여전히 fail()', SRC.includes('fail(`친구 발송 전체 실패(내일 판정, ${tomorrowResult.friendsSent.failCount}명, 코드 ${codes})`);'));
+check('친구 발송 전체 실패(오늘 늦은 해소)는 여전히 fail()', SRC.includes('fail(`친구 발송 전체 실패(오늘 늦은 해소, ${todayResolveResult.friendsSent.failCount}명, 코드 ${codes})`);'));
 check('main() 예기치 못한 예외는 여전히 fail()', SRC.includes('main().catch(e => fail(e && e.message ? e.message : String(e)));'));
 
 // 4) 실제 fail( 호출(주석 제외) 개수가 위 7건 + 정의부 1건(함수 선언)으로 정확히 맞아떨어지는지
@@ -83,7 +89,10 @@ const totalFailMentions = (SRC.match(/\bfail\(/g) || []).length;
 const failCallCount = totalFailMentions - KNOWN_FAIL_COMMENT_MENTIONS.length;
 check('주석 속 fail() 언급이 정확히 3건(새 주석 추가 시 알아채기 위함)',
   KNOWN_FAIL_COMMENT_MENTIONS.every(s => SRC.includes(s)));
-check('실제 fail( 호출 횟수가 예상(8 = 함수 선언 1 + 실제 호출 7)과 일치(주석 제외)', failCallCount === 8, `실제=${failCallCount}`);
+// [늦은 해소 알림 보완 3차, 2026-12-28] 내일 판정·오늘 늦은 해소의 "나에게"·친구 전체 실패가
+// 각자 2건씩(총 4건)으로 나뉘면서 실제 호출이 7 -> 9건으로 늘었다(기존 공유 2건 -> 그룹별 4건,
+// 순증가 +2).
+check('실제 fail( 호출 횟수가 예상(10 = 함수 선언 1 + 실제 호출 9)과 일치(주석 제외)', failCallCount === 10, `실제=${failCallCount}`);
 
 // 5) ran 출력은 icingRunJudge 호출 이전에 이미 true로 설정돼 있어 — 기상청 실패로 조기 return해도
 //    커밋 단계(always() && ran=='true')가 판정 기록·실황 캐시를 그대로 집어간다.

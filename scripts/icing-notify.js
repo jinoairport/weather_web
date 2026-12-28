@@ -1647,9 +1647,14 @@ function windowKeyOf(executedAt, halfHourGranularity) {
    재시도할 수 있다.
    halfHourGranularity(=MONITOR_24H_ENABLED일 때만 true로 호출)를 주면 "시" 대신 "30분 구간"
    (:00~:29 / :30~:59) 단위로 비교한다 — false/미지정이면 기존 1시간 단위 그대로. */
+// [늦은 해소 알림 보완 2차, 2026-12-28] is_supplementary(오늘 치 늦은 해소처럼, 이번 실행의
+// "본 판정 대상"이 아닌 다른 날짜에 곁다리로 남기는 기록)는 "이 구간에 이미 본 판정을 했는가"
+// 판단에서 제외한다 — 안 그러면 한 실행이 기록을 2건(내일 판정 + 오늘 해소) 남길 때
+// findLatestSuccessInWindow가 배열 뒤쪽(오늘 해소, forecast_base_date 없음)을 집어
+// hasNewerForecastPublished 비교가 깨진다.
 function alreadyRanThisHour(log, nowDisplay, halfHourGranularity) {
   const nowKey = windowKeyOf(nowDisplay, halfHourGranularity);
-  return log.some(e => !e.is_manual && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey);
+  return log.some(e => !e.is_manual && !e.is_supplementary && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey);
 }
 
 /* [10분 간격 전환, ②] 같은 구간 안에 이미 성공 판정(alreadyRanThisHour=true)이 있을 때,
@@ -1660,7 +1665,7 @@ function findLatestSuccessInWindow(log, nowDisplay, halfHourGranularity) {
   const nowKey = windowKeyOf(nowDisplay, halfHourGranularity);
   let best = null;
   (log || []).forEach(e => {
-    if (!e.is_manual && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey) best = e;
+    if (!e.is_manual && !e.is_supplementary && e.level != null && windowKeyOf(e.executed_at, halfHourGranularity) === nowKey) best = e;
   });
   return best;
 }
@@ -2330,7 +2335,7 @@ function collectSurfaceTempMatches(icing, nowMs, overrides) {
 }
 
 
-function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit) {
+function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, shadowMetar, icing, sendDetail, weatherRetry, snowHit, isSupplementary) {
   const file = path.join(LOG_DIR, `${winterSeasonLabel(res.target)}.json`);
   fs.mkdirSync(LOG_DIR, { recursive: true });
   let log = [];
@@ -2342,6 +2347,11 @@ function appendIcingLog(res, isManual, alertKind, sent, nowDisplay, grid9576, sh
   log.push({
     executed_at: nowDisplay,
     is_manual: isManual,
+    // [늦은 해소 알림 보완 2차, 2026-12-28] 이번 실행의 "본 판정 대상"이 아닌 다른 날짜에
+    // 곁다리로 남기는 기록(오늘 치 늦은 해소 등)인지 표시 — alreadyRanThisHour·
+    // findLatestSuccessInWindow가 이 값을 보고 제외한다(중복 실행 판단에 영향 없게).
+    // hit_summary는 이 entries의 level이 항상 0이라 애초에 level>=2 집계에 걸리지 않는다.
+    is_supplementary: !!isSupplementary,
     target: res.target,
     level: res.level, level_name: res.level_name,
     types: res.types, downgrade_types: res.downgrade_types,
@@ -4220,9 +4230,9 @@ async function main() {
 
   // [알림 줄이기, 2026-12-28] 판정 근거(build2Message)는 더 이상 카톡으로 보내지 않는다(자동·
   // 수동 모두) — 근거는 결빙예측 페이지(그래프)에서 직접 확인. build1Message 1통만 발송.
-  let messages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
+  let tomorrowMessages = null; // [[text, buttonTitle, link], ...] — 순서대로 연달아 발송
   if (isManual) {
-    messages = res.level >= 2
+    tomorrowMessages = res.level >= 2
       ? [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]]
       : [[buildCalmMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'initial') {
@@ -4230,27 +4240,20 @@ async function main() {
     // — 스위치가 켜진 뒤에야, 기존 판정이 아니라 AI 보정만으로 '주의'가 된 경우 1통
     // (buildAiCorrectedMessage)으로 대체된다.
     const aiOnlyUpgrade = !!(res.ai && res.ai.applied);
-    messages = aiOnlyUpgrade
+    tomorrowMessages = aiOnlyUpgrade
       ? [[buildAiCorrectedMessage(res), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]]
       : [[build1Message(res, icing), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'escalate' || kind === 'cleanup' || kind === 're_escalate') {
-    messages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+    tomorrowMessages = [[buildReassessMessage(res, prior, nowHHMM, kstHour), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'daytime_snow') {
-    messages = [[buildDaytimeSnowMessage(snowHit, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+    tomorrowMessages = [[buildDaytimeSnowMessage(snowHit, nowHHMM), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'morning_reicing') {
-    messages = [[buildMorningPersistMessage(res, nowHHMM, icing, { reicing: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+    tomorrowMessages = [[buildMorningPersistMessage(res, nowHHMM, icing, { reicing: true }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   } else if (kind === 'morning_resolved') {
-    messages = [[buildResolvedMessage(res, nowHHMM, { late: kstHour >= 11 }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
+    tomorrowMessages = [[buildResolvedMessage(res, nowHHMM, { late: kstHour >= 11 }), '결빙예측 페이지', linkWithSentTime(LINK, nowHHMM)]];
   }
-  // kind === 'morning_persist'(아침 결빙 지속)는 더 이상 카톡을 보내지 않는다 — messages를
-  // null로 두어 아래 !messages 분기가 판정 기록에만 남기도록 한다(요청 사항).
-
-  // [늦은 해소 알림 보완, 2026-12-28] 내일 판정(kind)이 메시지를 안 만들었어도(messages=null)
-  // 오늘 치 늦은 해소가 있으면 보내야 하므로 여기서 합친다 — 그래야 아래 !messages 조기 반환이
-  // 오늘 해소까지 막지 않는다. 내일 첫 경보가 같이 있으면 한 실행에서 두 메시지 모두 나간다.
-  if (todayResolveMsg) {
-    messages = (messages || []).concat([todayResolveMsg]);
-  }
+  // kind === 'morning_persist'(아침 결빙 지속)는 더 이상 카톡을 보내지 않는다 — tomorrowMessages를
+  // null로 두어 아래 로직이 판정 기록에만 남기도록 한다(요청 사항).
 
   // 참고자료 수집은 운영 판정·발송과 분리된 참고용 계산이라 우선순위가 낮다(판정→친구 발송→
   // 나에게 발송→판정 기록→이상 알림 순으로 지키고, 예산이 모자라면 이것부터 자른다) —
@@ -4275,7 +4278,14 @@ async function main() {
     return collectLowPriorityReferenceData(icing, target, res, nowMs);
   };
 
-  if (!messages) {
+  // [늦은 해소 알림 — 독립 발송/기록, 2026-12-28 재수정] 내일 판정(tomorrowMessages·kind·res,
+  // target=targetIso)과 오늘 늦은 해소(todayResolveMsg·todayResolveRes, target=todayDisplayIso)는
+  // 완전히 분리된 메시지로 다룬다 — 한쪽의 발송 성공이 다른 쪽을 sent=true로 만들면 안 된다
+  // (alertKindSentForTarget이 target+alert_kind+sent로 재시도 여부를 가리므로, 공유하면 한쪽이
+  // 성공한 걸 핑계로 다른 쪽을 영영 재시도 안 하거나 반대로 영원히 재시도하는 문제가 생긴다).
+  // tomorrowMessages가 없어도(보낼 내일 알림이 없어도) 내일 판정은 매 실행 항상 기록한다 —
+  // "늦은 해소만 보낸 실행에서 내일 판정 기록은 sent=false로 남을 것".
+  if (!tomorrowMessages && !todayResolveMsg) {
     if (kind === 'suppressed_after_morning') {
       console.log(`발송: 아침 창(00~08시) 지난 뒤 새 경보 억제(단계 ${res.level_name}) — 기록만 남기고 보내지 않음`);
     } else if (kind === 'morning_persist') {
@@ -4318,60 +4328,72 @@ async function main() {
     const refF = await maybeCollectReferenceData();
     appendIcingLog(res, isManual, kind, false, nowDisplay, refF.grid9576, refF.shadowMetar, icing, { meSent: false, friendsSent: null }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
     if (todayResolveRes) {
-      appendIcingLog(todayResolveRes, false, 'morning_resolved', false, nowDisplay, null, null, icing, { meSent: false, friendsSent: null }, undefined, undefined);
+      appendIcingLog(todayResolveRes, false, 'morning_resolved', false, nowDisplay, null, null, icing, { meSent: false, friendsSent: null }, undefined, undefined, true);
     }
     fail(`카카오 토큰 갱신 실패: ${e.message}`);
     return;
   }
 
-  // 친구(현장) 발송을 먼저 시도 — "나에게" 발송과 완전히 독립적(한쪽 실패가 다른 쪽을 막지 않음).
-  // friendsSent: null(대상 자체가 아님, sendToFriends=false) | {total, successCount, failCount, failCodes}
-  let friendsSent = null;
-  if (sendToFriends) {
-    const totals = { total: 0, successCount: 0, failCount: 0, failCodes: [] };
-    for (const [text, buttonTitle, link] of messages) {
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        const r = await withKakaoRetry(
-          () => sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids, link),
-          '친구 발송', () => { networkIssueDetected = true; },
+  // [요청 1·2] 메시지 그룹별로 친구·나에게 발송을 독립적으로 수행한다(각자 자기 메시지만
+  // withKakaoRetry로 감싸므로, 한쪽 재시도가 다른 쪽을 다시 보내지 않는다). 순서는 내일 경보
+  // 먼저, 늦은 해소가 그다음(요청 2) — 두 그룹 다 있을 때만 의미 있고, 하나만 있으면 그것만 돈다.
+  const sendMessageGroup = async (label, msgs) => {
+    let friendsSent = null;
+    if (sendToFriends) {
+      const totals = { total: 0, successCount: 0, failCount: 0, failCodes: [] };
+      for (const [text, buttonTitle, link] of msgs) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const r = await withKakaoRetry(
+            () => sendKakaoFriendMessage(accessToken, text, buttonTitle, excludeUuids, link),
+            `친구 발송(${label})`, () => { networkIssueDetected = true; },
+          );
+          totals.total += r.total;
+          totals.successCount += r.successCount;
+          totals.failCount += r.failCount;
+          totals.failCodes.push(...r.failCodes);
+        } catch (e) {
+          totals.failCount += 1; // 친구 목록 조회 자체가 실패하는 등 인원수를 알 수 없는 전체 실패
+          totals.failCodes.push(e.message);
+        }
+      }
+      friendsSent = totals;
+      console.log(`친구 발송(${label}): 대상 ${totals.total}명, 성공 ${totals.successCount}, 실패 ${totals.failCount}`);
+      if (totals.failCount > 0) {
+        const codes = Array.from(new Set(totals.failCodes)).join(', ');
+        const allFailed = totals.total > 0 && totals.successCount === 0;
+        await sendAnomalyAlert(
+          kakaoRestKey, kakaoClientSecret, kakaoRefreshToken,
+          allFailed ? '친구 발송 전체 실패' : '친구 발송 일부 실패',
+          `${allFailed ? '친구 발송 전체 실패' : '친구 발송 일부 실패'}(${label}, ${totals.failCount}명, 코드 ${codes})`, nowDisplay,
         );
-        totals.total += r.total;
-        totals.successCount += r.successCount;
-        totals.failCount += r.failCount;
-        totals.failCodes.push(...r.failCodes);
-      } catch (e) {
-        totals.failCount += 1; // 친구 목록 조회 자체가 실패하는 등 인원수를 알 수 없는 전체 실패
-        totals.failCodes.push(e.message);
       }
     }
-    friendsSent = totals;
-    console.log(`친구 발송: 대상 ${totals.total}명, 성공 ${totals.successCount}, 실패 ${totals.failCount}`);
-    if (totals.failCount > 0) {
-      const codes = Array.from(new Set(totals.failCodes)).join(', ');
-      const allFailed = totals.total > 0 && totals.successCount === 0;
-      await sendAnomalyAlert(
-        kakaoRestKey, kakaoClientSecret, kakaoRefreshToken,
-        allFailed ? '친구 발송 전체 실패' : '친구 발송 일부 실패',
-        `${allFailed ? '친구 발송 전체 실패' : '친구 발송 일부 실패'}(${totals.failCount}명, 코드 ${codes})`, nowDisplay,
-      );
-    }
-  }
 
-  // "나에게" 발송 — 친구 발송 결과와 무관하게 독립적으로 시도한다.
-  let meSent = false;
-  let meError = null;
-  try {
-    await withKakaoRetry(async () => {
-      for (const [text, buttonTitle, link] of messages) {
-        // eslint-disable-next-line no-await-in-loop
-        await sendKakaoMemo(accessToken, text, buttonTitle, link);
-      }
-    }, '나에게 발송', () => { networkIssueDetected = true; });
-    meSent = true;
-  } catch (e) {
-    meError = e;
-    await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 발송 실패("나에게"): ${e.message}`, nowDisplay);
+    let meSent = false;
+    let meError = null;
+    try {
+      await withKakaoRetry(async () => {
+        for (const [text, buttonTitle, link] of msgs) {
+          // eslint-disable-next-line no-await-in-loop
+          await sendKakaoMemo(accessToken, text, buttonTitle, link);
+        }
+      }, `나에게 발송(${label})`, () => { networkIssueDetected = true; });
+      meSent = true;
+    } catch (e) {
+      meError = e;
+      await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '카카오 발송 실패', `카카오 발송 실패("나에게", ${label}): ${e.message}`, nowDisplay);
+    }
+    return { meSent, meError, friendsSent };
+  };
+
+  let tomorrowResult = { meSent: false, meError: null, friendsSent: null };
+  if (tomorrowMessages) {
+    tomorrowResult = await sendMessageGroup('내일 판정', tomorrowMessages);
+  }
+  let todayResolveResult = { meSent: false, meError: null, friendsSent: null };
+  if (todayResolveMsg) {
+    todayResolveResult = await sendMessageGroup('오늘 늦은 해소', [todayResolveMsg]);
   }
 
   // 참고 자료 수집(METAR 실측 등)·(95,76) 시험 판정·공항 METAR 그림자 판정은 운영 판정·카톡
@@ -4382,27 +4404,54 @@ async function main() {
   const ref = await maybeCollectReferenceData();
   const grid9576 = ref.grid9576, shadowMetar = ref.shadowMetar;
 
-  // sent: 친구·나에게 어느 한쪽이라도 성공하면 true(대상자 0명으로 끝난 친구 발송은 실패로 보지 않음)
-  const friendsAllFailed = sendToFriends && friendsSent && friendsSent.total > 0 && friendsSent.successCount === 0;
-  const sentOverall = meSent || (sendToFriends && friendsSent ? friendsSent.successCount > 0 : false);
+  // [요청 1] sent는 그룹별로 독립 계산 — 내일 쪽만 실패해도(또는 그 반대) 성공한 쪽의 기록은
+  // 그대로 true로 남고, 실패한 쪽만 false로 남아 다음 실행이 그 쪽만 정확히 재시도한다.
+  const tomorrowFriendsAllFailed = !!tomorrowMessages && sendToFriends
+    && tomorrowResult.friendsSent && tomorrowResult.friendsSent.total > 0 && tomorrowResult.friendsSent.successCount === 0;
+  const tomorrowSentOverall = tomorrowMessages
+    ? (tomorrowResult.meSent || (sendToFriends && tomorrowResult.friendsSent ? tomorrowResult.friendsSent.successCount > 0 : false))
+    : false;
+  const todayFriendsAllFailed = !!todayResolveMsg && sendToFriends
+    && todayResolveResult.friendsSent && todayResolveResult.friendsSent.total > 0 && todayResolveResult.friendsSent.successCount === 0;
+  const todaySentOverall = todayResolveMsg
+    ? (todayResolveResult.meSent || (sendToFriends && todayResolveResult.friendsSent ? todayResolveResult.friendsSent.successCount > 0 : false))
+    : false;
 
-  // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다.
-  appendIcingLog(res, isManual, isManual ? null : kind, sentOverall, nowDisplay, grid9576, shadowMetar, icing, { meSent, friendsSent }, { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit);
+  // 기록은 실패 처리(exit 1) 여부와 무관하게 항상 먼저 남긴다 — 내일 판정은 매 실행 항상 기록.
+  appendIcingLog(
+    res, isManual, isManual ? null : kind, tomorrowSentOverall, nowDisplay, grid9576, shadowMetar, icing,
+    { meSent: tomorrowMessages ? tomorrowResult.meSent : null, friendsSent: tomorrowMessages ? tomorrowResult.friendsSent : null },
+    { attempts: weatherRetryAttempts, recovered: weatherRetryRecovered, details: weatherRetryDetails }, snowHit,
+  );
   // [늦은 해소 알림 보완, 2026-12-28] 오늘 치 늦은 해소는 내일 판정과 별도 기록(target=오늘
-  // 날짜, alert_kind='morning_resolved')으로 남긴다 — 내일의 initial·해소 상태(위 호출)에는
-  // 전혀 영향을 주지 않는다. 같은 배치로 함께 보냈으므로 발송 성공 여부도 같은 sentOverall을 쓴다.
+  // 날짜, alert_kind='morning_resolved', is_supplementary=true)으로 남긴다 — 내일의 initial·
+  // 해소 상태(위 호출)에는 전혀 영향을 주지 않고, 중복 실행 판단에도 끼어들지 않는다.
   if (todayResolveRes) {
-    appendIcingLog(todayResolveRes, false, 'morning_resolved', sentOverall, nowDisplay, null, null, icing, { meSent, friendsSent }, undefined, undefined);
+    appendIcingLog(
+      todayResolveRes, false, 'morning_resolved', todaySentOverall, nowDisplay, null, null, icing,
+      { meSent: todayResolveResult.meSent, friendsSent: todayResolveResult.friendsSent },
+      undefined, undefined, true,
+    );
   }
 
-  // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로 처리한다.
-  if (!meSent) {
-    fail(`카카오 메시지 전송 실패("나에게"): ${meError ? meError.message : 'unknown'}`);
+  // "나에게" 실패 또는 친구 전원 실패(대상자가 있었는데 전원 실패)는 실행 실패(빨간불)로
+  // 처리한다 — 두 그룹 중 하나라도 실패하면 실행 자체를 실패로 보고한다.
+  if (tomorrowMessages && !tomorrowResult.meSent) {
+    fail(`카카오 메시지 전송 실패("나에게", 내일 판정): ${tomorrowResult.meError ? tomorrowResult.meError.message : 'unknown'}`);
     return;
   }
-  if (friendsAllFailed) {
-    const codes = Array.from(new Set(friendsSent.failCodes)).join(', ');
-    fail(`친구 발송 전체 실패(${friendsSent.failCount}명, 코드 ${codes})`);
+  if (todayResolveMsg && !todayResolveResult.meSent) {
+    fail(`카카오 메시지 전송 실패("나에게", 오늘 늦은 해소): ${todayResolveResult.meError ? todayResolveResult.meError.message : 'unknown'}`);
+    return;
+  }
+  if (tomorrowFriendsAllFailed) {
+    const codes = Array.from(new Set(tomorrowResult.friendsSent.failCodes)).join(', ');
+    fail(`친구 발송 전체 실패(내일 판정, ${tomorrowResult.friendsSent.failCount}명, 코드 ${codes})`);
+    return;
+  }
+  if (todayFriendsAllFailed) {
+    const codes = Array.from(new Set(todayResolveResult.friendsSent.failCodes)).join(', ');
+    fail(`친구 발송 전체 실패(오늘 늦은 해소, ${todayResolveResult.friendsSent.failCount}명, 코드 ${codes})`);
     return;
   }
 }

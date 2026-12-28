@@ -604,5 +604,105 @@ function check(name, cond, detail) {
   check('10f. 오늘 경보 없음 -> 적용 안 됨(null)', r5 === null, `r5=${r5}`);
 }
 
+// ---- [11] [알림 줄이기 보완 3차, 2026-12-28] 늦은 해소(오늘)·내일 판정의 발송 결과가 서로
+//      독립적으로 기록되는지 — main()은 각 그룹을 appendIcingLog에 자기 자신의 sent로만 남기므로,
+//      다음 실행이 decideAlertKind·decideTodayLateResolve로 그 로그를 다시 읽었을 때 "실패한
+//      쪽만" 재발송 대상이 되고 "성공한 쪽"은 재발송 대상에서 빠지는지를 로그 상태로 직접 검증한다
+//      (main() 자체는 export되지 않아 직접 호출할 수 없으므로, main()이 appendIcingLog에 쓸
+//      것과 동일한 모양의 로그를 구성해 "다음 실행"을 재현하는 방식으로 확인한다).
+{
+  const todayIso = '2026-12-28';
+  const tomorrowIso = '2026-12-29';
+  const resTomorrow = { level: 2, level_name: '주의', types: ['증발냉각'], downgrade_types: [], target: tomorrowIso, ai: { applied: false } };
+  const groundRealWarm = { source: 'real', value: 0.8, ageHours: 0.3 };
+
+  // 11a. 해소(오늘) 성공 + 내일 경보(initial) 실패(sent:false)로 기록된 상태 ->
+  //      다음 실행: 내일 경보는 재발송(initial), 오늘 해소는 재발송 없음(null)
+  {
+    const seasonLog = [
+      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }, // 오늘 아침 경보(이전에 이미 보냈던 전제)
+      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true }, // 늦은 해소 성공
+      { target: tomorrowIso, sent: false, is_manual: false, level: 2, alert_kind: 'initial' }, // 내일 경보 발송 실패
+    ];
+    const maxAlertedTomorrow = 0; // sent:false라 maxAlertedLevel 계산 시 반영 안 됨(재발송 대상)
+    const kindTomorrow = decideAlertKind({
+      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: maxAlertedTomorrow,
+      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('11a-1. 내일 경보 실패 기록 -> 다음 실행 재발송(initial)', kindTomorrow === 'initial', `kind=${kindTomorrow}`);
+
+    const resolveToday = decideTodayLateResolve({
+      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+      seasonLog, recentGroundTs: groundRealWarm,
+    });
+    check('11a-2. 오늘 해소 성공 기록 -> 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
+  }
+
+  // 11b. 반대: 내일 경보 성공(sent:true) + 오늘 해소 실패(sent:false)로 기록된 상태 ->
+  //      다음 실행: 내일 경보는 재발송 없음(이미 그 단계 도달), 오늘 해소는 재발송(지면 영상 유지 시)
+  {
+    const seasonLog = [
+      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+      { target: todayIso, sent: false, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true }, // 늦은 해소 실패
+      { target: tomorrowIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' }, // 내일 경보 성공
+    ];
+    const maxAlertedTomorrow = 2; // sent:true라 이미 2로 반영됨 -> 같은 단계면 재발송 없음
+    const kindTomorrow = decideAlertKind({
+      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: maxAlertedTomorrow,
+      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('11b-1. 내일 경보 성공 기록 -> 같은 단계, 재발송 없음(null)', kindTomorrow === null, `kind=${kindTomorrow}`);
+
+    const resolveToday = decideTodayLateResolve({
+      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+      seasonLog, recentGroundTs: groundRealWarm,
+    });
+    check('11b-2. 오늘 해소 실패 기록 -> 다음 실행 재발송(해소 반환)', !!resolveToday && resolveToday.target === todayIso, `resolveToday=${JSON.stringify(resolveToday)}`);
+  }
+
+  // 11c. 늦은 해소만 보낸 실행(내일은 보낼 내용 자체가 없음, 이미 정상) -> 내일 판정 로그는
+  //      sent:false로 남고(요청 3), 오늘 해소는 sent:true로 독립 기록 -> 다음 실행에서 내일은
+  //      여전히 아무것도 안 보내고(정상 유지), 오늘 해소는 재발송 없음
+  {
+    const seasonLog = [
+      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true },
+      { target: tomorrowIso, sent: false, is_manual: false, level: 1, alert_kind: null }, // 내일은 정상(보낼 것 없음), sent:false로 기록됨
+    ];
+    const resTomorrowNormal = { level: 1, level_name: '정상', types: [], downgrade_types: [], target: tomorrowIso, ai: { applied: false } };
+    const kindTomorrow = decideAlertKind({
+      res: resTomorrowNormal, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: 0,
+      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('11c-1. 내일 정상(보낼 것 없음) -> 다음도 null', kindTomorrow === null, `kind=${kindTomorrow}`);
+
+    const resolveToday = decideTodayLateResolve({
+      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+      seasonLog, recentGroundTs: groundRealWarm,
+    });
+    check('11c-2. 오늘 해소 이미 성공 -> 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
+  }
+
+  // 11d. 둘 다 성공 -> 다음 실행에서 둘 다 재발송 없음
+  {
+    const seasonLog = [
+      { target: todayIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+      { target: todayIso, sent: true, is_manual: false, level: 0, alert_kind: 'morning_resolved', is_supplementary: true },
+      { target: tomorrowIso, sent: true, is_manual: false, level: 2, alert_kind: 'initial' },
+    ];
+    const kindTomorrow = decideAlertKind({
+      res: resTomorrow, seasonLog, targetIso: tomorrowIso, kstHour: 12, maxAlerted: 2,
+      recentGroundTs: groundRealWarm, monitor24hEnabled: true, snowHit: { trigger: false }, todayIso,
+    });
+    check('11d-1. 둘 다 성공 -> 내일 재발송 없음(null)', kindTomorrow === null, `kind=${kindTomorrow}`);
+
+    const resolveToday = decideTodayLateResolve({
+      isManual: false, monitor24hEnabled: true, targetIso: tomorrowIso, todayIso, kstHour: 12,
+      seasonLog, recentGroundTs: groundRealWarm,
+    });
+    check('11d-2. 둘 다 성공 -> 오늘 해소 재발송 없음(null)', resolveToday === null, `resolveToday=${JSON.stringify(resolveToday)}`);
+  }
+}
+
 console.log(`\n합계: ${allPass ? '전부 PASS' : '일부 FAIL'}`);
 process.exit(allPass ? 0 : 1);
