@@ -382,7 +382,7 @@ const AIRPORTS = [
   /* 서울특별시 강서구 오쇠동 */
   { name: '김포',     code: 'GMP', city: '서울', location: '강서구 오쇠동', nx: 58,  ny: 127, dept: '토목조경부', icao: 'RKSS', midFcst: '11B00000', midTa: '11B10101', wrnCity: '서울',  wrnKeys: ['서울서남권', ['강서구','서울'], '서울'] },
   /* 제주특별자치도 제주시 용담2동 */
-  { name: '제주',     code: 'CJU', city: '제주', location: '제주시 용담2동', nx: 53,  ny: 39,  dept: '토목부',     icao: 'RKPC', midFcst: '11G00000', midTa: '11G00201', wrnCity: '제주',  wrnKeys: ['제주시북부', '제주시', '제주'] },
+  { name: '제주',     code: 'CJU', city: '제주', location: '제주시 용담2동', nx: 53,  ny: 39,  dept: '토목부',     icao: 'RKPC', midFcst: '11G00000', midTa: '11G00201', wrnCity: '제주',  wrnKeys: ['제주도북부', '제주시', '제주'] },
   /* 부산광역시 강서구 대저2동 */
   { name: '김해',     code: 'PUS', city: '부산', location: '강서구 대저2동', nx: 96,  ny: 76,  dept: '토목부',     icao: 'RKPK', midFcst: '11H20000', midTa: '11H20201', wrnCity: '부산',  wrnKeys: ['부산서부', ['강서구','부산'], '부산'] },
   /* 대구광역시 북구·동구 경계 */
