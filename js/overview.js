@@ -824,10 +824,36 @@ function wrnLevelRank(lv) {
   return (lv === '중대경보') ? 4 : (lv === '경보') ? 3 : (lv === '주의보') ? 2 : (lv === '예비특보') ? 1 : 0;
 }
 
-/* 도명 약어 → 전체명 맵 (KMA t6: 약어·전체명 혼용 → 둘 다 체크) */
-var _PROV_ALIAS = { '경남':'경상남도','경북':'경상북도','전남':'전라남도','전북':'전라북도','충남':'충청남도','충북':'충청북도' };
-/* 광역시/특별시 이름 — 다른 도의 괄호 목록 안에도 동명이시로 등장할 수 있어 최상위(괄호 밖) 매칭만 허용 */
-var _METRO_SET  = { '서울':1,'부산':1,'대구':1,'인천':1,'광주':1,'대전':1,'울산':1,'세종':1 };
+/* 도/광역시 약어·정식명칭·개정 명칭을 모두 같은 광역으로 인식 (js/api.js _REGION_GROUPS와 동일)
+   KMA t6: 약어(경남)·전체명(경상남도)·개정 명칭(강원특별자치도 등) 혼용 → 모두 체크 */
+var _REGION_GROUPS = [
+  ['서울', '서울특별시'],
+  ['부산', '부산광역시'],
+  ['대구', '대구광역시'],
+  ['인천', '인천광역시'],
+  ['광주', '광주광역시'],
+  ['대전', '대전광역시'],
+  ['울산', '울산광역시'],
+  ['세종', '세종특별자치시'],
+  ['경기', '경기도'],
+  ['강원', '강원도', '강원특별자치도', '강원자치도'],
+  ['충북', '충청북도'],
+  ['충남', '충청남도'],
+  ['전북', '전라북도', '전북자치도', '전북특별자치도'],
+  ['전남', '전라남도'],
+  ['경북', '경상북도'],
+  ['경남', '경상남도'],
+  ['제주', '제주도', '제주특별자치도'],
+];
+function _regionGroupOf(k) {
+  for (var i = 0; i < _REGION_GROUPS.length; i++) { if (_REGION_GROUPS[i].indexOf(k) !== -1) return _REGION_GROUPS[i]; }
+  return null;
+}
+var _ALL_REGION_VARIANTS = (function() {
+  var set = {};
+  _REGION_GROUPS.forEach(function(g) { g.forEach(function(v) { set[v] = true; }); });
+  return set;
+})();
 /* 괄호 깊이 인식 쉼표 분리 — '부산(부산중부, 부산서부)'를 하나의 세그먼트로 유지 */
 function splitRegion(s) {
   var segs = [], depth = 0, cur = '';
@@ -843,16 +869,22 @@ function splitRegion(s) {
 }
 
 /* 공항-region 매칭 구체성 점수(0 = 불일치) — js/api.js matchCityInRegion과 동일 로직
-   [제외·포함 문구 재설계, 2026-12-30] wrnKeys를 세 종류로 분류한다.
-    - 광역 키: _PROV_ALIAS/_METRO_SET에 있는 도/광역시 이름(예: '부산','전남') — 지역 전체.
+   [제외·포함 문구 재설계, 2026-12-30 / 광역 별칭·교차 매칭 보완, 2026-12-29] wrnKeys를
+   세 종류로 분류한다.
+    - 광역 키: _REGION_GROUPS에 있는 도/광역시 이름(예: '부산','전남') — 지역 전체. 같은
+      광역의 약어·정식명칭·개정 명칭(부산=부산광역시, 전북=전라북도=전북자치도=
+      전북특별자치도 등)은 모두 같은 광역으로 인식한다.
     - 소재 키: 공항이 실제로 위치한 구·시·군·읍면과 그 예보구역(예: 김해의 '강서구'·
       '부산서부'). [구,광역시] 쌍의 첫 요소도 소재 키.
     - 참고용 키: 소재는 아니지만 인접·관련 지역이라 더 넓게 잡아 둔 이름(예: 포항경주의
       '경주', 양양의 '양양산지') — wrnKeys에서 요소 1개짜리 배열(예: ['경주'])로 표시.
    규칙: "광역(목록 제외)"은 소재 키가 목록에 있을 때만 해당 없음(참고용 키 제외는 영향 없음),
    "광역(목록)"(제외 아님)은 광역이 아닌 키(소재+참고용)가 목록에 있으면 해당, 괄호 없는
-   광역/소재/참고 키 그대로는 해당. 그 외 모호한 형식은 특보를 놓치지 않도록 비광역 키가
-   문장 어딘가에 그대로 나타나면 해당으로 처리(기존 동작과 동일한 완화). */
+   광역/소재/참고 키 그대로는 해당. top이 다른 광역으로 명확히 식별되면(_REGION_GROUPS에
+   있지만 우리 공항의 광역이 아님) 같은 이름의 구가 소재 키에 있어도 매칭하지 않는다(서울
+   (강서구)가 김해에, 부산(강서구)가 김포에 매칭되지 않도록). 그 외 모호한 형식은 특보를
+   놓치지 않도록 비광역 키가 문장 어딘가에 그대로 나타나면 해당으로 처리(기존 동작과 동일한
+   완화). */
 function aptMatchSpec(apt, region) {
   var keys = apt.wrnKeys && apt.wrnKeys.length ? apt.wrnKeys : [apt.wrnCity || ''];
   var homeKeys = [], refKeys = [], metroKeys = [];
@@ -865,12 +897,23 @@ function aptMatchSpec(apt, region) {
       return;
     }
     if (!k) return;
-    if (_PROV_ALIAS[k] || _METRO_SET[k]) metroKeys.push(k); else homeKeys.push(k);
+    if (_regionGroupOf(k)) metroKeys.push(k); else homeKeys.push(k);
   });
   var nonMetroKeys = homeKeys.concat(refKeys);
-  function metroFullName(k) { return _PROV_ALIAS[k] || k; }
   function topMatchesMetro(top) {
-    return metroKeys.some(function(m) { return top === m || top === metroFullName(m); });
+    return metroKeys.some(function(m) { var g = _regionGroupOf(m); return g && g.indexOf(top) !== -1; });
+  }
+  /* top 앞부분이 어느 광역(또는 그 변형 명칭)인지 식별 — "부산 강서구"처럼 광역명 뒤에
+     구체 지역이 공백으로 이어지는 경우까지 인식한다. */
+  function topInfo(top) {
+    var trimmed = top.trim();
+    if (_ALL_REGION_VARIANTS[trimmed]) return { region: trimmed, rest: '' };
+    var sp = trimmed.indexOf(' ');
+    if (sp > 0) {
+      var head = trimmed.slice(0, sp);
+      if (_ALL_REGION_VARIANTS[head]) return { region: head, rest: trimmed.slice(sp + 1).trim() };
+    }
+    return { region: null, rest: trimmed };
   }
   function longestOf(arr) {
     return arr.slice().sort(function(a, b) { return b.length - a.length; })[0];
@@ -882,37 +925,41 @@ function aptMatchSpec(apt, region) {
     var top = seg.replace(/\([^()]*\)/g, '').replace(/[()]/g, '').trim();
     var isExcl = !!bm && /제외\s*$/.test(bm[1].trim());
     var segSpec = 0;
+    var ti = topInfo(top);
+    var blocked = !!ti.region && (!topMatchesMetro(ti.region) || (ti.rest !== '' && nonMetroKeys.indexOf(ti.rest) === -1));
 
-    if (bm) {
-      var listRaw = bm[1].replace(/\s*제외\s*$/, '').trim();
-      var list = listRaw ? listRaw.split(/\s*,\s*/).map(function(s) { return s.trim(); }) : [];
-      if (topMatchesMetro(top)) {
-        if (isExcl) {
-          var homeExcluded = homeKeys.some(function(h) {
-            return list.some(function(e) { return e && (e === h || h.startsWith(e)); });
-          });
-          if (!homeExcluded) {
-            var mk = longestOf(metroKeys.filter(function(m) { return top === m || top === metroFullName(m); }));
-            segSpec = mk.length;
+    if (!blocked) {
+      if (bm) {
+        var listRaw = bm[1].replace(/\s*제외\s*$/, '').trim();
+        var list = listRaw ? listRaw.split(/\s*,\s*/).map(function(s) { return s.trim(); }) : [];
+        if (ti.region) {
+          if (isExcl) {
+            var homeExcluded = homeKeys.some(function(h) {
+              return list.some(function(e) { return e && (e === h || h.startsWith(e)); });
+            });
+            if (!homeExcluded) {
+              var mk = longestOf(metroKeys.filter(function(m) { var g = _regionGroupOf(m); return g && g.indexOf(ti.region) !== -1; }));
+              segSpec = mk.length;
+            }
+          } else {
+            var hitKey = longestOf(nonMetroKeys.filter(function(nk) { return list.indexOf(nk) !== -1; }));
+            if (hitKey) segSpec = hitKey.length * 2;
           }
         } else {
-          var hitKey = longestOf(nonMetroKeys.filter(function(nk) { return list.indexOf(nk) !== -1; }));
-          if (hitKey) segSpec = hitKey.length * 2;
+          var hit2 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
+          if (hit2) segSpec = hit2.length * 2;
         }
       } else {
-        var hit2 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
-        if (hit2) segSpec = hit2.length * 2;
-      }
-    } else {
-      var homeHit = longestOf(nonMetroKeys.filter(function(nk) { return top === nk; }));
-      if (homeHit) {
-        segSpec = homeHit.length * 2;
-      } else if (topMatchesMetro(top)) {
-        var mk2 = longestOf(metroKeys.filter(function(m) { return top === m || top === metroFullName(m); }));
-        segSpec = mk2.length;
-      } else {
-        var hit3 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
-        if (hit3) segSpec = hit3.length * 2;
+        var homeHit = longestOf(nonMetroKeys.filter(function(nk) { return top === nk; }));
+        if (homeHit) {
+          segSpec = homeHit.length * 2;
+        } else if (ti.region) {
+          var mk2 = longestOf(metroKeys.filter(function(m) { var g = _regionGroupOf(m); return g && g.indexOf(ti.region) !== -1; }));
+          segSpec = mk2.length;
+        } else {
+          var hit3 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
+          if (hit3) segSpec = hit3.length * 2;
+        }
       }
     }
 
