@@ -3205,11 +3205,13 @@ async function checkKeyExpiry(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken
 }
 
 /* ===================== 점검 결과 미입력 알림 =====================
-   하루 10시 실행에서만 1회: 전날 새벽 판정(발송 기준, maxAlertedLevel — 실제로 카톡이 나간
-   최고 단계)이 '위험'(3) 또는 '주의'(2, AI 단독 상향 포함)였는데, 그 대상일의 점검 결과
-   입력(Apps Script doGet)이 전혀 없으면 카톡 1통. REMINDER_ENABLED=false면 기능 전체 꺼짐.
-   doGet 조회 자체가 실패하면(네트워크 오류 등) "기록 없음"으로 단정하지 않고 그냥 조용히
-   끝낸다 — 입력했는데 조회만 실패해 잘못 독촉하는 걸 막기 위함. */
+   [기준일 전날->당일 전환, 2026-12-29] 하루 10시 실행에서만 1회: 오늘(대상일) 새벽 판정
+   (발송 기준, maxAlertedLevel — 실제로 카톡이 나간 최고 단계)이 '위험'(3) 또는 '주의'(2,
+   AI 단독 상향 포함)였는데, 오늘 날짜의 점검 결과 입력(Apps Script doGet)이 전혀 없으면
+   카톡 1통. 오늘 대상 알림이 없었으면(전날 것이 주의 이상이었어도) 보내지 않는다 — 전날
+   것은 이미 그 전날 10시 실행에서 다뤘으므로 다시 묻지 않음. REMINDER_ENABLED=false면
+   기능 전체 꺼짐. doGet 조회 자체가 실패하면(네트워크 오류 등) "기록 없음"으로 단정하지
+   않고 그냥 조용히 끝낸다 — 입력했는데 조회만 실패해 잘못 독촉하는 걸 막기 위함. */
 const REMINDER_ENABLED = true;
 const REMINDER_LOG_PATH = path.join(ROOT, 'data', 'checkin-reminder-log.json');
 
@@ -3249,16 +3251,16 @@ async function checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kaka
   const reminderLogPath = o.reminderLogPath || REMINDER_LOG_PATH;
   const enabled = o.reminderEnabled !== undefined ? o.reminderEnabled : REMINDER_ENABLED;
   if (!enabled || kstHour !== 10) return;
-  const yesterdayIso = icing.icingFmtDateTime(nowMs - 86400000).slice(0, 10);
-  const seasonLog = o.seasonLog || loadSeasonLog(yesterdayIso);
-  const maxLevel = maxAlertedLevel(seasonLog, yesterdayIso);
+  const todayIso = icing.icingFmtDateTime(nowMs).slice(0, 10);
+  const seasonLog = o.seasonLog || loadSeasonLog(todayIso);
+  const maxLevel = maxAlertedLevel(seasonLog, todayIso);
   if (maxLevel < 2) {
-    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 발송 단계 ${maxLevel}, 주의 미만)`);
+    console.log(`점검 결과 미입력 알림: 건너뜀(${todayIso} 발송 단계 ${maxLevel}, 주의 미만)`);
     return;
   }
   const reminderLog = loadReminderLog(reminderLogPath);
-  if (reminderAlreadySent(reminderLog, yesterdayIso)) {
-    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 이미 발송함)`);
+  if (reminderAlreadySent(reminderLog, todayIso)) {
+    console.log(`점검 결과 미입력 알림: 건너뜀(${todayIso} 이미 발송함)`);
     return;
   }
   let records;
@@ -3268,20 +3270,20 @@ async function checkFieldCheckReminder(nowMs, icing, kstHour, kakaoRestKey, kaka
     console.log(`점검 결과 미입력 알림: doGet 조회 실패(독촉 오발송 방지를 위해 보내지 않음) — ${e && e.message ? e.message : e}`);
     return;
   }
-  const hasRecord = records.some(r => r.date === yesterdayIso);
+  const hasRecord = records.some(r => r.date === todayIso);
   if (hasRecord) {
-    console.log(`점검 결과 미입력 알림: 건너뜀(${yesterdayIso} 점검 기록 있음)`);
+    console.log(`점검 결과 미입력 알림: 건너뜀(${todayIso} 점검 기록 있음)`);
     return;
   }
   const levelName = (ICING_LEVEL_NAMES_FOR_REMINDER[maxLevel]) || String(maxLevel);
-  const [, mo, d] = yesterdayIso.split('-').map(Number);
-  const text = `[점검 결과 미입력] ${mo}/${d}(${reminderDowKo(yesterdayIso)}) 「${levelName}」 — 점검 결과(결빙 유무·위치) 입력 바랍니다`;
+  const [, mo, d] = todayIso.split('-').map(Number);
+  const text = `[점검 결과 미입력] 오늘(${mo}/${d} ${reminderDowKo(todayIso)}) 새벽 「${levelName}」 — 점검 결과(결빙 유무·위치) 입력 바랍니다`;
   try {
     const accessToken = await refreshKakaoToken(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken);
     await sendKakaoMemo(accessToken, text, '결빙예측 페이지', LINK);
-    reminderLog.push({ target: yesterdayIso, sent_at: icing.icingFmtDateTime(nowMs), level: maxLevel });
+    reminderLog.push({ target: todayIso, sent_at: icing.icingFmtDateTime(nowMs), level: maxLevel });
     saveReminderLog(reminderLog, reminderLogPath);
-    console.log(`점검 결과 미입력 알림 발송: ${yesterdayIso}(${levelName})`);
+    console.log(`점검 결과 미입력 알림 발송: ${todayIso}(${levelName})`);
   } catch (e) {
     console.log(`점검 결과 미입력 알림 발송 실패(최선 노력이었음): ${e && e.message ? e.message : String(e)}`);
   }

@@ -2125,6 +2125,33 @@ function setupChartInteraction(j){
 const CHECKIN_URL = "https://script.google.com/macros/s/AKfycbw1HSQtVf2DgALC9dTyhc6vdAcdPYGRcJkc3R5hj7vb3QWenJG9zmseAHZ7tApSnYYQ9A/exec";
 const CI_LEVEL_NAME = ["정상","관심","주의","위험"];
 
+/* [대상일 기준 판정단계 저장, 2026-12-29] 점검 결과에 저장하는 판정단계·ai_only는 화면에
+   지금 떠 있는 판정(currentJudge, 보통 "다음 판정 대상일" 기준)이 아니라, 사용자가 고른
+   "대상일"에 실제로 카톡이 나간 알림의 최고 단계를 기준으로 한다(scripts/icing-notify.js
+   maxAlertedLevel과 같은 규칙 — sent && !is_manual인 기록 중 최고 level, ai_applied는 그
+   최고 단계를 만든 기록의 값). 그날 발송 기록이 없으면 0(정상)·ai_only=false.
+   fetchSeasonLogSafe가 실패(null)하면 호출부가 currentJudge 기준 기존 방식으로 대신 쓴다. */
+function ciMaxAlertedInfo(log, targetIso){
+  let max = 0, aiOnly = false;
+  (log || []).forEach(e => {
+    if (e.target === targetIso && e.sent && !e.is_manual && e.level > max) {
+      max = e.level;
+      aiOnly = !!e.ai_applied;
+    }
+  });
+  return { level: max, aiOnly };
+}
+async function ciLevelInfoForDate(dateIso){
+  const log = await fetchSeasonLogSafe(dateIso);
+  if (!log) return null;
+  return ciMaxAlertedInfo(log, dateIso);
+}
+async function ciUpdateLevelDisplay(dateIso){
+  const el = document.getElementById("ci-level-display");
+  const info = await ciLevelInfoForDate(dateIso);
+  el.textContent = CI_LEVEL_NAME[info ? info.level : (currentJudge ? currentJudge.level : 0)];
+}
+
 /* 입력 토큰은 더 이상 페이지 코드에 하드코딩하지 않는다(공개 저장소에 토큰 노출 방지).
    이 기기의 localStorage에 한 번 물어서 기억해 두고(두 입력 폼이 공유), 토큰 오류 응답이
    오면 기억한 값을 지우고 다음 저장 시도에서 다시 묻는다. */
@@ -2206,12 +2233,14 @@ function ciOpenForm(){
   form.hidden = false;
   toggle.setAttribute("aria-expanded","true");
   toggle.textContent = "점검 결과 입력 ▾";
-  document.getElementById("ci-level-display").textContent = CI_LEVEL_NAME[currentJudge ? currentJudge.level : 0];
   if (opening && !ciPrefilled) {
-    document.getElementById("ci-date").value = target || "";
+    // [대상일 기본값, 2026-12-29] judge()의 target(정오 이후 내일로 바뀜)이 아니라 오늘
+    // KST 날짜로 고정 — 12시 이후에도 내일로 바뀌지 않게.
+    document.getElementById("ci-date").value = icingFmtDateTime(icingKstNowMs()).slice(0,10);
     document.getElementById("ci-name").value = (() => { try { return localStorage.getItem("ci_name") || ""; } catch(e){ return ""; } })();
     ciPrefilled = true;
   }
+  ciUpdateLevelDisplay(document.getElementById("ci-date").value);
 }
 function ciCloseForm(){
   const form = document.getElementById("checkin-form");
@@ -2223,6 +2252,10 @@ function ciCloseForm(){
 document.getElementById("checkin-toggle").addEventListener("click", () => {
   const form = document.getElementById("checkin-form");
   if (form.hidden) ciOpenForm(); else ciCloseForm();
+});
+// [대상일 변경, 2026-12-29] 대상일을 바꾸면 화면의 판정단계 표시도 같이 바뀌게
+document.getElementById("ci-date").addEventListener("change", () => {
+  ciUpdateLevelDisplay(document.getElementById("ci-date").value);
 });
 document.querySelectorAll("#ci-ice button").forEach(b=>b.addEventListener("click", () => {
   document.querySelectorAll("#ci-ice button").forEach(x=>x.classList.remove("sel"));
@@ -2252,10 +2285,6 @@ document.getElementById("ci-submit").addEventListener("click", async () => {
   }
   const btn = document.getElementById("ci-submit");
   const date = document.getElementById("ci-date").value;
-  const level = currentJudge ? currentJudge.level : 0;
-  // AI 보정으로만 올라간 판정인지(기존 규칙만으로는 정상·관심) — 판정 기록과 함께 자동 저장,
-  // 점검 결과 입력 자체는 judge()에 영향 없음(검증·집계용 참고자료).
-  const aiOnly = !!(currentJudge && currentJudge.ai && currentJudge.ai.applied);
   const memo = document.getElementById("ci-memo").value.trim();
   const name = document.getElementById("ci-name").value.trim();
   if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
@@ -2263,6 +2292,15 @@ document.getElementById("ci-submit").addEventListener("click", async () => {
   if (!ciSelected.actionSummary) { result.className = "ci-result fail"; result.textContent = "조치 요약을 선택하세요(필수)."; return; }
   const checkinToken = ciEnsureToken();
   if (!checkinToken) { result.className = "ci-result fail"; result.textContent = "입력 토큰이 필요합니다."; return; }
+
+  // [대상일 기준 저장, 2026-12-29] 화면의 currentJudge(보통 "다음 판정" 대상)가 아니라,
+  // 고른 대상일에 실제로 발송된 알림의 최고 단계로 저장. 조회 실패 시에만 기존 방식(현재
+  // 화면 판정)으로 대체 — 저장을 막지 않는다.
+  const fallbackLevel = currentJudge ? currentJudge.level : 0;
+  const fallbackAiOnly = !!(currentJudge && currentJudge.ai && currentJudge.ai.applied);
+  const dateInfo = await ciLevelInfoForDate(date);
+  const level = dateInfo ? dateInfo.level : fallbackLevel;
+  const aiOnly = dateInfo ? dateInfo.aiOnly : fallbackAiOnly;
 
   const payload = {
     token: checkinToken, date, level, ai_only: aiOnly, ice: ciSelected.ice,
