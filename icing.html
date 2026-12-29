@@ -463,7 +463,7 @@ tr.pr td{color:var(--rain);font-weight:600}
 
 <script src="js/apikey.js"></script>
 <script src="js/config.js"></script>
-<script src="js/data.js?v=20261230b"></script>
+<script src="js/data.js?v=20261230c"></script>
 <script src="js/api.js?v=20261230c"></script>
 <script src="js/icing.js?v=20261224a"></script>
 <script>
@@ -2277,60 +2277,67 @@ document.querySelectorAll("#ci-action-summary button").forEach(b=>b.addEventList
 }));
 
 document.getElementById("ci-submit").addEventListener("click", async () => {
-  const result = document.getElementById("ci-result");
-  if (replayDateParam()) {
-    result.className = "ci-result fail";
-    result.textContent = "과거 사례 재현 화면에서는 점검 결과를 저장할 수 없습니다.";
-    return;
-  }
   const btn = document.getElementById("ci-submit");
-  const date = document.getElementById("ci-date").value;
-  const memo = document.getElementById("ci-memo").value.trim();
-  const name = document.getElementById("ci-name").value.trim();
-  if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
-  if (!ciSelected.ice) { result.className = "ci-result fail"; result.textContent = "결빙 여부를 선택하세요(필수)."; return; }
-  if (!ciSelected.actionSummary) { result.className = "ci-result fail"; result.textContent = "조치 요약을 선택하세요(필수)."; return; }
-  const checkinToken = ciEnsureToken();
-  if (!checkinToken) { result.className = "ci-result fail"; result.textContent = "입력 토큰이 필요합니다."; return; }
-
-  // [대상일 기준 저장, 2026-12-29] 화면의 currentJudge(보통 "다음 판정" 대상)가 아니라,
-  // 고른 대상일에 실제로 발송된 알림의 최고 단계로 저장. 조회 실패 시에만 기존 방식(현재
-  // 화면 판정)으로 대체 — 저장을 막지 않는다.
-  const fallbackLevel = currentJudge ? currentJudge.level : 0;
-  const fallbackAiOnly = !!(currentJudge && currentJudge.ai && currentJudge.ai.applied);
-  const dateInfo = await ciLevelInfoForDate(date);
-  const level = dateInfo ? dateInfo.level : fallbackLevel;
-  const aiOnly = dateInfo ? dateInfo.aiOnly : fallbackAiOnly;
-
-  const payload = {
-    token: checkinToken, date, level, ai_only: aiOnly, ice: ciSelected.ice,
-    locations: Array.from(ciSelected.loc), actions: Array.from(ciSelected.action),
-    action_summary: ciSelected.actionSummary,
-    memo, name,
-  };
-  const key = JSON.stringify(payload);
-  if (key === ciLastSavedKey) {
-    result.className = "ci-result fail";
-    result.textContent = "바로 앞과 같은 내용입니다 — 내용을 바꾼 뒤 다시 저장하세요.";
-    return;
-  }
-
+  const result = document.getElementById("ci-result");
+  // [중복 저장 방지, 2026-12-29] 대상일 단계 조회(ciLevelInfoForDate)처럼 시간이 걸리는
+  // 작업 전에 즉시 버튼을 막아 빠른 연속 클릭에도 1건만 저장되게 한다. disabled 버튼은
+  // 실제 화면에서 클릭 자체가 안 먹지만, 이 가드는 핸들러를 직접 두 번 호출하는 경우
+  // (자동 테스트 등)에도 똑같이 막아 준다.
+  if (btn.disabled) return;
   btn.disabled = true;
   result.className = "ci-result";
   result.textContent = "저장 중…";
   try {
-    await postCheckin(payload);
-    ciLastSavedKey = key;
-    try { if (name) localStorage.setItem("ci_name", name); } catch(e){ /* 저장 공간 문제는 무시 */ }
-    result.className = "ci-result ok";
-    result.textContent = `저장 완료 — ${date} ${CI_LEVEL_NAME[level]} / ${ciSelected.ice}`;
-  } catch (e) {
-    const reason = ciClassifyError(e);
-    if (ciIsTokenError(e)) ciSetStoredToken(null);
-    result.className = "ci-result fail";
-    result.textContent = reason === "토큰 오류"
-      ? "입력 토큰이 올바르지 않습니다 — 다시 저장을 눌러 토큰을 다시 입력하세요."
-      : `저장 실패 — ${reason} (다시 시도하세요)`;
+    if (replayDateParam()) {
+      result.className = "ci-result fail";
+      result.textContent = "과거 사례 재현 화면에서는 점검 결과를 저장할 수 없습니다.";
+      return;
+    }
+    const date = document.getElementById("ci-date").value;
+    const memo = document.getElementById("ci-memo").value.trim();
+    const name = document.getElementById("ci-name").value.trim();
+    if (!date) { result.className = "ci-result fail"; result.textContent = "대상일을 입력하세요."; return; }
+    if (!ciSelected.ice) { result.className = "ci-result fail"; result.textContent = "결빙 여부를 선택하세요(필수)."; return; }
+    if (!ciSelected.actionSummary) { result.className = "ci-result fail"; result.textContent = "조치 요약을 선택하세요(필수)."; return; }
+    const checkinToken = ciEnsureToken();
+    if (!checkinToken) { result.className = "ci-result fail"; result.textContent = "입력 토큰이 필요합니다."; return; }
+
+    // [대상일 기준 저장, 2026-12-29] 화면의 currentJudge(보통 "다음 판정" 대상)가 아니라,
+    // 고른 대상일에 실제로 발송된 알림의 최고 단계로 저장. 조회 실패 시에만 기존 방식(현재
+    // 화면 판정)으로 대체 — 저장을 막지 않는다.
+    const fallbackLevel = currentJudge ? currentJudge.level : 0;
+    const fallbackAiOnly = !!(currentJudge && currentJudge.ai && currentJudge.ai.applied);
+    const dateInfo = await ciLevelInfoForDate(date);
+    const level = dateInfo ? dateInfo.level : fallbackLevel;
+    const aiOnly = dateInfo ? dateInfo.aiOnly : fallbackAiOnly;
+
+    const payload = {
+      token: checkinToken, date, level, ai_only: aiOnly, ice: ciSelected.ice,
+      locations: Array.from(ciSelected.loc), actions: Array.from(ciSelected.action),
+      action_summary: ciSelected.actionSummary,
+      memo, name,
+    };
+    const key = JSON.stringify(payload);
+    if (key === ciLastSavedKey) {
+      result.className = "ci-result fail";
+      result.textContent = "바로 앞과 같은 내용입니다 — 내용을 바꾼 뒤 다시 저장하세요.";
+      return;
+    }
+
+    try {
+      await postCheckin(payload);
+      ciLastSavedKey = key;
+      try { if (name) localStorage.setItem("ci_name", name); } catch(e){ /* 저장 공간 문제는 무시 */ }
+      result.className = "ci-result ok";
+      result.textContent = `저장 완료 — ${date} ${CI_LEVEL_NAME[level]} / ${ciSelected.ice}`;
+    } catch (e) {
+      const reason = ciClassifyError(e);
+      if (ciIsTokenError(e)) ciSetStoredToken(null);
+      result.className = "ci-result fail";
+      result.textContent = reason === "토큰 오류"
+        ? "입력 토큰이 올바르지 않습니다 — 다시 저장을 눌러 토큰을 다시 입력하세요."
+        : `저장 실패 — ${reason} (다시 시도하세요)`;
+    }
   } finally {
     btn.disabled = false;
   }
