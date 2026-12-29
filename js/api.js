@@ -259,26 +259,6 @@ var MARITIME_WARN_TITLES = ['풍랑', '해일', '지진해일'];
 /* KMA API: t6 region이 약어(경남)·전체명(경상남도) 혼용 → 둘 다 체크 */
 var _PROV_ALIAS = { '경남':'경상남도','경북':'경상북도','전남':'전라남도','전북':'전라북도','충남':'충청남도','충북':'충청북도' };
 var _METRO_SET  = { '서울':1,'부산':1,'대구':1,'인천':1,'광주':1,'대전':1,'울산':1,'세종':1 };
-function _kwInRegion(kw, full, top, isExcl) {
-  if (_PROV_ALIAS[kw]) return top.includes(_PROV_ALIAS[kw]) || top.includes(kw);
-  if (_METRO_SET[kw])  return top.includes(kw);
-  if (!isExcl) return full.includes(kw);
-  /* 제외형: '부산(부산동부 제외)' 처리
-     - kw가 제외 목록에 있거나 제외 항목의 하위 단위면 → 불일치
-     - kw가 부모 지역(top)의 하위 구역이고 제외되지 않았으면 → 일치
-     예) kw='부산서부', top='부산', 제외='부산동부' → 일치 ✓
-         kw='부산동부', 제외='부산동부' → 불일치 ✓
-         kw='사천읍',  top='경상남도', 제외='사천' → 불일치('사천읍'.startsWith('사천')) ✓ */
-  var em = full.match(/\(([^)]+제외)\)/);
-  if (em) {
-    var exclPart = em[1].replace(/\s*제외$/, '').trim();
-    var exclList = exclPart.split(/\s*,\s*/);
-    if (exclList.some(function(e) { e = e.trim(); return e && (e === kw || kw.startsWith(e)); })) return false;
-    var topTokens = top.trim().split(/\s+/);
-    if (topTokens.some(function(t) { return t.length >= 2 && kw.startsWith(t); })) return true;
-  }
-  return top.includes(kw);
-}
 /* 괄호 깊이 인식 쉼표 분리 — '부산(부산중부, 부산서부)'를 하나의 세그먼트로 유지 */
 function splitRegion(s) {
   var segs = [], depth = 0, cur = '';
@@ -339,44 +319,85 @@ function wrnLevelRank(lv) {
   return lv === '중대경보' ? 4 : lv === '경보' ? 3 : lv === '주의보' ? 2 : lv === '예비특보' ? 1 : 0;
 }
 
-/* 지역 문자열에서 선택 공항(wrnKeys) 매칭 spec + 대표 표시 지역명 계산 (세그먼트 단위 검사) */
+/* 지역 문자열에서 선택 공항(wrnKeys) 매칭 spec + 대표 표시 지역명 계산 (세그먼트 단위 검사)
+   [제외·포함 문구 재설계, 2026-12-30] wrnKeys를 세 종류로 분류해 둔다.
+    - 광역 키: _PROV_ALIAS/_METRO_SET에 있는 도/광역시 이름(예: '부산','전남') — 지역 전체.
+    - 소재 키: 공항이 실제로 위치한 구·시·군·읍면과 그 예보구역(예: 김해의 '강서구'·
+      '부산서부'). [구,광역시] 쌍의 첫 요소도 소재 키.
+    - 참고용 키: 소재는 아니지만 인접·관련 지역이라 더 넓게 잡아 둔 이름(예: 포항경주의
+      '경주', 양양의 '양양산지') — wrnKeys에서 요소 1개짜리 배열(예: ['경주'])로 표시.
+   규칙(사람이 준 지시 그대로):
+    - "광역(목록 제외)": 소재 키가 목록에 있으면 해당 없음, 없으면 해당(광역 전체 매칭).
+      참고용 키가 제외돼도 소재는 그대로이므로 해당 유지(포항이 '경주 제외'에 영향받지 않음).
+    - "광역(목록)"(제외 아님): 광역 키가 아닌 키(소재+참고용)가 목록에 있으면 해당.
+    - 괄호 없는 "광역" 또는 소재/참고 키 그대로: 해당.
+    - 그 외(괄호 안 광역이 우리 도/광역시가 아니거나, 도명이 사전에 없는 경우 등) 모호한
+      형식은 특보를 놓치지 않도록 비광역 키가 문장 어딘가에 그대로 나타나면 해당으로
+      처리한다(기존 동작과 동일한 완화 — 확실치 않으면 해당으로). */
 function matchCityInRegion(keyArr, region) {
   var best = { spec: 0, area: '' };
-  /* [제외 문구 수정, 2026-12-30] keyArr 안에 이 공항이 실제로 속한 구(wrnKeys의 [구,광역시]
-     쌍, 예: 김해 ['강서구','부산'])가 있으면 그 구 이름을 기억해 둔다 — '부산' 같은 광역시급
-     키나 '부산서부' 같은 예보구역 키나 전부 결국 이 구를 가리키는 매칭이므로, 그 구가 이번
-     세그먼트의 제외 목록에 있으면 어떤 키로도 매칭시키지 않는다(해당 없음). 다른 구만 제외된
-     경우는 이 구가 제외 목록에 없으니 기존대로 매칭한다(해당). */
-  var district = null;
+  var homeKeys = [], refKeys = [], metroKeys = [];
   keyArr.forEach(function(k) {
-    if (Array.isArray(k) && k.length === 2) district = k[0];
+    if (Array.isArray(k)) {
+      if (k.length === 1) { if (k[0]) refKeys.push(k[0]); } else if (k.length === 2) {
+        if (k[0]) homeKeys.push(k[0]);
+        if (k[1]) metroKeys.push(k[1]);
+      }
+      return;
+    }
+    if (!k) return;
+    if (_PROV_ALIAS[k] || _METRO_SET[k]) metroKeys.push(k); else homeKeys.push(k);
   });
+  var nonMetroKeys = homeKeys.concat(refKeys);
+  function metroFullName(k) { return _PROV_ALIAS[k] || k; }
+  function topMatchesMetro(top) {
+    return metroKeys.some(function(m) { return top === m || top === metroFullName(m); });
+  }
+  function longestOf(arr) {
+    return arr.slice().sort(function(a, b) { return b.length - a.length; })[0];
+  }
+
   splitRegion(region).forEach(function(seg) {
+    var bm = seg.match(/\(([^)]*)\)/);
     var top = seg.replace(/\([^()]*\)/g, '').replace(/[()]/g, '').trim();
-    var isExcl = /제외/.test(seg);
-    if (isExcl && district) {
-      var em = seg.match(/\(([^)]+제외)\)/);
-      if (em) {
-        var exclList = em[1].replace(/\s*제외$/, '').trim().split(/\s*,\s*/).map(function(e) { return e.trim(); });
-        if (exclList.some(function(e) { return e && (e === district || district.startsWith(e)); })) return; // 이 세그먼트는 공항 지역과 무관
+    var isExcl = !!bm && /제외\s*$/.test(bm[1].trim());
+    var segSpec = 0, segKey = '';
+
+    if (bm) {
+      var listRaw = bm[1].replace(/\s*제외\s*$/, '').trim();
+      var list = listRaw ? listRaw.split(/\s*,\s*/).map(function(s) { return s.trim(); }) : [];
+      if (topMatchesMetro(top)) {
+        if (isExcl) {
+          var homeExcluded = homeKeys.some(function(h) {
+            return list.some(function(e) { return e && (e === h || h.startsWith(e)); });
+          });
+          if (!homeExcluded) {
+            var mk = longestOf(metroKeys.filter(function(m) { return top === m || top === metroFullName(m); }));
+            segSpec = mk.length; segKey = mk;
+          }
+        } else {
+          var hitKey = longestOf(nonMetroKeys.filter(function(nk) { return list.indexOf(nk) !== -1; }));
+          if (hitKey) { segSpec = hitKey.length * 2; segKey = hitKey; }
+        }
+      } else {
+        var hit2 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
+        if (hit2) { segSpec = hit2.length * 2; segKey = hit2; }
+      }
+    } else {
+      var homeHit = longestOf(nonMetroKeys.filter(function(nk) { return top === nk; }));
+      if (homeHit) {
+        segSpec = homeHit.length * 2; segKey = homeHit;
+      } else if (topMatchesMetro(top)) {
+        var mk2 = longestOf(metroKeys.filter(function(m) { return top === m || top === metroFullName(m); }));
+        segSpec = mk2.length; segKey = mk2;
+      } else {
+        var hit3 = longestOf(nonMetroKeys.filter(function(nk) { return nk.length >= 2 && seg.indexOf(nk) !== -1; }));
+        if (hit3) { segSpec = hit3.length * 2; segKey = hit3; }
       }
     }
-    var segSpec = 0, segKey = '';
-    keyArr.forEach(function(kw) {
-      var s = 0, key = '';
-      if (Array.isArray(kw)) {
-        s = kw.every(function(k) { return k && _kwInRegion(k, seg, top, isExcl); })
-          ? kw.reduce(function(sum, k) { return sum + k.length; }, 0) : 0;
-        key = kw[0] || '';
-      } else {
-        if (!kw || !_kwInRegion(kw, seg, top, isExcl)) return;
-        s = (_PROV_ALIAS[kw] || _METRO_SET[kw]) ? kw.length : kw.length * 2;
-        key = kw;
-      }
-      if (s > segSpec) { segSpec = s; segKey = key; }
-    });
+
     if (segSpec > best.spec) {
-      /* 제외형 세그먼트: 표시 area는 매칭된 구체 키워드로 대체 (예: '부산(부산동부 제외)' → '부산서부') */
+      /* 제외형 세그먼트: 표시 area는 매칭된 구체 키워드로 대체 (예: '부산(부산동부 제외)' → '부산') */
       best = { spec: segSpec, area: (isExcl && segKey) ? segKey : seg.trim() };
     }
   });

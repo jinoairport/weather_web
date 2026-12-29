@@ -396,7 +396,7 @@ const AIRPORTS = [
   /* 전라남도 무안군 망운면 */
   { name: '무안',     code: 'MWX', city: '전남', location: '무안군 망운면', nx: 51,  ny: 72,  dept: '',           icao: 'RKJB', midFcst: '11F20000', midTa: '11F20401', wrnCity: '무안',  wrnKeys: ['망운면', '무안', '전남'] },
   /* 경상북도 포항시 남구 동해면 (경주시와 경계) */
-  { name: '포항경주', code: 'KPO', city: '포항', location: '남구 동해면',   nx: 104, ny: 95,  dept: '',           icao: 'RKTH', midFcst: '11H10000', midTa: '11H10101', wrnCity: '포항',  wrnKeys: ['동해면', '포항', '경주', '경북'] },
+  { name: '포항경주', code: 'KPO', city: '포항', location: '남구 동해면',   nx: 104, ny: 95,  dept: '',           icao: 'RKTH', midFcst: '11H10000', midTa: '11H10101', wrnCity: '포항',  wrnKeys: ['동해면', '포항', ['경주'], '경북'] },
   /* 전라북도 군산시 옥서면 */
   { name: '군산',     code: 'KUV', city: '전북', location: '군산시 옥서면', nx: 55,  ny: 92,  dept: '',           icao: 'RKJK', midFcst: '11F10000', midTa: '11F10201', wrnCity: '군산',  wrnKeys: ['옥서면', '군산', '전북'] },
   /* 강원특별자치도 원주시 호저면 */
@@ -404,7 +404,7 @@ const AIRPORTS = [
   /* 경상남도 사천시 사천읍 */
   { name: '사천',     code: 'HIN', city: '경남', location: '사천시 사천읍', nx: 81,  ny: 72,  dept: '',           icao: 'RKPS', midFcst: '11H20000', midTa: '11H20701', wrnCity: '사천',  wrnKeys: ['사천읍', '사천', '경남'] },
   /* 강원특별자치도 양양군 손양면 (영동) */
-  { name: '양양',     code: 'YNY', city: '강원', location: '양양군 손양면', nx: 90,  ny: 139, dept: '',           icao: 'RKNY', midFcst: '11D20000', midTa: '11D20401', wrnCity: '양양',  wrnKeys: ['손양면', '양양평지', '양양산지', '양양', '강원영동', '강원'] },
+  { name: '양양',     code: 'YNY', city: '강원', location: '양양군 손양면', nx: 90,  ny: 139, dept: '',           icao: 'RKNY', midFcst: '11D20000', midTa: '11D20401', wrnCity: '양양',  wrnKeys: ['손양면', '양양평지', ['양양산지'], '양양', '강원영동', '강원'] },
   /* 울산광역시 북구 화봉동 */
   { name: '울산',     code: 'USN', city: '울산', location: '북구 화봉동',   nx: 103, ny: 86,  dept: '',           icao: 'RKPU', midFcst: '11H20000', midTa: '11H20101', wrnCity: '울산',  wrnKeys: [['북구','울산'], '울산동부', '울산'] },
 ];

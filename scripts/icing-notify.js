@@ -2607,15 +2607,23 @@ function shouldRequestAutoRetryRun(isManual, autoRetryDepth) {
 }
 
 function requestAutoRetryRun(isManual, autoRetryDepth, reasonLabel) {
+  // [2026-12-30 수정] GH_PAT(개인 토큰) 대신 워크플로 기본 GITHUB_TOKEN을 쓴다 — GitHub는
+  // GITHUB_TOKEN으로 발생한 이벤트는 재귀적 워크플로 실행을 막지만 workflow_dispatch는
+  // 예외로 명시돼 있어(공식 문서) actions: write 권한만 있으면 같은 워크플로의 새 실행을
+  // 정상적으로 요청할 수 있다 — 추가 PAT 없이 저장소 기본 토큰 권한(permissions.actions:
+  // write, dist/.github/workflows/icing-notify.yml)만으로 충분하다.
+  // 이 함수는 항상 main()의 기록 저장·이상 알림 발송 이후에만 호출되고(호출부 참고), 요청
+  // 자체가 실패해도 예외를 던지지 않고 로그만 남긴 뒤 평소처럼 정상 종료한다 — 그 경우는
+  // 기존 10분 자동 신호가 이어받는다.
   const decision = shouldRequestAutoRetryRun(isManual, autoRetryDepth);
   if (!decision.request) {
     console.log(`새 실행 자동 요청: 건너뜀(${decision.reason})`);
     return;
   }
-  const ghPat = process.env.GH_PAT;
+  const ghToken = process.env.GITHUB_TOKEN;
   const repo = process.env.GITHUB_REPOSITORY;
-  if (!ghPat || !repo) {
-    console.log('새 실행 자동 요청: 건너뜀(GH_PAT 미설정)');
+  if (!ghToken || !repo) {
+    console.log('새 실행 자동 요청: 건너뜀(GITHUB_TOKEN 미설정)');
     return;
   }
   try {
@@ -2626,12 +2634,12 @@ function requestAutoRetryRun(isManual, autoRetryDepth, reasonLabel) {
       '-f', 'mode=judge',
       '-f', `auto_retry_depth=${decision.nextDepth}`,
     ], {
-      env: Object.assign({}, process.env, { GH_TOKEN: ghPat }),
+      env: Object.assign({}, process.env, { GH_TOKEN: ghToken }),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     console.log(`새 실행 자동 요청: 성공(${reasonLabel}, 다음 깊이=${decision.nextDepth}/${AUTO_RETRY_MAX_DEPTH})`);
   } catch (e) {
-    console.log(`새 실행 자동 요청: 실패(${reasonLabel})`);
+    console.log(`새 실행 자동 요청: 실패(${reasonLabel}) — 기존 10분 신호가 이어받습니다`);
   }
 }
 
@@ -4746,7 +4754,7 @@ module.exports = {
   WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD, WEATHER_OUTAGE_HOURS_THRESHOLD,
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
-  shouldRequestAutoRetryRun, AUTO_RETRY_MAX_DEPTH,
+  shouldRequestAutoRetryRun, AUTO_RETRY_MAX_DEPTH, requestAutoRetryRun,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,

@@ -168,6 +168,29 @@ const baseRes = {
     n.AUTO_RETRY_MAX_DEPTH === 2, `AUTO_RETRY_MAX_DEPTH=${n.AUTO_RETRY_MAX_DEPTH}`);
 }
 
+// 5i~5k. requestAutoRetryRun — 요청 자체가 실패하거나(gh 명령 실패·GITHUB_TOKEN 미설정)
+//        건너뛰어도(수동·한도 도달) main()에 예외를 던지지 않아야 한다(기록 저장·커밋은
+//        이 함수와 무관하게 끝까지 진행돼야 하므로). 실제 gh CLI는 호출하지 않는다(네트워크
+//        없이, GITHUB_TOKEN을 일부러 비워 "미설정" 경로로 검증).
+{
+  const savedToken = process.env.GITHUB_TOKEN;
+  const savedRepo = process.env.GITHUB_REPOSITORY;
+  delete process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_REPOSITORY;
+  let threw = false;
+  try {
+    n.requestAutoRetryRun(false, 0, '테스트');
+    n.requestAutoRetryRun(true, 0, '테스트(수동)');
+    n.requestAutoRetryRun(false, 2, '테스트(한도 도달)');
+  } catch (e) {
+    threw = true;
+  }
+  check('5i. GITHUB_TOKEN 미설정·수동·한도 도달 각각 호출해도 예외 없음(정상 종료 경로 유지)',
+    !threw);
+  if (savedToken !== undefined) process.env.GITHUB_TOKEN = savedToken;
+  if (savedRepo !== undefined) process.env.GITHUB_REPOSITORY = savedRepo;
+}
+
 // ---- 6) weatherErrorKind 필드명 버그 수정 확인(2026-12-23) — res.error_kind(언더스코어)를
 //      읽어야 하는데 r.errorKind(언더스코어 없음)를 읽어 timeout/network/http/code가 전부
 //      'stale_no_error_kind'로 뭉개지던 버그.

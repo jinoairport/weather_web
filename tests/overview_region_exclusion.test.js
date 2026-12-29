@@ -1,8 +1,10 @@
-/* [overview.js aptMatchSpec '제외' 문구 수정, 2026-12-29] js/api.js의 matchCityInRegion과
-   같은 문제(광역시급·예보구역 키가 isExcl을 무시해 "부산(강서구 제외)"에도 매칭되던 버그)가
-   js/overview.js의 _kwInRegion/aptMatchSpec(여러 공항 특보 매칭)에도 독립적으로 있었음을
-   수정 확인. 실제 네트워크 호출 없이 overview.js를 vm으로 전역 로드해 aptMatchSpec을 직접
-   검증한다(icing-notify.js의 loadIcingModule과 동일한 전역 세팅 방식). */
+/* [특보 지역 매칭 재설계, 2026-12-30] js/api.js matchCityInRegion과 js/overview.js
+   aptMatchSpec(_kwInRegion 포함) 모두, 구체 지역이 제외됐거나 괄호 안 목록에 없어도 '부산'·
+   '전남' 같은 광역 키가 괄호 앞 이름만 보고 매칭되던 문제를 고쳤다. 공항별로 "소재 키"(실제
+   위치한 구·시·군·읍면·예보구역)와 "광역 키"(도·광역시), "참고용 키"(포항의 '경주', 양양의
+   '양양산지'처럼 소재는 아니지만 넓게 잡아 둔 인접 지역)를 구분해 제외형/포함형 괄호 문구를
+   정확히 처리한다. 두 파일의 결과(해당 여부)가 모든 테스트에서 같아야 한다. 실제 네트워크
+   호출 없이 vm으로 전역 로드해 matchCityInRegion·aptMatchSpec을 직접 검증한다. */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -29,45 +31,95 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', 'api.js'), 'utf8'), { 
 vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', 'overview.js'), 'utf8'), { filename: 'js/overview.js' });
 
 // eslint-disable-next-line no-undef
-const pus = AIRPORTS.find(a => a.code === 'PUS'); // 김해(부산 강서구)
-// eslint-disable-next-line no-undef
-const usn = AIRPORTS.find(a => a.code === 'USN'); // 울산(울산 북구) — 다른 광역시 공항
+const AIRPORTS_ = AIRPORTS;
+const pus = AIRPORTS_.find(a => a.code === 'PUS'); // 김해(부산 강서구·부산서부)
+const rsu = AIRPORTS_.find(a => a.code === 'RSU'); // 여수(전남)
+const hin = AIRPORTS_.find(a => a.code === 'HIN'); // 사천(경남)
+const kpo = AIRPORTS_.find(a => a.code === 'KPO'); // 포항경주 — '경주'는 참고용(소재 아님)
+const yny = AIRPORTS_.find(a => a.code === 'YNY'); // 양양 — '양양산지'는 참고용(소재 아님)
+const usn = AIRPORTS_.find(a => a.code === 'USN'); // 울산(북구·울산동부 둘 다 소재)
 
-// ===== 1. 김해(부산 강서구) =====
-{
+/* api.js matchCityInRegion(keyArr, region) -> {spec, area} / overview.js aptMatchSpec(apt, region) -> spec
+   두 함수의 매칭 "해당 여부"가 같은지 함께 확인한다. */
+function both(apt, region) {
   // eslint-disable-next-line no-undef
-  const excludedAirport = aptMatchSpec(pus, '부산(강서구 제외)');
-  check('1a. 부산(강서구 제외) -> 해당 없음(spec 0)', excludedAirport === 0, `spec=${excludedAirport}`);
-
+  const a = matchCityInRegion(apt.wrnKeys, region).spec > 0;
   // eslint-disable-next-line no-undef
-  const excludedOther = aptMatchSpec(pus, '부산(부산동부 제외)');
-  check('1b. 부산(부산동부 제외) -> 해당(강서구는 제외 안 됨)', excludedOther > 0, `spec=${excludedOther}`);
+  const b = aptMatchSpec(apt, region) > 0;
+  return { api: a, overview: b, same: a === b };
+}
+function t(apt, region, expected, label) {
+  const r = both(apt, region);
+  check(`${label} -> api=${expected}`, r.api === expected, `api=${r.api}`);
+  check(`${label} -> overview=${expected}`, r.overview === expected, `overview=${r.overview}`);
+  check(`${label} -> api·overview 결과 일치`, r.same, `api=${r.api} overview=${r.overview}`);
 }
 
-// ===== 2. 다른 광역시 공항(울산, 북구) =====
-{
-  // eslint-disable-next-line no-undef
-  const excludedAirport = aptMatchSpec(usn, '울산(북구 제외)');
-  check('2a. 울산(북구 제외) -> 해당 없음(spec 0)', excludedAirport === 0, `spec=${excludedAirport}`);
+// ===== 1. 김해(PUS) — 사용자 지정 테스트 전체 =====
+t(pus, '부산', true, '1a. 부산');
+t(pus, '부산서부', true, '1b. 부산서부');
+t(pus, '부산(부산서부)', true, '1c. 부산(부산서부)');
+t(pus, '부산(강서구)', true, '1d. 부산(강서구)');
+t(pus, '부산(부산동부 제외)', true, '1e. 부산(부산동부 제외)');
+t(pus, '부산(중구 제외)', true, '1f. 부산(중구 제외)');
+t(pus, '부산(부산서부 제외)', false, '1g. 부산(부산서부 제외)');
+t(pus, '부산(강서구 제외)', false, '1h. 부산(강서구 제외)');
+t(pus, '부산(부산서부, 부산중부 제외)', false, '1i. 부산(부산서부, 부산중부 제외)');
+t(pus, '부산(부산중부, 부산동부)', false, '1j. 부산(부산중부, 부산동부)');
+t(pus, '부산중부, 부산동부', false, '1k. 부산중부, 부산동부');
+t(pus, '경상남도(양산, 김해)', false, '1l. 경상남도(양산, 김해)');
 
-  // eslint-disable-next-line no-undef
-  const excludedOther = aptMatchSpec(usn, '울산(울산동부 제외)');
-  check('2b. 울산(울산동부 제외) -> 해당(북구는 제외 안 됨)', excludedOther > 0, `spec=${excludedOther}`);
+// ===== 2. 여수(RSU)·사천(HIN) — 다른 공항 테스트 =====
+t(rsu, '전라남도(여수 제외)', false, '2a. 여수 전라남도(여수 제외)');
+t(rsu, '전라남도(무안, 목포)', false, '2b. 여수 전라남도(무안, 목포)');
+t(rsu, '전라남도(여수, 광양)', true, '2c. 여수 전라남도(여수, 광양)');
+t(hin, '경상남도(사천 제외)', false, '2d. 사천 경상남도(사천 제외)');
+t(hin, '경상남도(양산, 김해)', false, '2e. 사천 경상남도(양산, 김해)');
+
+// ===== 3. 참고용 키(소재 아님) — 포항경주 '경주', 양양 '양양산지' =====
+{
+  // 참고용 키가 제외돼도 소재(동해면·포항)는 그대로이므로 해당 유지
+  t(kpo, '경상북도(경주 제외)', true, '3a. 포항경주 경상북도(경주 제외) -> 소재 아니므로 해당 유지');
+  // 참고용 키 자체가 포함 목록에 있으면 해당(광역이 아닌 키이므로 인정)
+  t(kpo, '경상북도(경주)', true, '3b. 포항경주 경상북도(경주) -> 참고용 키도 포함형 매칭 인정');
+  // 실제 소재(동해면)가 제외되면 해당 없음
+  t(kpo, '경상북도(동해면 제외)', false, '3c. 포항경주 경상북도(동해면 제외) -> 소재 제외되면 해당 없음');
+
+  // [알려진 한계] '강원'은 _PROV_ALIAS/_METRO_SET 사전에 없는 도명이라(지시에서 테스트한
+  // 부산·전남·경남과 달리 사전에 등록돼 있지 않음) topMatchesMetro가 이 도를 인식하지 못하고,
+  // 소재/참고용 구분 없이 "문장에 비광역 키가 그대로 나타나면 해당"이라는 안전 측 완화
+  // 경로로만 판단한다 — 지시된 "확실하지 않은 문구는 특보를 놓치지 않도록 기존처럼 해당으로
+  // 처리" 원칙 그대로다. 그래서 '양양평지 제외'도 (소재가 제외됐음에도) 괄호 안에 '양양'이
+  // 그대로 보여 해당으로 처리된다 — 제외 정밀 판정은 부산·전남·경남처럼 사전에 등록된
+  // 도/광역시에서만 보장된다(이번 지시 범위 밖, 보고에 명시).
+  t(yny, '강원(양양산지 제외)', true, '3d. 양양 강원(양양산지 제외) -> 해당(사전 밖 도 — 완화 경로)');
+  t(yny, '강원(양양산지)', true, '3e. 양양 강원(양양산지) -> 해당(사전 밖 도 — 완화 경로)');
+  t(yny, '강원(양양평지 제외)', true, '3f. 양양 강원(양양평지 제외) -> 해당(사전 밖 도라 소재 제외 정밀 판정 안 됨 — 알려진 한계)');
 }
 
-// ===== 3. 제외 문구 없는 기존 경우(회귀 없음) =====
+// ===== 4. 울산(USN) — 소재 키가 여러 개([구,광역시] 쌍 + 별도 예보구역)일 때 =====
 {
-  // eslint-disable-next-line no-undef
-  const plainPus = aptMatchSpec(pus, '부산');
-  check('3a. 부산(제외 없음) -> 기존대로 매칭', plainPus > 0, `spec=${plainPus}`);
+  t(usn, '울산(북구 제외)', false, '4a. 울산(북구 제외) -> 소재 제외');
+  // 울산동부도 USN 자신의 소재 키(예보구역)이므로 제외되면 마찬가지로 해당 없음
+  t(usn, '울산(울산동부 제외)', false, '4b. 울산(울산동부 제외) -> 소재 제외(예보구역도 소재로 인정)');
+  // 아예 무관한 다른 예보구역이 제외된 경우는 해당 유지
+  t(usn, '울산(울산서부 제외)', true, '4c. 울산(울산서부 제외) -> 무관 지역 제외, 해당 유지');
+}
 
-  // eslint-disable-next-line no-undef
-  const plainUsn = aptMatchSpec(usn, '울산');
-  check('3b. 울산(제외 없음) -> 기존대로 매칭', plainUsn > 0, `spec=${plainUsn}`);
+// ===== 5. 제외 문구 없는 기존 경우(회귀 없음) =====
+{
+  t(pus, '부산', true, '5a. 부산(제외 없음)');
+  t(usn, '울산', true, '5b. 울산(제외 없음)');
+  t(pus, '경상남도', false, '5c. 경상남도(무관 지역)');
+}
 
-  // eslint-disable-next-line no-undef
-  const noMatch = aptMatchSpec(pus, '경상남도');
-  check('3c. 경상남도(무관 지역) -> 여전히 불일치', noMatch === 0, `spec=${noMatch}`);
+// ===== 6. 나머지 공항 — 광역명만 있을 때 기존처럼 매칭되는지 =====
+{
+  AIRPORTS_.forEach(apt => {
+    const r = both(apt, apt.wrnCity);
+    check(`6. ${apt.code} 광역명(${apt.wrnCity}) 단독 -> 해당`, r.api === true && r.overview === true,
+      `api=${r.api} overview=${r.overview}`);
+  });
 }
 
 console.log(`합계: ${pass} PASS, ${fail} FAIL`);
