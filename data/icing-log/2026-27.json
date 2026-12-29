@@ -64492,7 +64492,7 @@
   "resolve_basis_airport_t": null
  },
  {
-  "executed_at": "2026-12-30 06:07",
+  "executed_at": "2026-12-30 06:09",
   "is_manual": false,
   "target": "2026-12-30",
   "level": null,
@@ -64500,6 +64500,6 @@
   "reason": "기상청 조회 실패(재조회 1회 실패, getVilageFcst — 최초:network, 1회:network)",
   "sent": false,
   "alert_kind": null,
-  "retry_count_this_window": 1
+  "retry_count_this_window": 2
  }
 ]
