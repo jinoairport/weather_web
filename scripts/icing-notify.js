@@ -2588,6 +2588,53 @@ function updateGithubSecret(name, value) {
   }
 }
 
+/* [기상청 조회 실패 시 새 실행 자동 요청, 2026-12-29] 같은 실행 안의 재조회(30초 1회)까지
+   실패하면, 자동 실행(수동 제외)에 한해 워크플로가 스스로 새 실행을 workflow_dispatch로
+   1회 요청해 "다음 10분 신호를 기다리는 대신" 곧바로 재시도 기회를 만든다. 연속 자동 요청은
+   AUTO_RETRY_MAX_DEPTH(2)회로 막아 무한 반복을 방지하고, 그 이후는 기존 10분 간격 자동
+   신호(Apps Script)에 맡긴다 — 이번 실행이 몇 번째 자동 재요청으로 시작됐는지는
+   workflow_dispatch 입력 auto_retry_depth(ICING_AUTO_RETRY_DEPTH 환경변수)로 전달받는다.
+   판단 자체(shouldRequestAutoRetryRun)는 순수 함수로 분리해 테스트가 실제 gh CLI 호출 없이
+   검증할 수 있게 한다. */
+const AUTO_RETRY_MAX_DEPTH = 2;
+
+function shouldRequestAutoRetryRun(isManual, autoRetryDepth) {
+  if (isManual) return { request: false, reason: '수동 실행' };
+  if (!(autoRetryDepth < AUTO_RETRY_MAX_DEPTH)) {
+    return { request: false, reason: `연속 자동 요청 한도(${AUTO_RETRY_MAX_DEPTH}회) 도달 — 이후는 기존 10분 신호에 맡김` };
+  }
+  return { request: true, nextDepth: autoRetryDepth + 1 };
+}
+
+function requestAutoRetryRun(isManual, autoRetryDepth, reasonLabel) {
+  const decision = shouldRequestAutoRetryRun(isManual, autoRetryDepth);
+  if (!decision.request) {
+    console.log(`새 실행 자동 요청: 건너뜀(${decision.reason})`);
+    return;
+  }
+  const ghPat = process.env.GH_PAT;
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!ghPat || !repo) {
+    console.log('새 실행 자동 요청: 건너뜀(GH_PAT 미설정)');
+    return;
+  }
+  try {
+    execFileSync('gh', [
+      'workflow', 'run', 'icing-notify.yml',
+      '--repo', repo, '--ref', 'main',
+      '-f', 'source=cron',
+      '-f', 'mode=judge',
+      '-f', `auto_retry_depth=${decision.nextDepth}`,
+    ], {
+      env: Object.assign({}, process.env, { GH_TOKEN: ghPat }),
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    console.log(`새 실행 자동 요청: 성공(${reasonLabel}, 다음 깊이=${decision.nextDepth}/${AUTO_RETRY_MAX_DEPTH})`);
+  } catch (e) {
+    console.log(`새 실행 자동 요청: 실패(${reasonLabel})`);
+  }
+}
+
 /* ===================== 9. 카카오 "나에게 보내기" 전송 ===================== */
 async function sendKakaoMemo(accessToken, text, buttonTitle, link) {
   const url = link || LINK;
@@ -4100,6 +4147,7 @@ async function main() {
   const kakaoClientSecret = cleanSecret(process.env.KAKAO_CLIENT_SECRET);
   const kakaoRefreshToken = cleanSecret(process.env.KAKAO_REFRESH_TOKEN);
   const isManual = process.env.ICING_IS_MANUAL === 'true';
+  const autoRetryDepth = Number(process.env.ICING_AUTO_RETRY_DEPTH) || 0; // 이번 실행 자체가 기상청 조회 실패로 자동 재요청된 것이면 1 이상
 
   if (!kmaKey) fail('KMA_SERVICE_KEY 시크릿이 없습니다.');
   if (!kakaoRestKey || !kakaoClientSecret || !kakaoRefreshToken) {
@@ -4293,7 +4341,8 @@ async function main() {
     res = await icing.icingRunJudge(target, undefined, aiModel, prevEveningGroundTs, recentGroundTs, { metarPastHours });
   } catch (e) {
     console.log('판정 단계: (기상청 자료 조회 실패)');
-    appendFetchFailureLog(targetIso, `조회 실패: ${e.message}`, nowDisplay, MONITOR_24H_ENABLED);
+    const topExCode = (e && (e.code || (e.cause && e.cause.code))) || null; // ECONNRESET/ETIMEDOUT 등(키·URL 아님)
+    appendFetchFailureLog(targetIso, `조회 실패: ${e.message}${topExCode ? ` (code=${topExCode})` : ''}`, nowDisplay, MONITOR_24H_ENABLED);
     if (shouldSendWeatherFailureAlert(seasonLog, nowMs)) {
       await sendAnomalyAlert(kakaoRestKey, kakaoClientSecret, kakaoRefreshToken, '기상청 조회 실패', '기상청 조회 실패', nowDisplay);
     } else {
@@ -4309,6 +4358,7 @@ async function main() {
     // 기상청 쪽 일시적 장애는 GitHub 저장소 소유자에게 실패 메일이 가는 fail()로 끝내지
     // 않는다 — 판정 기록(조회 실패 사유)과 이상 상황 카카오 알림(하루 1통)으로 이미
     // 충분히 통지되므로, 실행 자체는 정상 종료(exit 0) 처리한다.
+    requestAutoRetryRun(isManual, autoRetryDepth, 'icingRunJudge 예외');
     console.log('기상청 자료 조회 실패 — 정상 종료(기록·이상 알림 완료)');
     return;
   }
@@ -4318,16 +4368,17 @@ async function main() {
 
   // 목업·캐시된 옛 예보(stale — fetch failed·시간초과·5xx 등 어떤 원인이든 fetchWeatherData가
   // 결국 "실제 응답 아님"으로 떨어지면 전부 여기로 모인다) 또는 핵심 구간(전날 12시~당일 09시)
-  // 자료가 3시간 넘게 비면 — 즉시 실패 처리하지 않고 90초 후 1회, 그래도 실패면 3분 후 1회,
-  // 그래도 실패면 5분 후 1회, 캐시를 거치지 않고(bypassCache) 다시 조회한다(총 최대 4번 조회 —
-  // 2026-12-11 18:35·2026-12-14 01:35, 그 실행만 목업·옛 예보였고 바로 다음 시간엔 정상이었던
-  // 일시적 장애 사례 대응). 전부 실패해야만 기존 "조회 실패 기록 + 이상 알림" 경로로 간다.
-  // 매 시도는 남은 시간 예산(remainingBudgetMs, 전체 실행 15분 기준)이 그 지연시간+조회 1회
-  // 비용보다 적으면 생략한다. 10분 단계까지 넣는 방안도 검토했으나, 4단계(90초+3분+5분+10분)
-  // 지연 합이 19.5분이라 15분(또는 18분으로 늘려도) 예산 안에서는 10분 단계가 사실상 거의
-  // 발동하지 못해(시뮬레이션 — tools/icing-ref 쪽 기록 없음, 2026-12-17 점검 결과 참고) 제외했다
-  // — 90초·3분·5분 3단계(합 9.5분)는 15분 예산 안에서 항상 끝까지 시도된다.
-  const WEATHER_RETRY_DELAYS_MS = [90 * 1000, 180 * 1000, 300 * 1000];
+  // 자료가 3시간 넘게 비면 — 즉시 실패 처리하지 않고 30초 후 1회, 캐시를 거치지 않고
+  // (bypassCache) 다시 조회한다.
+  // [2026-12-29 축소] 기존엔 90초·3분·5분 3단계였으나, 12/22~28 기록 62건을 보면 같은 실행
+  // 안의 재조회로 회복된 경우가 0건이고 다음 실행(보통 몇 분~10분 뒤)에서는 대부분 회복됐다 —
+  // 같은 실행 안에서 길게 기다려봐야 성공률이 오르지 않고 실행 시간만 늘었다는 뜻이다. 그래서
+  // 같은 실행 안의 재조회는 "혹시 수 초 사이 일시적 끊김이었나" 확인하는 최소 1회(30초)로
+  // 줄이고, 그래도 실패하면 바로 기록·이상 알림 후 정상 종료하되, 자동 실행(수동 제외)에
+  // 한해 requestAutoRetryRun()으로 새 워크플로 실행을 1회 자동 요청한다(아래 참고) — "같은
+  // 프로세스 안에서 기다리기"를 "새 프로세스를 새로 띄우기"로 바꿔, 대기 시간만큼 워크플로
+  // 실행 시간도 줄어든다.
+  const WEATHER_RETRY_DELAYS_MS = [30 * 1000];
   const WEATHER_CALL_CAP_MS = 30 * 1000; // icingRunJudge 재조회 1회 worst-case(15초 타임아웃 x2)
   let stale = !res.is_real || String(res.base || '').startsWith('⚠');
   let criticalMissing = countCriticalMissingHours(icing, res);
@@ -4391,6 +4442,7 @@ async function main() {
       // 재조회까지 모두 실패해도 일시적 기상청 장애는 fail()(실패 메일)로 끝내지 않는다 —
       // 판정 기록(재조회 실패 사유)과 이상 상황 카카오 알림(하루 1통)으로 이미 통지했으므로
       // 실행 자체는 정상 종료(exit 0) 처리한다.
+      requestAutoRetryRun(isManual, autoRetryDepth, `재조회 ${weatherRetryAttempts}회 실패`);
       console.log(`기상청 조회 실패 — ${reason}(재조회 ${weatherRetryAttempts}회 실패) — 정상 종료(기록·이상 알림 완료)`);
       return;
     }
@@ -4694,6 +4746,7 @@ module.exports = {
   WEATHER_OUTAGE_CONSECUTIVE_THRESHOLD, WEATHER_OUTAGE_HOURS_THRESHOLD,
   loadPendingAnomalyAlerts, savePendingAnomalyAlerts, enqueuePendingAnomalyAlert,
   removePendingAnomalyAlert, flushPendingAnomalyAlerts, PENDING_ANOMALY_PATH,
+  shouldRequestAutoRetryRun, AUTO_RETRY_MAX_DEPTH,
   RUN_BUDGET_MS, startRunBudget, remainingBudgetMs, forceRunBudgetStartForTest,
   sixHourSnowOrFreezingRainUpgrade, buildMorningPersistMessage, buildResolvedMessage,
   lastDaytimeSnowWindowEndMs, DAYTIME_SNOW_REALERT_GAP_MS,
