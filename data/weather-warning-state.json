@@ -1,17 +1,5 @@
 {
- "한파": {
-  "wrnTitle": "한파주의보",
-  "area": "부산",
-  "tmFc": 202612311100,
-  "effectiveText": null,
-  "stnId": "159"
- },
- "__clearPending": {
-  "한파": {
-   "since": 1798798038287,
-   "misses": 7
-  }
- },
+ "__clearPending": {},
  "__notified": {
   "한파": {
    "wrnTitle": "한파주의보",
