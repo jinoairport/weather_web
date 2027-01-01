@@ -6,7 +6,12 @@
   "effectiveText": null,
   "stnId": "159"
  },
- "__clearPending": {},
+ "__clearPending": {
+  "한파": {
+   "since": 1798798038287,
+   "misses": 1
+  }
+ },
  "__notified": {
   "한파": {
    "wrnTitle": "한파주의보",
