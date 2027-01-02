@@ -68,5 +68,12 @@
   "morning_adverse_sfs": false,
   "complete": true,
   "rows": 540
+ },
+ "2027-01-02": {
+  "morning_min_tr1": -4.2,
+  "morning_min_time": "202701020413",
+  "morning_adverse_sfs": false,
+  "complete": true,
+  "rows": 540
  }
 }
